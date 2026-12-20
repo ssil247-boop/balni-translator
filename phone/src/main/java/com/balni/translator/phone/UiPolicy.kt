@@ -1,0 +1,142 @@
+package com.balni.translator.phone
+
+import com.balni.translator.shared.engine.Direction
+
+/**
+ * Balni 양방향 통역 — 심플 메인 + ⚙️ 드롭다운 공식(내비·부동산·오토플랜·유튜브영상번역과 동일).
+ *
+ *  · 메인 우측 상단 ⚙ → 둥근 흰색 드롭다운 팝업 4줄:
+ *      ⚙️ 통역 설정 · 🔑 API 입력 · 🔄 펌업 (업데이트) · ☕ 후원하기
+ *  · 메인에는 언어 쌍(한↔영/일/중) · 시작/종료 · 나/상대 턴 버튼 · 핵심 결과(대화 카드) · 상대 보여주기 카드 · 무료 한도/비용 배지만 둔다.
+ *  · API 입력·세부 조건(마이크 경로·글자 크기·TTS·모델 ID·자동 감지)·펌업·후원은 모두 ⚙️ 안으로.
+ */
+object UiPolicy {
+
+    const val PANEL_CAPTION = "caption"
+    const val PANEL_API = "api"
+    const val PANEL_UPDATE = "update"
+    const val PANEL_SUPPORT = "support"
+
+    const val APP_TITLE = "Balni 양방향 통역"
+    const val GLASSES_APP_NAME = "Balni 통역 HUD"
+
+    data class MenuRow(val panel: String, val emoji: String, val label: String) {
+        val text: String get() = "$emoji $label"
+    }
+
+    val MENU: List<MenuRow> = listOf(
+        MenuRow(PANEL_CAPTION, "⚙️", "통역 설정"),
+        MenuRow(PANEL_API, "🔑", "API 입력"),
+        MenuRow(PANEL_UPDATE, "🔄", "펌업 (업데이트)"),
+        MenuRow(PANEL_SUPPORT, "☕", "후원하기")
+    )
+
+    val MENU_ORDER: List<String> = MENU.map { it.panel }
+    val POPUP_ROW_IDS: List<String> = listOf("menuCaption", "menuApi", "menuUpdate", "menuSupport")
+
+    const val POPUP_WIDTH_DP = 240
+    const val POPUP_ROW_HEIGHT_DP = 50
+    const val POPUP_CORNER_RADIUS_DP = 16
+    const val POPUP_Y_OFFSET_DP = 6
+    val POPUP_ROW_COUNT: Int get() = MENU.size
+
+    fun popupXOffset(buttonWidthPx: Int, popupWidthPx: Int): Int = buttonWidthPx - popupWidthPx
+    fun menuRow(panel: String): MenuRow? = MENU.firstOrNull { it.panel == panel }
+    fun panelTitle(panel: String): String = menuRow(panel)?.label ?: "설정"
+
+    // ── 언어 ────────────────────────────────────────────────────────
+
+    val LANG_CHIPS: List<String> = Prefs.SUPPORTED_TARGET_LANGS // en, ja, zh
+
+    fun langLabel(code: String): String = when (code) {
+        "en" -> "영어"
+        "ja" -> "일본어"
+        "zh" -> "중국어"
+        else -> code
+    }
+
+    fun langPairText(targetLang: String): String = "한국어 ↔ ${langLabel(targetLang)}"
+
+    fun langChipText(targetLang: String): String = when (targetLang) {
+        "en" -> "한↔영"
+        "ja" -> "한↔일"
+        "zh" -> "한↔중"
+        else -> "한↔영"
+    }
+
+    fun langCodeUpper(targetLang: String): String = targetLang.uppercase().take(2)
+
+    /** 상대 말 번역 뱃지 — `[EN → KO] 상대 말` */
+    fun otherBadge(targetLang: String): String = "[${langCodeUpper(targetLang)} → KO] 상대 말"
+
+    /** 내 말 발음 뱃지 — `[KO → EN] 내 말 · 한글 발음` */
+    fun myBadge(targetLang: String): String = "[KO → ${langCodeUpper(targetLang)}] 내 말 · 한글 발음 · 한글 발음은 읽어 주세요"
+
+    /** 방향별 안내 — 지금 누구 차례인지 */
+    fun turnLabel(turn: String): String = if (turn == "me") "내 차례" else "상대 차례"
+
+    fun turnEmoji(turn: String): String = if (turn == "me") "🙋" else "👂"
+
+    fun meButtonText(active: Boolean): String = if (active) "● 나 말하기 (듣는 중)" else "🎤 나 말하기"
+
+    fun otherButtonText(active: Boolean): String = if (active) "● 상대 말하기 (듣는 중)" else "👂 상대 말하기"
+
+    const val TURN_HINT = "1탭 = 나 말하기 · 길게 누르기 = 상대 말하기 · 버튼으로 직접 전환"
+
+    // ── 헤더 · 메인 상태 ────────────────────────────────────────────
+
+    fun headerStatus(sessionActive: Boolean, linkOn: Boolean, connected: Int, turn: String): String {
+        val state = if (sessionActive) "● 통역 중" else "● 대기 중"
+        val link = when {
+            linkOn && connected > 0 -> "안경 연결됨"
+            linkOn -> "안경 연결 대기"
+            else -> "안경 미연결"
+        }
+        return "$state · ${turnLabel(turn)} · $link"
+    }
+
+    fun mainButtonText(sessionActive: Boolean): String = if (sessionActive) "■ 통역 종료" else "▶ 통역 시작"
+
+    /** 상대 보여주기 카드 버튼 */
+    const val PARTNER_CARD_BUTTON = "🔄 상대에게 보여주기 카드"
+    const val PARTNER_CARD_TITLE = "상대에게 보여주기"
+    const val PARTNER_ROTATE_BUTTON = "🔄 180° 회전"
+    const val PARTNER_SPLIT_BUTTON = "◫ 좌/우 분할"
+
+    fun partnerCardNote(): String =
+        "폰을 테이블에 두고 상대에게 보여 주세요. 180° 회전을 누르면 상대가 읽기 좋게 뒤집힙니다. 통역·녹음 전에 상대에게 미리 알려 주세요."
+
+    /** 첫 실행 고지 3종 (다이얼로그 본문) */
+    val ONBOARDING_TITLE = "시작하기 전에 꼭 확인하세요"
+    val ONBOARDING_NOTICES: List<String> = listOf(
+        "① 해외 서버 전송 — 음성(녹음)과 번역할 문장은 번역을 위해 Google 서버(미국)로 전송됩니다. 오프라인일 때만 기기 안의 ML Kit 번역을 씁니다.",
+        "② 무료 API 키 주의 — 본인이 발급한 Gemini 무료 API 키는 입력·출력이 Google 제품 개선(학습)에 사용될 수 있습니다. 사적인 대화는 유료 키를 권합니다. 키는 이 휴대폰 Keystore 에만 암호화 저장됩니다.",
+        "③ 상대방에게 미리 알리세요 — 대화 상대의 말을 녹음·번역합니다. 통역 전에 상대에게 이 앱으로 통역·녹음한다는 점을 알려 주세요(국가·지역에 따라 녹음 동의 법이 다릅니다)."
+    )
+    const val ONBOARDING_LATER = "나중에 (⚙️ 안내에서 다시 보기)"
+    const val ONBOARDING_ACCEPT = "확인 — 동의하고 시작"
+
+    /** 설정 화면 안내 문구 */
+    fun privacyNote(): String =
+        "대화 원문·음성은 저장하지 않습니다. 최근 번역 1건과 사용량 합계(횟수·토큰)만 이 기기에 남습니다. 음성·키는 로그에 남기지 않습니다."
+
+    fun hudNote(): String =
+        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 아래 스트립에 숫자·금액·시간·게이트와 상태·배터리."
+
+    /** 🔄 펌업 화면의 자동 펌업 스위치 안내 */
+    fun autoPushNote(on: Boolean): String = if (on) {
+        "자동 펌업 켜짐 (기본값 ON) — 안경이 연결되면 이미 받아 둔 안경 APK 를 자동으로 보냅니다"
+    } else {
+        "자동 펌업 꺼짐 — 안경 앱은 🔄 펌업의 `지금 안경 펌업 보내기`로 직접 보냅니다"
+    }
+
+    fun directionOf(turn: String): Direction = if (turn == "me") Direction.KO_TO_TARGET else Direction.TARGET_TO_KO
+
+    /** 웹앱·기존앱 벤치마킹 출처 문구 */
+    fun benchmarkNote(): String =
+        "참고한 공개 패턴: Even Realities G2(글래스 반대 방향은 폰에), RayNeo iO(폰=상대 보여주기), Rokid 공식(언어쌍 고정 vs 자동감지 분리), MentraOS LiveTranslation(신뢰도 필터·40초 무음 지움), Android HFP 문서(HFP 빔포밍·A2DP 중단). 코드 복제 없음."
+
+    /** 대화 카드 빈 상태 문구 */
+    fun emptyConversationText(micPath: MicPath): String =
+        "통역을 시작하고 말하면 여기에 원문·한국어 번역·한글 발음이 표시됩니다 · 마이크: ${micPath.label}"
+}

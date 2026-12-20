@@ -1,0 +1,88 @@
+package com.balni.translator.shared.fallback
+
+import com.balni.translator.shared.engine.Direction
+
+/**
+ * 1차(온라인 Gemini) → 2차(오프라인 ML Kit) 폴백 사다리 — 순수 Kotlin/JVM.
+ *
+ *  · API 실패(타임아웃·네트워크·429 한도·503·키 오류), 인터넷 없음, API 키 공란, 하루 한도 소진이면
+ *    **자동으로 ML Kit 온디바이스 번역**으로 내려간다.
+ *  · ML Kit 은 ko↔en/ja/zh 만 지원(v1.0) — 그 밖의 언어는 오프라인 번역 불가 안내를 띄운다.
+ *  · ML Kit 은 한국어 ↔ 현지어 번역만 하므로 **한글 발음 표기는 없다**(원문 위주 표시 + 온라인 안내).
+ */
+enum class TranslationLane { GEMINI, MLKIT }
+
+data class FallbackDecision(
+    val lane: TranslationLane,
+    val reason: String,
+    val userMessage: String = "",
+    /** ML Kit 이 이 언어쌍을 지원하는가 */
+    val supported: Boolean = true
+)
+
+object FallbackPolicy {
+
+    const val KIND_NO_KEY = "NO_KEY"
+    const val KIND_AUTH = "AUTH"
+    const val KIND_RATE_LIMIT = "RATE_LIMIT"
+    const val KIND_SERVER = "SERVER"
+    const val KIND_NETWORK = "NETWORK"
+    const val KIND_TIMEOUT = "TIMEOUT"
+    const val KIND_BAD_REQUEST = "BAD_REQUEST"
+    const val KIND_EMPTY_RESPONSE = "EMPTY_RESPONSE"
+    const val KIND_OFFLINE = "OFFLINE"
+    const val KIND_EXHAUSTED = "EXHAUSTED"
+
+    val MLKIT_LANGS = setOf("ko", "en", "ja", "zh")
+
+    fun normalizeLang(code: String): String = code.trim().lowercase().substringBefore('-').substringBefore('_')
+
+    fun supportsMlKit(targetLang: String): Boolean = normalizeLang(targetLang) in MLKIT_LANGS
+
+    /** ML Kit 은 한국어 ↔ 대상 언어 번역만 한다 (한글 발음 없음) */
+    fun mlKitDirection(direction: Direction): String = direction.key
+
+    fun decide(
+        errorKind: String? = null,
+        apiKeyBlank: Boolean = false,
+        exhausted: Boolean = false,
+        online: Boolean = true,
+        targetLang: String,
+        modelLabel: String = "Gemini 3.5 Flash-Lite",
+        rpdLimit: Int = 500
+    ): FallbackDecision {
+        val supported = supportsMlKit(targetLang)
+        val unsupportedMsg = "오프라인 번역(ML Kit)은 한국어↔영어/일본어/중국어만 지원합니다 — 인터넷 연결이나 API 키를 확인해 주세요"
+
+        fun ml(reason: String, message: String): FallbackDecision =
+            if (supported) FallbackDecision(TranslationLane.MLKIT, reason, message, true)
+            else FallbackDecision(TranslationLane.MLKIT, reason, unsupportedMsg, false)
+
+        if (apiKeyBlank || errorKind == KIND_NO_KEY) {
+            return ml(KIND_NO_KEY, "API 키가 없어 오프라인 번역(ML Kit)으로 진행합니다 — ⚙ → 🔑 API 입력에서 Gemini 키를 넣으면 한글 발음까지 나옵니다")
+        }
+        if (exhausted || errorKind == KIND_EXHAUSTED) {
+            return ml(KIND_EXHAUSTED, "오늘 무료 한도(${rpdLimit}회)를 다 썼어요 — 오프라인 번역(ML Kit)으로 진행합니다. 무료 한도는 태평양 자정(한국 16~17시)에 초기화됩니다")
+        }
+        if (!online || errorKind == KIND_OFFLINE) {
+            return ml(KIND_OFFLINE, "오프라인 모드 — 기기에 받아 둔 ML Kit 번역으로 진행합니다")
+        }
+        return when (errorKind) {
+            null, "" -> FallbackDecision(TranslationLane.GEMINI, "OK", "", supported)
+            KIND_AUTH -> ml(KIND_AUTH, "API 키가 올바르지 않거나 권한이 없습니다 — 오프라인 번역으로 진행합니다. ⚙ → 🔑 API 입력에서 키를 확인해 주세요")
+            KIND_RATE_LIMIT -> ml(KIND_RATE_LIMIT, "${modelLabel} 요청 한도에 걸렸습니다 — 오프라인 번역으로 진행합니다. 잠시 후 다시 시도해 주세요")
+            KIND_TIMEOUT, KIND_NETWORK -> ml(errorKind, "인터넷 연결이 느리거나 끊겼습니다 — 오프라인 번역으로 진행합니다")
+            KIND_SERVER -> ml(KIND_SERVER, "${modelLabel} 서버 오류 — 오프라인 번역으로 진행합니다")
+            KIND_BAD_REQUEST -> ml(KIND_BAD_REQUEST, "요청이 거부되었습니다 — 오프라인 번역으로 진행합니다. 설정의 모델 ID(${modelLabel})를 확인해 주세요")
+            KIND_EMPTY_RESPONSE -> ml(KIND_EMPTY_RESPONSE, "응답을 해석하지 못했습니다 — 오프라인 번역으로 진행합니다")
+            else -> ml(errorKind, "온라인 번역에 실패해 오프라인 번역으로 진행합니다")
+        }
+    }
+
+    /** ML Kit 결과를 안경/폰에서 보여 줄 때 붙이는 안내 한 줄 */
+    fun mlKitNotice(targetLang: String, direction: Direction): String = when {
+        !supportsMlKit(targetLang) -> "오프라인 번역 미지원 언어"
+        direction == Direction.KO_TO_TARGET -> "오프라인 번역(ML Kit) · 한글 발음은 온라인에서"
+        else -> "오프라인 번역(ML Kit)"
+    }
+}

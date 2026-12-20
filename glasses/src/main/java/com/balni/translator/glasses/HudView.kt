@@ -1,0 +1,135 @@
+package com.balni.translator.glasses
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.AttributeSet
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.View
+import com.balni.translator.shared.hud.HudAlign
+import com.balni.translator.shared.hud.HudFrame
+import com.balni.translator.shared.hud.HudLayoutEngine
+import com.balni.translator.shared.hud.HudShade
+
+/**
+ * 로키드 안경 HUD — 검정 바탕에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM).
+ * 좌표는 [HudLayoutEngine] 이 계산한 값을 그대로 그린다(폰 미리보기와 동일한 배치).
+ *
+ *  · 상단/중앙: 상대 말 한국어 번역 또는 내가 읽을 현지어 한글 발음 (30px 3줄 / 긴급 24px 3줄)
+ *  · 하단 스트립: 숫자·금액·시간·게이트 + 연결/마이크/턴/잠금 상태 + 배터리 박스
+ *  · 터치: 한 번 탭 = 재개·다음 페이지·스트립 확인, 길게 누르기 = 상대 말 듣기(인터럽트), 두 번 탭 = 종료
+ */
+class HudView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
+
+    var state: HudState = HudState()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var onSingleTap: (() -> Unit)? = null
+    var onLongPress: (() -> Unit)? = null
+    var onDoubleTap: (() -> Unit)? = null
+
+    private val paints = HashMap<HudShade, Paint>()
+    private val boldPaints = HashMap<HudShade, Paint>()
+    private val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = HudShade.DIM.argb
+        strokeWidth = 1f
+        style = Paint.Style.STROKE
+    }
+    private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val bgPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            onSingleTap?.invoke()
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            onLongPress?.invoke()
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            onDoubleTap?.invoke()
+            return true
+        }
+    })
+
+    private fun paintFor(shade: HudShade, bold: Boolean): Paint {
+        val map = if (bold) boldPaints else paints
+        return map.getOrPut(shade) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = shade.argb
+                typeface = if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
+                textSize = 24f
+            }
+        }
+    }
+
+    /** 현재 상태로 HUD 프레임을 만든다 — 미리보기·테스트와 같은 계산 */
+    fun buildFrame(width: Int, height: Int): HudFrame {
+        val turn = state.subtitle?.turn ?: state.status?.turn ?: "other"
+        val micLabel = state.subtitle?.mic ?: "폰"
+        return HudLayoutEngine.build(
+            subtitle = state.subtitle,
+            status = state.effectiveStatus(),
+            notice = state.noticeForHud(),
+            connected = state.btConnected,
+            batteryPercent = state.batteryPercent,
+            micLabel = micLabel,
+            stripText = state.stripForHud(),
+            closingMessage = state.closingMessage
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+        val frame = buildFrame(width, height)
+        val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
+        val sy = if (frame.height > 0) height.toFloat() / frame.height else 1f
+        canvas.save()
+        canvas.scale(sx, sy)
+
+        for (r in frame.rules) {
+            rulePaint.color = r.shade.argb
+            rulePaint.strokeWidth = r.strokeWidth
+            canvas.drawLine(r.x1, r.y1, r.x2, r.y2, rulePaint)
+        }
+        for (b in frame.boxes) {
+            val paint = if (b.filled) boxFillPaint else boxStrokePaint
+            paint.color = b.shade.argb
+            if (!b.filled) paint.strokeWidth = b.strokeWidth
+            canvas.drawRect(b.x, b.y, b.x + b.w, b.y + b.h, paint)
+        }
+        for (t in frame.texts) {
+            val paint = paintFor(t.shade, t.bold)
+            paint.textSize = t.sizePx
+            paint.textAlign = when (t.align) {
+                HudAlign.LEFT -> Paint.Align.LEFT
+                HudAlign.CENTER -> Paint.Align.CENTER
+                HudAlign.RIGHT -> Paint.Align.RIGHT
+            }
+            canvas.drawText(t.text, t.x, t.baseline, paint)
+        }
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balni 통역 HUD 아이콘 — 검정 바탕에 #00FF66 녹색 자막 두 줄과 하단 스트립 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#050A07" android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />
+    <path android:fillColor="#00FF66" android:pathData="M16,22 L92,22 L92,31 L16,31 Z" />
+    <path android:fillColor="#00FF66" android:pathData="M16,40 L78,40 L78,49 L16,49 Z" />
+    <path android:fillColor="#00CC52" android:pathData="M16,58 L60,58 L60,64 L16,64 Z" />
+    <path android:fillColor="#00CC52" android:pathData="M16,80 L92,80 L92,84 L16,84 Z" />
+    <path android:fillColor="#007A33" android:pathData="M16,90 L70,90 L70,93 L16,93 Z" />
+</vector>

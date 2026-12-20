@@ -1,0 +1,341 @@
+package com.balni.translator.shared.turn
+
+import com.balni.translator.shared.text.HangulPronunciation
+
+/**
+ * 턴 기반 방향 결정 — 언어 자동감지로 방향이 뒤집히지 않게 **지금 누구 차례**로만 방향을 정한다.
+ *
+ *  · 1탭(폰 `나 말하기` / 안경 1탭) = 나 말하기(LISTEN_ME) · 길게 누르기 = 상대 말하기(LISTEN_OTHER)
+ *  · 수동 토글(TOGGLE_TURN)로 언제든 방향 전환
+ *  · 상대 말 번역 표시(SHOW_OTHER)가 끝나면 내 차례(LISTEN_ME)
+ *  · 내 말 발음 표시(SHOW_MINE)는 **읽는 동안 마이크 잠금** → 3~4초(LOCK_TIMEOUT) 또는 안경 1탭(GLASSES_TAP)에 상대 차례(LISTEN_OTHER)로 복귀
+ *  · TTS 재생·통화 중에는 LOCKED 로 멈췄다가 끝나면 원래 듣던 상태로 복귀
+ */
+enum class TurnState {
+    IDLE,
+    LISTEN_OTHER,
+    LISTEN_ME,
+    TRANSLATING,
+    SHOW_OTHER,
+    SHOW_MINE,
+    LOCKED
+}
+
+enum class TurnEvent {
+    START,
+    STOP,
+    TAP_ME,
+    LONG_PRESS_OTHER,
+    TOGGLE_TURN,
+    VAD_END,
+    RESULT_OTHER,
+    RESULT_MINE,
+    DISPLAY_DONE,
+    GLASSES_TAP,
+    LOCK_TIMEOUT,
+    TTS_START,
+    TTS_END,
+    CALL_START,
+    CALL_END,
+    SILENCE_40S,
+    ERROR
+}
+
+data class TurnStep(val state: TurnState, val turn: String, val micOpen: Boolean, val reason: String)
+
+class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
+
+    var state: TurnState = initial
+        private set
+
+    /** 지금 말하는/말할 사람 — `me` / `other` */
+    var turn: String = TURN_OTHER
+        private set
+
+    private var resumeState: TurnState = TurnState.LISTEN_OTHER
+
+    fun snapshot(): TurnStep = TurnStep(state, turn, micShouldBeOpen(), reason = "")
+
+    /** 앱 재시작 때 마지막 턴을 복원한다 — 상태는 IDLE 그대로 */
+    fun primeTurn(savedTurn: String) {
+        turn = if (savedTurn == TURN_ME) TURN_ME else TURN_OTHER
+    }
+
+    /** 이 상태에서 마이크가 열려 있어야 하는가(읽기 잠금·TTS·통화 중에는 닫힘) */
+    fun micShouldBeOpen(): Boolean = state == TurnState.LISTEN_OTHER || state == TurnState.LISTEN_ME
+
+    fun handle(event: TurnEvent): TurnStep {
+        val before = state
+        when (event) {
+            TurnEvent.START -> if (state == TurnState.IDLE) {
+                state = TurnState.LISTEN_OTHER
+                turn = TURN_OTHER
+            }
+
+            TurnEvent.STOP -> {
+                state = TurnState.IDLE
+                resumeState = TurnState.LISTEN_OTHER
+            }
+
+            TurnEvent.TAP_ME -> {
+                if (state != TurnState.IDLE || true) {
+                    state = TurnState.LISTEN_ME
+                    turn = TURN_ME
+                }
+            }
+
+            TurnEvent.LONG_PRESS_OTHER -> {
+                state = TurnState.LISTEN_OTHER
+                turn = TURN_OTHER
+            }
+
+            TurnEvent.TOGGLE_TURN -> when (state) {
+                TurnState.LISTEN_ME, TurnState.SHOW_MINE, TurnState.LOCKED ->
+                    if (state != TurnState.LOCKED) { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                TurnState.LISTEN_OTHER, TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.TRANSLATING ->
+                    if (turn == TURN_ME) { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER } else { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.IDLE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+            }
+
+            TurnEvent.VAD_END -> if (state == TurnState.LISTEN_ME || state == TurnState.LISTEN_OTHER) {
+                state = TurnState.TRANSLATING
+            }
+
+            TurnEvent.RESULT_OTHER -> if (state == TurnState.TRANSLATING) {
+                state = TurnState.SHOW_OTHER
+                turn = TURN_ME
+            }
+
+            TurnEvent.RESULT_MINE -> if (state == TurnState.TRANSLATING) {
+                state = TurnState.SHOW_MINE
+                turn = TURN_ME
+            }
+
+            TurnEvent.DISPLAY_DONE -> when (state) {
+                TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                else -> {}
+            }
+
+            TurnEvent.GLASSES_TAP -> when (state) {
+                TurnState.SHOW_MINE, TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                TurnState.LOCKED -> { state = resumeState; turn = if (resumeState == TurnState.LISTEN_ME) TURN_ME else TURN_OTHER }
+                else -> {}
+            }
+
+            TurnEvent.LOCK_TIMEOUT -> if (state == TurnState.SHOW_MINE) {
+                state = TurnState.LISTEN_OTHER
+                turn = TURN_OTHER
+            }
+
+            TurnEvent.TTS_START, TurnEvent.CALL_START -> if (state != TurnState.LOCKED && state != TurnState.IDLE) {
+                resumeState = state
+                state = TurnState.LOCKED
+            }
+
+            TurnEvent.TTS_END, TurnEvent.CALL_END -> if (state == TurnState.LOCKED) {
+                state = resumeState
+                turn = if (resumeState == TurnState.LISTEN_ME) TURN_ME else TURN_OTHER
+            }
+
+            TurnEvent.ERROR -> if (state == TurnState.TRANSLATING) {
+                state = TurnState.LISTEN_OTHER
+                turn = TURN_OTHER
+            }
+
+            TurnEvent.SILENCE_40S -> {}
+        }
+        val reason = "${before.name} + ${event.name} → ${state.name} (${turn})"
+        return TurnStep(state, turn, micShouldBeOpen(), reason)
+    }
+
+    companion object {
+        const val TURN_ME = "me"
+        const val TURN_OTHER = "other"
+    }
+}
+
+/**
+ * 에코·역번역 방지 — **마이크 게이트**.
+ *
+ *  · **읽는 동안 마이크 잠금**: 내 말의 한글 발음 자막을 보여 준 뒤 3~4초(글자 수 비례, [HangulPronunciation.readingLockMs])
+ *    마이크를 닫는다. 내가 한글 발음을 소리내어 읽는 동안 마이크가 그 외국어를 다시 수집해 역번역하는 루프(A-08)를 막는다.
+ *    안경 1탭([releaseReadingLock])으로 즉시 재개. 자동으로는 잠금 시간이 끝나면 열린다.
+ *  · **TTS 게이트**: TTS 는 기본 OFF. 켰을 때 재생 중에는 마이크를 닫고, 재생이 끝난 뒤에도 300ms 쿨다운을 둔다(잔향).
+ *  · **통화 차단**: 통화 중(`MODE_IN_CALL`=2, `MODE_IN_COMMUNICATION`=3)에는 마이크를 열지 않는다.
+ */
+class EchoGuard(
+    private val readingLockMs: (String) -> Long = { pron -> HangulPronunciation.readingLockMs(pron) }
+) {
+    var callActive: Boolean = false
+        private set
+    var ttsPlaying: Boolean = false
+        private set
+
+    /** 이 시각(now)까지는 마이크를 열지 않는다 */
+    var gateUntilMs: Long = 0L
+        private set
+
+    /** 읽기 잠금이 끝나는 시각 */
+    var readingLockUntilMs: Long = 0L
+        private set
+
+    /** TTS 종료 후 쿨다운이 끝나는 시각 */
+    var ttsCooldownUntilMs: Long = 0L
+        private set
+
+    fun onPronunciationShown(nowMs: Long, pronunciation: String) {
+        val until = nowMs + readingLockMs(pronunciation)
+        readingLockUntilMs = maxOf(readingLockUntilMs, until)
+        gateUntilMs = maxOf(gateUntilMs, until)
+    }
+
+    /** 안경 1탭 — 읽기 잠금만 즉시 푼다(통화·TTS 재생 게이트는 유지) */
+    fun releaseReadingLock(nowMs: Long) {
+        readingLockUntilMs = nowMs
+        gateUntilMs = maxOf(ttsCooldownUntilMs, if (ttsPlaying) Long.MAX_VALUE else 0L)
+    }
+
+    fun onTtsStart(nowMs: Long) {
+        ttsPlaying = true
+    }
+
+    fun onTtsEnd(nowMs: Long) {
+        ttsPlaying = false
+        ttsCooldownUntilMs = maxOf(ttsCooldownUntilMs, nowMs + COOLDOWN_AFTER_TTS_MS)
+        gateUntilMs = maxOf(gateUntilMs, ttsCooldownUntilMs)
+    }
+
+    /** AudioManager mode — MODE_IN_CALL(2)/MODE_IN_COMMUNICATION(3) */
+    fun onAudioMode(mode: Int, nowMs: Long) {
+        val active = callModeActive(mode)
+        if (active && !callActive) {
+            callActive = true
+            gateUntilMs = Long.MAX_VALUE
+        } else if (!active && callActive) {
+            callActive = false
+            gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
+        }
+    }
+
+    fun onCallActive(active: Boolean, nowMs: Long) {
+        if (active) {
+            callActive = true
+            gateUntilMs = Long.MAX_VALUE
+        } else {
+            callActive = false
+            gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
+        }
+    }
+
+    fun canOpenMic(nowMs: Long): Boolean = micBlockReason(nowMs) == null
+
+    /** 마이크를 열 수 없는 이유 — 열 수 있으면 null */
+    fun micBlockReason(nowMs: Long): String? = when {
+        callActive -> "통화 중에는 마이크를 열지 않습니다"
+        ttsPlaying -> "TTS 재생 중 — 끝나면 마이크가 열립니다"
+        nowMs < readingLockUntilMs -> "읽는 동안 마이크 잠금 (1탭으로 재개)"
+        nowMs < ttsCooldownUntilMs -> "TTS 끝 잔향 쿨다운(300ms)"
+        else -> null
+    }
+
+    fun isReadingLocked(nowMs: Long): Boolean = nowMs < readingLockUntilMs
+
+    companion object {
+        const val COOLDOWN_AFTER_TTS_MS = 300L
+        const val MODE_IN_CALL = 2
+        const val MODE_IN_COMMUNICATION = 3
+
+        fun callModeActive(mode: Int): Boolean = mode == MODE_IN_CALL || mode == MODE_IN_COMMUNICATION
+    }
+}
+
+/**
+ * 발화 중 미확정(partial) → 확정(final) **깜빡임 억제** 필터 + 300ms 전송 스로틀.
+ *  · partial 은 신뢰도 ≥ [MIN_PARTIAL_CONFIDENCE] 일 때만
+ *  · 직전에 보여 준 글자를 **접두사로 유지**(글자가 뒤로 줄거나 바뀌지 않음 — 깜빡임 방지)
+ *  · partial 전송 간격 ≥ [MIN_PARTIAL_INTERVAL_MS](300ms)
+ *  · final 은 항상 통과(같은 최종문 중복만 버림)
+ */
+class PartialUpdateFilter(
+    private val minPartialConfidence: Double = MIN_PARTIAL_CONFIDENCE,
+    private val minIntervalMs: Long = MIN_PARTIAL_INTERVAL_MS
+) {
+    enum class Verdict { ACCEPT, REJECT_LOW_CONFIDENCE, REJECT_TOO_SOON, REJECT_NOT_PREFIX, REJECT_DUPLICATE, REJECT_BLANK }
+
+    private var lastAcceptedText: String = ""
+    private var lastSentAtMs: Long = Long.MIN_VALUE
+    private var lastWasFinal: Boolean = false
+
+    val shownText: String get() = lastAcceptedText
+
+    fun offer(text: String, confidence: Double, isFinal: Boolean, nowMs: Long): Pair<Verdict, String?> {
+        val clean = text.trim()
+        if (clean.isBlank()) return Verdict.REJECT_BLANK to null
+        if (isFinal) {
+            if (lastWasFinal && clean == lastAcceptedText) return Verdict.REJECT_DUPLICATE to null
+            lastAcceptedText = clean
+            lastSentAtMs = nowMs
+            lastWasFinal = true
+            return Verdict.ACCEPT to clean
+        }
+        if (confidence < minPartialConfidence) return Verdict.REJECT_LOW_CONFIDENCE to null
+        if (lastAcceptedText.isNotEmpty() && !clean.startsWith(lastAcceptedText)) return Verdict.REJECT_NOT_PREFIX to null
+        if (clean == lastAcceptedText) return Verdict.REJECT_DUPLICATE to null
+        if (lastSentAtMs != Long.MIN_VALUE && nowMs - lastSentAtMs < minIntervalMs) return Verdict.REJECT_TOO_SOON to null
+        lastAcceptedText = clean
+        lastSentAtMs = nowMs
+        lastWasFinal = false
+        return Verdict.ACCEPT to clean
+    }
+
+    fun reset() {
+        lastAcceptedText = ""
+        lastSentAtMs = Long.MIN_VALUE
+        lastWasFinal = false
+    }
+
+    companion object {
+        const val MIN_PARTIAL_CONFIDENCE = 0.85
+        const val MIN_PARTIAL_INTERVAL_MS = 300L
+    }
+}
+
+/** 안경 전송 스로틀 — `dt`/300ms 간격보다 자주 보내지 않는다(최종·비상 메시지는 예외) */
+class HudSendThrottle(private val minIntervalMs: Long = MIN_PARTIAL_INTERVAL_MS) {
+    private var lastSentAtMs: Long = Long.MIN_VALUE
+    private var lastPayload: String = ""
+
+    fun shouldSend(payload: String, nowMs: Long, important: Boolean = false): Boolean {
+        if (important) {
+            lastSentAtMs = nowMs
+            lastPayload = payload
+            return true
+        }
+        if (payload == lastPayload) return false
+        if (lastSentAtMs != Long.MIN_VALUE && nowMs - lastSentAtMs < minIntervalMs) return false
+        lastSentAtMs = nowMs
+        lastPayload = payload
+        return true
+    }
+
+    fun reset() {
+        lastSentAtMs = Long.MIN_VALUE
+        lastPayload = ""
+    }
+
+    companion object {
+        const val MIN_PARTIAL_INTERVAL_MS = 300L
+    }
+}
+
+/** 40초 무음이면 안경 자막을 자동으로 지운다 — 키 스트립은 확인 전까지 유지 */
+object SilenceClearPolicy {
+    const val AUTO_CLEAR_MS = 40_000L
+
+    fun shouldClear(lastSpeechAtMs: Long, nowMs: Long, hasPending: Boolean = false): Boolean {
+        if (lastSpeechAtMs <= 0L || hasPending) return false
+        return nowMs - lastSpeechAtMs >= AUTO_CLEAR_MS
+    }
+}

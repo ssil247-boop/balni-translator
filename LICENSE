@@ -1,0 +1,40 @@
+MIT License
+
+Copyright (c) 2026 Balni (성실)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-party components (not bundled source; used via Gradle dependencies):
+
+- AndroidX Core KTX, AppCompat, Security-Crypto — Apache License 2.0
+  (https://developer.android.com/jetpack/androidx)
+- Google ML Kit Translation — subject to Google APIs Terms of Service and
+  ML Kit Terms (https://developers.google.com/ml-kit/terms). On-device
+  translation models are downloaded by Google Play services on the device.
+- Gemini API (generative language API) — subject to Google APIs Terms of
+  Service (https://ai.google.dev/terms). The app contains no API key; the
+  user supplies their own key stored on-device.
+
+This project is an independent personal app and is not affiliated with or
+endorsed by Google or Rokid. Benchmarking references consulted for public
+ideas only (no code copied): Even Realities G2 documentation, RayNeo iO/X3
+Pro public materials, Rokid Glasses public support pages, MentraOS
+LiveTranslation public repository ideas, Android HFP documentation.

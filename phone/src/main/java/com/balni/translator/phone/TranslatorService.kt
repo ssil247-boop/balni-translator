@@ -1,0 +1,447 @@
+package com.balni.translator.phone
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.balni.translator.shared.audio.PcmAudio
+import com.balni.translator.shared.audio.VadDetector
+import com.balni.translator.shared.protocol.ApkStartInfo
+import com.balni.translator.shared.protocol.Protocol
+import com.balni.translator.shared.protocol.TranslatorCodec
+import com.balni.translator.shared.turn.EchoGuard
+import com.balni.translator.shared.turn.TurnEvent
+import com.balni.translator.shared.update.ApkTransfer
+import com.balni.translator.shared.update.ReleaseInfo
+import com.balni.translator.shared.update.UpdatePolicy
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 통역 세션 전경 서비스 (`foregroundServiceType="microphone"`).
+ *
+ * · **폰 마이크**(기본): `AudioRecord(VOICE_RECOGNITION, 16kHz 모노 PCM16)` + VAD(무음 0.7초 종료 · 최대 12초).
+ * · **HFP/SCO 폴백**: `MODE_IN_COMMUNICATION` + `startBluetoothSco()` + `VOICE_COMMUNICATION` 소스.
+ *   A2DP 가 끊기고 상대 말이 빔포밍으로 작아질 수 있어 내 말 전용 폴백임을 설정에 경고한다.
+ * · **안경 직접 녹음**: 이 서비스는 폰 마이크를 열지 않고, 폰이 보낸 `mic_req` 로 안경이 보내는 PCM 조각을
+ *   [TranslatorRuntime] 이 받아 VAD·번역한다(실기기 미확인).
+ * · 통화 중(`MODE_IN_CALL`, HFP 가 아닐 때는 `MODE_IN_COMMUNICATION` 도) 마이크를 열지 않는다([EchoGuard]).
+ * · TTS 는 기본 OFF — 켰을 때만 재생 중 마이크를 닫고 끝나면 300ms 쿨다운 뒤 연다.
+ * · 정지·오류·`onTimeout()`·`onDestroy()` 에서 `AudioRecord`·Bluetooth SCO·TTS 를 즉시 반납한다.
+ */
+class TranslatorService : Service() {
+
+    companion object {
+        private const val TAG = "TranslatorService"
+        private const val CHANNEL_ID = "translator_session"
+        private const val NOTIFICATION_ID = 302
+        private const val ACTION_START = "com.balni.translator.phone.action.START_SESSION"
+
+        @Volatile
+        var instance: TranslatorService? = null
+            private set
+
+        fun startSession(context: Context) {
+            try {
+                val intent = Intent(context, TranslatorService::class.java).setAction(ACTION_START)
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "통역 서비스 시작 실패: ${e.message}")
+            }
+        }
+
+        fun stopSession(context: Context) {
+            try {
+                context.stopService(Intent(context, TranslatorService::class.java))
+            } catch (_: Exception) {
+            }
+        }
+
+        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트 */
+        fun speak(context: Context, text: String) {
+            val svc = instance ?: return
+            val rt = TranslatorRuntime
+            if (!rt.prefs.ttsOn || rt.echoGuard.callActive || text.isBlank()) return
+            val now = System.currentTimeMillis()
+            rt.echoGuard.onTtsStart(now)
+            rt.turnMachine.handle(TurnEvent.TTS_START)
+            rt.sendStatus()
+            rt.notifyListeners()
+            svc.mainHandler.post { svc.doTts(text) }
+        }
+
+        /** 안경 앱 APK 를 SPP 로 보내기 (수동 펌업 · 자동 펌업 공용) */
+        fun pushGlassesApk(context: Context, file: File, release: ReleaseInfo) {
+            val rt = TranslatorRuntime
+            val link = rt.glassesLink ?: run {
+                rt.notice = "안경이 연결되어 있지 않습니다"
+                rt.notifyListeners()
+                return
+            }
+            if (rt.linkClientCount() <= 0) {
+                rt.notice = "안경이 연결되어 있지 않습니다"
+                rt.notifyListeners()
+                return
+            }
+            Thread {
+                try {
+                    val bytes = file.readBytes()
+                    val chunks = ApkTransfer.totalChunks(bytes)
+                    val sha = ApkTransfer.sha256Hex(bytes)
+                    val info = ApkStartInfo(
+                        totalSize = bytes.size.toLong(),
+                        totalChunks = chunks,
+                        sha256 = sha,
+                        versionCode = release.versionCode,
+                        versionName = release.versionName
+                    )
+                    link.broadcast(TranslatorCodec.encodeApkStart(info))
+                    for (i in 0 until chunks) {
+                        if (rt.linkClientCount() <= 0) throw IllegalStateException("안경 연결이 끊겼습니다")
+                        val b64 = ApkTransfer.encodeChunk(bytes, i)
+                        link.broadcast(TranslatorCodec.encodeApkChunk(i, b64))
+                        if (i % 8 == 0) Thread.sleep(12)
+                    }
+                    link.broadcast(TranslatorCodec.encodeApkEnd())
+                    rt.prefs.lastPushedGlassesVersionCode = release.versionCode
+                    rt.notice = UpdatePolicy.transferDoneText(release.versionName)
+                    rt.notifyListeners()
+                    Log.i(TAG, "안경 앱 전송 완료: ${file.name} ${chunks}조각")
+                } catch (e: Exception) {
+                    Log.w(TAG, "안경 앱 전송 실패: ${e.message}")
+                    rt.notice = UpdatePolicy.transferFailedText(e.message ?: "")
+                    rt.notifyListeners()
+                }
+            }.start()
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val recording = AtomicBoolean(false)
+    private var recordThread: Thread? = null
+    private var audioRecord: AudioRecord? = null
+    @Volatile private var activePath: MicPath = MicPath.PHONE
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingTts: String? = null
+    private val ttsCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private var ttsTimeout: Runnable? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        TranslatorRuntime.init(this)
+        instance = this
+        createChannel()
+        initTts()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            TranslatorRuntime.init(this)
+            startForeground(NOTIFICATION_ID, buildNotification())
+            val path = TranslatorRuntime.prefs.micPath
+            activePath = path
+            if (path.usesGlassesMic) {
+                // 안경 앱이 직접 녹음 — 폰 마이크는 열지 않는다
+                stopPhoneMic()
+            } else {
+                startPhoneMic(path)
+            }
+            TranslatorRuntime.updateGlassesMicRequest()
+            return START_STICKY
+        } catch (e: Exception) {
+            Log.w(TAG, "통역 서비스 시작 오류: ${e.message}")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+    }
+
+    override fun onDestroy() {
+        cleanupAudio()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        tts = null
+        ttsReady = false
+        instance = null
+        super.onDestroy()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "통역 서비스 onTimeout(startId=$startId, type=$fgsType) — 안전 종료")
+        try {
+            cleanupAudio()
+            stopForegroundCompat()
+            stopSelf()
+        } catch (_: Exception) {
+            try { stopSelf() } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
+            else @Suppress("DEPRECATION") stopForeground(true)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun cleanupAudio() {
+        stopPhoneMic()
+        try { TranslatorRuntime.glassesLink?.broadcast(TranslatorCodec.encodeMicRequest(false)) } catch (_: Exception) {}
+        TranslatorRuntime.glassesMicRequested = false
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "통역 세션", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "마이크로 통역하는 동안 유지되는 알림"
+            }
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val rt = TranslatorRuntime
+        val text = "● 통역 중 · ${rt.prefs.micPath.label} · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
+        val pending = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Balni 양방향 통역")
+            .setContentText(text)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    /** TTS 를 끄고 게이트를 바로 푼다 (설정에서 TTS OFF 로 바꿨을 때) */
+    fun stopServiceTts() {
+        try { tts?.stop() } catch (_: Exception) {}
+        endTtsGate()
+    }
+
+    /** 안경에 직접 녹음 시작/정지 요청 보내기 */
+    fun requestGlassesMic(on: Boolean) {
+        try {
+            TranslatorRuntime.glassesLink?.broadcast(TranslatorCodec.encodeMicRequest(on))
+        } catch (_: Exception) {
+        }
+    }
+
+    // ── 폰 마이크 / HFP 루프 ───────────────────────────────────────────
+
+    private fun startPhoneMic(path: MicPath) {
+        if (recording.get()) return
+        recording.set(true)
+        recordThread = Thread { micLoop(path) }.also { it.start() }
+    }
+
+    private fun stopPhoneMic() {
+        recording.set(false)
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { recordThread?.join(500) } catch (_: Exception) {}
+        recordThread = null
+        releaseRecordAndSco()
+    }
+
+    private fun releaseRecordAndSco() {
+        val rec = audioRecord
+        audioRecord = null
+        try { rec?.release() } catch (_: Exception) {}
+        if (activePath == MicPath.HFP) {
+            try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.stopBluetoothSco()
+                am?.isBluetoothScoOn = false
+                am?.mode = AudioManager.MODE_NORMAL
+            } catch (_: Exception) {}
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun micLoop(path: MicPath) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (path == MicPath.HFP) {
+            try {
+                am?.mode = AudioManager.MODE_IN_COMMUNICATION
+                am?.startBluetoothSco()
+                am?.isBluetoothScoOn = true
+            } catch (e: Exception) {
+                Log.w(TAG, "HFP/SCO 시작 실패: ${e.message}")
+            }
+        }
+        val minBuf = AudioRecord.getMinBufferSize(PcmAudio.DEFAULT_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val source = if (path == MicPath.HFP) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        val rec = try {
+            AudioRecord(
+                source,
+                PcmAudio.DEFAULT_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuf, 12800)
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioRecord 생성 실패: ${e.message}")
+            recording.set(false)
+            mainHandler.post {
+                TranslatorRuntime.notice = "폰 마이크를 열지 못했습니다 — 마이크 권한을 확인해 주세요"
+                TranslatorRuntime.notifyListeners()
+            }
+            return
+        }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            try { rec.release() } catch (_: Exception) {}
+            recording.set(false)
+            return
+        }
+        audioRecord = rec
+        try {
+            rec.startRecording()
+        } catch (e: Exception) {
+            Log.w(TAG, "녹음 시작 실패: ${e.message}")
+            releaseRecordAndSco()
+            recording.set(false)
+            return
+        }
+
+        val rt = TranslatorRuntime
+        val vad = VadDetector(thresholdRms = if (path == MicPath.HFP) 800.0 else 520.0)
+        val buf = ByteArray(3200) // 100ms
+        var out: ByteArrayOutputStream? = null
+        var utteranceTurn = rt.turnMachine.turn
+        try {
+            while (recording.get()) {
+                val now = System.currentTimeMillis()
+                val mode = try { am?.mode ?: 0 } catch (_: Exception) { 0 }
+                if (path == MicPath.HFP) {
+                    // 우리가 HFP 를 위해 MODE_IN_COMMUNICATION 을 쓴 것과 진짜 통화(MODE_IN_CALL)를 구분
+                    rt.echoGuard.onCallActive(mode == AudioManager.MODE_IN_CALL, now)
+                } else {
+                    rt.echoGuard.onAudioMode(mode, now)
+                }
+                val micAllowed = rt.sessionActive && rt.turnMachine.micShouldBeOpen() &&
+                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest
+                if (!micAllowed) {
+                    if (vad.speaking) {
+                        vad.reset()
+                        out = null
+                    }
+                    Thread.sleep(30)
+                    continue
+                }
+                val n = rec.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    if (n < 0) break else continue
+                }
+                val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
+                val rms = PcmAudio.rms(buf, 0, n)
+                val ev = vad.onFrame(rms, frameMs)
+                when (ev) {
+                    VadDetector.Event.SPEECH_START -> {
+                        utteranceTurn = rt.turnMachine.turn
+                        out = ByteArrayOutputStream()
+                        out.write(PcmAudio.silenceMs(150))
+                        out.write(buf, 0, n)
+                    }
+                    VadDetector.Event.UTTERANCE_END, VadDetector.Event.TOO_LONG -> {
+                        val bytes = out?.toByteArray()
+                        val turn = utteranceTurn
+                        vad.reset()
+                        out = null
+                        if (bytes != null && bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
+                            mainHandler.post { rt.onUtterance(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE) }
+                        }
+                    }
+                    else -> if (vad.speaking && out != null) out.write(buf, 0, n)
+                }
+                // 잠금·턴 전환이 일어나면 다음 루프에서 걸러진다
+            }
+        } catch (e: Exception) {
+            if (recording.get()) Log.w(TAG, "마이크 루프 오류: ${e.message}")
+        } finally {
+            try { rec.stop() } catch (_: Exception) {}
+            releaseRecordAndSco()
+        }
+    }
+
+    // ── TTS (기본 OFF) ────────────────────────────────────────────────
+
+    private fun initTts() {
+        try {
+            tts = TextToSpeech(this) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.language = Locale.KOREAN
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) { endTtsGate() }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) { endTtsGate() }
+                        override fun onError(utteranceId: String?, errorCode: Int) { endTtsGate() }
+                    })
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS 초기화 실패: ${e.message}")
+        }
+    }
+
+    private fun doTts(text: String) {
+        val engine = tts
+        if (!ttsReady || engine == null) {
+            endTtsGate()
+            return
+        }
+        val id = "utt-${ttsCounter.incrementAndGet()}"
+        ttsTimeout?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable { endTtsGate() }
+        ttsTimeout = timeout
+        mainHandler.postDelayed(timeout, (text.length * 220L + 2_500L).coerceIn(3_000L, 20_000L))
+        try {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        } catch (_: Exception) {
+            endTtsGate()
+        }
+    }
+
+    private fun endTtsGate() {
+        mainHandler.post {
+            ttsTimeout?.let { mainHandler.removeCallbacks(it) }
+            ttsTimeout = null
+            val rt = TranslatorRuntime
+            rt.echoGuard.onTtsEnd(System.currentTimeMillis())
+            rt.turnMachine.handle(TurnEvent.TTS_END)
+            rt.refreshMicState()
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

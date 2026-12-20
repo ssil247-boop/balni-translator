@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balni 양방향 통역 아이콘 — 검정 바탕에 #00E676 녹색 말풍선 두 개(나·상대) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#050A07" android:pathData="M12,12 L96,12 L96,96 L12,96 Z" />
+    <path android:fillColor="#00E676" android:pathData="M22,24 L62,24 L62,48 L42,48 L34,56 L34,48 L22,48 Z" />
+    <path android:fillColor="#00FF66" android:pathData="M46,58 L86,58 L86,78 L74,78 L74,86 L66,78 L46,78 Z" />
+    <path android:fillColor="#050A07" android:pathData="M28,32 L56,32 L56,36 L28,36 Z" />
+    <path android:fillColor="#050A07" android:pathData="M28,40 L48,40 L48,44 L28,44 Z" />
+    <path android:fillColor="#050A07" android:pathData="M52,64 L80,64 L80,68 L52,68 Z" />
+    <path android:fillColor="#050A07" android:pathData="M52,71 L72,71 L72,75 L52,75 Z" />
+</vector>

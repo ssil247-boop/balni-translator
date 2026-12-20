@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 메인 우측 상단 ⚙ 버튼을 누르면 그 아래에 뜨는 둥근 흰색 드롭다운 팝업 메뉴 (4줄) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_popup_menu"
+    android:orientation="vertical"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <TextView
+        android:id="@+id/menuCaption"
+        style="@style/PopupMenuItem"
+        android:text="@string/menu_caption" />
+
+    <TextView
+        android:id="@+id/menuApi"
+        style="@style/PopupMenuItem"
+        android:text="@string/menu_api" />
+
+    <TextView
+        android:id="@+id/menuUpdate"
+        style="@style/PopupMenuItem"
+        android:text="@string/menu_update" />
+
+    <TextView
+        android:id="@+id/menuSupport"
+        style="@style/PopupMenuItem"
+        android:text="@string/menu_support" />
+</LinearLayout>

@@ -1,0 +1,31 @@
+# Local configuration (SDK path)
+local.properties
+
+# Build outputs
+build/
+*.apk
+*.aab
+*.ap_
+*.dex
+.gradle/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+*.log
+captures/
+
+# Never commit user secrets / API keys
+secrets.properties
+api-keys.properties
+
+# Kotlin session dir
+.kotlin/
+
+# Local release assets (uploaded to GitHub Releases, not committed)
+dist/

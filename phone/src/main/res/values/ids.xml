@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MainActivity -->
+    <item name="btnSettings" type="id" />
+    <item name="tvStatus" type="id" />
+    <item name="btnLangEn" type="id" />
+    <item name="btnLangJa" type="id" />
+    <item name="btnLangZh" type="id" />
+    <item name="tvAutoDetect" type="id" />
+    <item name="btnMain" type="id" />
+    <item name="btnMe" type="id" />
+    <item name="btnOther" type="id" />
+    <item name="tvTurnHint" type="id" />
+    <item name="cardResult" type="id" />
+    <item name="tvBadge" type="id" />
+    <item name="tvMainResult" type="id" />
+    <item name="tvOriginal" type="id" />
+    <item name="tvPron" type="id" />
+    <item name="tvStrip" type="id" />
+    <item name="tvNotice" type="id" />
+    <item name="etDirectInput" type="id" />
+    <item name="btnSendText" type="id" />
+    <item name="tvUsage" type="id" />
+    <item name="tvUsageWarn" type="id" />
+    <item name="btnPartnerCard" type="id" />
+    <item name="tvPartnerForeign" type="id" />
+    <item name="btnPartnerRotate" type="id" />
+    <!-- SettingsActivity -->
+    <item name="settingsRoot" type="id" />
+    <item name="settingsBack" type="id" />
+    <item name="settingsTitle" type="id" />
+    <item name="micChipGlasses" type="id" />
+    <item name="micChipPhone" type="id" />
+    <item name="micChipHfp" type="id" />
+    <item name="tvMicNote" type="id" />
+    <item name="fontChipSmall" type="id" />
+    <item name="fontChipMedium" type="id" />
+    <item name="swTts" type="id" />
+    <item name="swAutoDetect" type="id" />
+    <item name="etModelId" type="id" />
+    <item name="btnSaveModel" type="id" />
+    <item name="tvModelNote" type="id" />
+    <item name="swGlassesLink" type="id" />
+    <item name="swAutoPush" type="id" />
+    <item name="tvAutoPushState" type="id" />
+    <item name="btnOnboardingAgain" type="id" />
+    <item name="tvCrashSummary" type="id" />
+    <item name="btnCrashClear" type="id" />
+    <item name="tvKeyMask" type="id" />
+    <item name="etApiKey" type="id" />
+    <item name="btnToggleApiKey" type="id" />
+    <item name="btnCopyApiKey" type="id" />
+    <item name="btnSaveApi" type="id" />
+    <item name="tvApiSaved" type="id" />
+    <item name="tvKeyWarning" type="id" />
+    <item name="tvApiNotes" type="id" />
+    <item name="tvVersion" type="id" />
+    <item name="btnCheckUpdate" type="id" />
+    <item name="btnPhoneUpdate" type="id" />
+    <item name="btnPushGlasses" type="id" />
+    <item name="swUpdateAutoPush" type="id" />
+    <item name="tvUpdateStatus" type="id" />
+    <item name="btnDonate" type="id" />
+    <item name="btnDonateLink" type="id" />
+    <item name="tvDonateLink" type="id" />
+</resources>

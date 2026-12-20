@@ -1,0 +1,390 @@
+package com.balni.translator.shared.protocol
+
+import com.balni.translator.shared.MiniJson
+import com.balni.translator.shared.bool
+import com.balni.translator.shared.num
+import com.balni.translator.shared.str
+
+/**
+ * 폰 ↔ 로키드 안경 블루투스 SPP(JSON 한 줄, `\n` 구분) 프로토콜 — Balni 내비·유튜브영상번역과 같은 구조다.
+ *
+ * 폰 → 안경
+ *  · `subtitle`  — 안경 HUD 한 건 (모드·본문 줄·원문·한글 발음·뱃지·글자 크기·줄 수·유지 시간·하단 키 스트립·턴/마이크 상태)
+ *  · `status`    — 상태 한 줄 + 연결·배터리·마이크·턴·마이크 잠금 표시
+ *  · `clear`     — 자막 지우기
+ *  · `mic_req`   — 안경 앱 직접 녹음 시작/정지 요청 (마이크 경로 = 안경 직접 녹음일 때)
+ *  · `apk_start` / `apk_chunk` / `apk_end` — 안경 앱 무선 펌업
+ * 안경 → 폰
+ *  · `hello`, `ack`, `tap`(되묻기·페이지·읽기 잠금 해제·확인), `longpress`(상대 말하기), `toggle`(턴 직접 전환)
+ *  · `version_info` — 안경 앱 버전 보고 (폰이 펌업 여부 판단)
+ *  · `apk_result`   — 안경 앱 수신·SHA-256 검증 결과
+ *  · `mic_start` / `mic_chunk` / `mic_stop` — 안경 앱이 직접 녹음한 16kHz 모노 PCM(Base64) 전송
+ */
+object Protocol {
+    const val TYPE = "t"
+    const val ID = "id"
+    const val MODE = "mode"
+    const val MAIN = "main"
+    const val ORIG = "orig"
+    const val PRON = "pron"
+    const val BADGE = "badge"
+    const val FONT_SIZE = "fs"
+    const val MAX_LINES = "lines"
+    const val DURATION = "dur"
+    const val STRIP = "strip"
+    const val TURN = "turn"
+    const val MIC = "mic"
+    const val STATE = "state"
+    const val URGENT = "urgent"
+    const val PAGE = "page"
+    const val PAGES = "pages"
+    const val SENT_AT = "sentAt"
+
+    const val STATUS_TEXT = "text"
+    const val CONNECTED = "conn"
+    const val BATTERY = "bat"
+    const val LOCKED = "lock"
+    const val MIC_ON = "micOn"
+
+    const val TAP_KIND = "kind"
+    const val MIC_ON_ARG = "on"
+    const val MIC_SEQ = "seq"
+    const val MIC_RATE = "sr"
+    const val MIC_DATA = "data"
+    const val MIC_FINAL = "final"
+
+    const val COUNT = "n"
+    const val MESSAGE = "msg"
+
+    const val VERSION = "ver"
+    const val VERSION_NAME = "verName"
+    const val APK_SIZE = "apkSize"
+    const val APK_CHUNKS = "apkN"
+    const val APK_INDEX = "apkIdx"
+    const val APK_DATA = "apkData"
+    const val APK_SHA = "apkSha"
+    const val APK_TARGET = "target"
+    const val OK = "ok"
+
+    object MessageType {
+        const val SUBTITLE = "subtitle"
+        const val STATUS = "status"
+        const val CLEAR = "clear"
+        const val MIC_REQ = "mic_req"
+        const val HELLO = "hello"
+        const val ACK = "ack"
+        const val TAP = "tap"
+        const val LONG_PRESS = "longpress"
+        const val TOGGLE = "toggle"
+        const val VERSION_INFO = "version_info"
+        const val APK_START = "apk_start"
+        const val APK_CHUNK = "apk_chunk"
+        const val APK_END = "apk_end"
+        const val APK_RESULT = "apk_result"
+        const val MIC_START = "mic_start"
+        const val MIC_CHUNK = "mic_chunk"
+        const val MIC_STOP = "mic_stop"
+    }
+}
+
+/** 안경 HUD 표시 모드 */
+object HudMode {
+    /** 상대 말 → 한국어 번역 (상대 말 차례) */
+    const val OTHER_KO = "ko"
+    /** 내 말(한국어) → 현지어 원문 + 한글 발음 (내가 읽는 중 · 마이크 잠금) */
+    const val MY_PRON = "pron"
+    /** 안내 한 줄 */
+    const val NOTICE = "notice"
+}
+
+/** 폰 → 안경: 안경 HUD 에 띄울 한 건 */
+data class SubtitleMessage(
+    val id: String = "",
+    val mode: String = HudMode.OTHER_KO,
+    val main: String = "",
+    val original: String = "",
+    val pronunciation: String = "",
+    val badge: String = "",
+    val fontSize: String = "medium",
+    val maxLines: Int = 3,
+    val durationMs: Long = 8000L,
+    /** 하단 고정 스트립 — 숫자·금액·시간·게이트 (확인 전까지 사라지지 않는다) */
+    val strip: String = "",
+    /** 지금 차례 — `me` / `other` */
+    val turn: String = "other",
+    /** 마이크 경로 짧은 이름 — `폰` / `안경` / `HFP` */
+    val mic: String = "폰",
+    /** 상태 짧은 문구 — 예: `읽는 중 · 마이크 꺼짐` */
+    val state: String = "",
+    val urgent: Boolean = false,
+    val page: Int = 1,
+    val pages: Int = 1,
+    val sentAtMillis: Long = 0L
+)
+
+/** 폰 → 안경: 상태 한 줄 + 하단 스트립 상태 */
+data class StatusMessage(
+    val text: String = "",
+    val count: Int = 0,
+    val message: String = "",
+    val connected: Boolean = true,
+    val batteryPercent: Int = -1,
+    val micOn: Boolean = false,
+    val turn: String = "other",
+    val locked: Boolean = false
+)
+
+/** 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) */
+data class TapMessage(val kind: String = TapMessage.KIND_RESUME) {
+    companion object {
+        const val KIND_RESUME = "resume"
+        const val KIND_NEXT = "next"
+        const val KIND_CONFIRM = "confirm"
+    }
+}
+
+data class GlassesVersion(val versionCode: Int = 0, val versionName: String = "")
+
+data class ApkStartInfo(
+    val totalSize: Long = 0L,
+    val totalChunks: Int = 0,
+    val sha256: String = "",
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val target: String = TARGET_GLASSES
+) {
+    companion object {
+        const val TARGET_GLASSES = "glasses"
+    }
+}
+
+data class ApkChunkInfo(val index: Int = 0, val data: String = "")
+data class ApkResult(val ok: Boolean = false, val message: String = "")
+
+/** 안경 앱이 직접 녹음한 16kHz 모노 PCM 조각 */
+data class MicChunk(
+    val seq: Int = 0,
+    val sampleRate: Int = 16000,
+    val data: String = "",
+    val final: Boolean = false
+)
+
+object TranslatorCodec {
+
+    fun encodeSubtitle(m: SubtitleMessage): String {
+        val sb = StringBuilder(1024)
+        sb.append('{')
+        sb.append(q(Protocol.TYPE)).append(':').append(q(Protocol.MessageType.SUBTITLE)).append(',')
+        sb.append(q(Protocol.ID)).append(':').append(q(m.id)).append(',')
+        sb.append(q(Protocol.MODE)).append(':').append(q(m.mode)).append(',')
+        sb.append(q(Protocol.MAIN)).append(':').append(q(m.main)).append(',')
+        sb.append(q(Protocol.ORIG)).append(':').append(q(m.original)).append(',')
+        sb.append(q(Protocol.PRON)).append(':').append(q(m.pronunciation)).append(',')
+        sb.append(q(Protocol.BADGE)).append(':').append(q(m.badge)).append(',')
+        sb.append(q(Protocol.FONT_SIZE)).append(':').append(q(m.fontSize)).append(',')
+        sb.append(q(Protocol.MAX_LINES)).append(':').append(m.maxLines).append(',')
+        sb.append(q(Protocol.DURATION)).append(':').append(m.durationMs).append(',')
+        sb.append(q(Protocol.STRIP)).append(':').append(q(m.strip)).append(',')
+        sb.append(q(Protocol.TURN)).append(':').append(q(m.turn)).append(',')
+        sb.append(q(Protocol.MIC)).append(':').append(q(m.mic)).append(',')
+        sb.append(q(Protocol.STATE)).append(':').append(q(m.state)).append(',')
+        sb.append(q(Protocol.URGENT)).append(':').append(m.urgent).append(',')
+        sb.append(q(Protocol.PAGE)).append(':').append(m.page).append(',')
+        sb.append(q(Protocol.PAGES)).append(':').append(m.pages).append(',')
+        sb.append(q(Protocol.SENT_AT)).append(':').append(m.sentAtMillis)
+        sb.append('}')
+        return sb.toString()
+    }
+
+    fun decodeSubtitle(line: String): SubtitleMessage? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.SUBTITLE) return null
+        val main = map.str(Protocol.MAIN)
+        if (main.isBlank()) return null
+        return SubtitleMessage(
+            id = map.str(Protocol.ID),
+            mode = map.str(Protocol.MODE).ifBlank { HudMode.OTHER_KO },
+            main = main,
+            original = map.str(Protocol.ORIG),
+            pronunciation = map.str(Protocol.PRON),
+            badge = map.str(Protocol.BADGE),
+            fontSize = map.str(Protocol.FONT_SIZE).ifBlank { "medium" },
+            maxLines = map.num(Protocol.MAX_LINES).toInt().takeIf { it in 1..4 } ?: 3,
+            durationMs = map.num(Protocol.DURATION).toLong().takeIf { it > 0 } ?: 8000L,
+            strip = map.str(Protocol.STRIP),
+            turn = map.str(Protocol.TURN).ifBlank { "other" },
+            mic = map.str(Protocol.MIC).ifBlank { "폰" },
+            state = map.str(Protocol.STATE),
+            urgent = map.bool(Protocol.URGENT),
+            page = map.num(Protocol.PAGE).toInt().takeIf { it >= 1 } ?: 1,
+            pages = map.num(Protocol.PAGES).toInt().takeIf { it >= 1 } ?: 1,
+            sentAtMillis = map.num(Protocol.SENT_AT).toLong()
+        )
+    }
+
+    fun encodeStatus(s: StatusMessage): String {
+        val sb = StringBuilder(320)
+        sb.append('{')
+        sb.append(q(Protocol.TYPE)).append(':').append(q(Protocol.MessageType.STATUS)).append(',')
+        sb.append(q(Protocol.STATUS_TEXT)).append(':').append(q(s.text)).append(',')
+        sb.append(q(Protocol.COUNT)).append(':').append(s.count).append(',')
+        sb.append(q(Protocol.MESSAGE)).append(':').append(q(s.message)).append(',')
+        sb.append(q(Protocol.CONNECTED)).append(':').append(s.connected).append(',')
+        sb.append(q(Protocol.BATTERY)).append(':').append(s.batteryPercent).append(',')
+        sb.append(q(Protocol.MIC_ON)).append(':').append(s.micOn).append(',')
+        sb.append(q(Protocol.TURN)).append(':').append(q(s.turn)).append(',')
+        sb.append(q(Protocol.LOCKED)).append(':').append(s.locked)
+        sb.append('}')
+        return sb.toString()
+    }
+
+    fun decodeStatus(line: String): StatusMessage? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.STATUS) return null
+        return StatusMessage(
+            text = map.str(Protocol.STATUS_TEXT),
+            count = map.num(Protocol.COUNT).toInt(),
+            message = map.str(Protocol.MESSAGE),
+            connected = map.bool(Protocol.CONNECTED),
+            batteryPercent = map.num(Protocol.BATTERY).toInt().let { if (it == 0 && !map.containsKey(Protocol.BATTERY)) -1 else it },
+            micOn = map.bool(Protocol.MIC_ON),
+            turn = map.str(Protocol.TURN).ifBlank { "other" },
+            locked = map.bool(Protocol.LOCKED)
+        )
+    }
+
+    fun encodeClear(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.CLEAR) + "}"
+
+    fun encodeHello(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.HELLO) + "}"
+
+    fun encodeAck(id: String): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.ACK) + "," + q(Protocol.ID) + ":" + q(id) + "}"
+
+    fun encodeTap(kind: String = TapMessage.KIND_RESUME): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.TAP) + "," + q(Protocol.TAP_KIND) + ":" + q(kind) + "}"
+
+    fun decodeTap(line: String): TapMessage? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.TAP) return null
+        val kind = map.str(Protocol.TAP_KIND).ifBlank { TapMessage.KIND_RESUME }
+        return TapMessage(kind)
+    }
+
+    fun encodeLongPress(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.LONG_PRESS) + "}"
+
+    fun encodeToggle(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.TOGGLE) + "}"
+
+    /** 안경 앱 직접 녹음 시작/정지 요청 */
+    fun encodeMicRequest(on: Boolean): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.MIC_REQ) + "," + q(Protocol.MIC_ON_ARG) + ":" + on + "}"
+
+    fun decodeMicRequest(line: String): Boolean? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.MIC_REQ) return null
+        return map.bool(Protocol.MIC_ON_ARG)
+    }
+
+    fun encodeVersionInfo(version: GlassesVersion): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.VERSION_INFO) + "," +
+            q(Protocol.VERSION) + ":" + version.versionCode + "," +
+            q(Protocol.VERSION_NAME) + ":" + q(version.versionName) + "}"
+
+    fun decodeVersionInfo(line: String): GlassesVersion? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.VERSION_INFO) return null
+        return GlassesVersion(
+            versionCode = map.num(Protocol.VERSION).toInt(),
+            versionName = map.str(Protocol.VERSION_NAME)
+        )
+    }
+
+    // ── 안경 앱 직접 녹음 (16kHz 모노 PCM) ─────────────────────────────
+
+    fun encodeMicStart(sampleRate: Int = 16000): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.MIC_START) + "," + q(Protocol.MIC_RATE) + ":" + sampleRate + "}"
+
+    fun decodeMicStart(line: String): Int? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.MIC_START) return null
+        return map.num(Protocol.MIC_RATE).toInt().takeIf { it > 0 } ?: 16000
+    }
+
+    fun encodeMicChunk(chunk: MicChunk): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.MIC_CHUNK) + "," +
+            q(Protocol.MIC_SEQ) + ":" + chunk.seq + "," +
+            q(Protocol.MIC_RATE) + ":" + chunk.sampleRate + "," +
+            q(Protocol.MIC_FINAL) + ":" + chunk.final + "," +
+            q(Protocol.MIC_DATA) + ":" + q(chunk.data) + "}"
+
+    fun decodeMicChunk(line: String): MicChunk? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.MIC_CHUNK) return null
+        return MicChunk(
+            seq = map.num(Protocol.MIC_SEQ).toInt(),
+            sampleRate = map.num(Protocol.MIC_RATE).toInt().takeIf { it > 0 } ?: 16000,
+            data = map.str(Protocol.MIC_DATA),
+            final = map.bool(Protocol.MIC_FINAL)
+        )
+    }
+
+    fun encodeMicStop(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.MIC_STOP) + "}"
+
+    // ── 안경 앱 무선 펌업 ─────────────────────────────────────────────
+
+    fun encodeApkStart(info: ApkStartInfo): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.APK_START) + "," +
+            q(Protocol.APK_SIZE) + ":" + info.totalSize + "," +
+            q(Protocol.APK_CHUNKS) + ":" + info.totalChunks + "," +
+            q(Protocol.APK_SHA) + ":" + q(info.sha256) + "," +
+            q(Protocol.VERSION) + ":" + info.versionCode + "," +
+            q(Protocol.VERSION_NAME) + ":" + q(info.versionName) + "," +
+            q(Protocol.APK_TARGET) + ":" + q(info.target) + "}"
+
+    fun decodeApkStart(line: String): ApkStartInfo? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.APK_START) return null
+        return ApkStartInfo(
+            totalSize = map.num(Protocol.APK_SIZE).toLong(),
+            totalChunks = map.num(Protocol.APK_CHUNKS).toInt(),
+            sha256 = map.str(Protocol.APK_SHA),
+            versionCode = map.num(Protocol.VERSION).toInt(),
+            versionName = map.str(Protocol.VERSION_NAME),
+            target = map.str(Protocol.APK_TARGET).ifBlank { ApkStartInfo.TARGET_GLASSES }
+        )
+    }
+
+    fun encodeApkChunk(index: Int, base64: String): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.APK_CHUNK) + "," +
+            q(Protocol.APK_INDEX) + ":" + index + "," +
+            q(Protocol.APK_DATA) + ":" + q(base64) + "}"
+
+    fun encodeApkChunk(info: ApkChunkInfo): String = encodeApkChunk(info.index, info.data)
+
+    fun decodeApkChunk(line: String): ApkChunkInfo? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.APK_CHUNK) return null
+        return ApkChunkInfo(
+            index = map.num(Protocol.APK_INDEX).toInt(),
+            data = map.str(Protocol.APK_DATA)
+        )
+    }
+
+    fun encodeApkEnd(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.APK_END) + "}"
+
+    fun encodeApkResult(result: ApkResult): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.APK_RESULT) + "," +
+            q(Protocol.OK) + ":" + result.ok + "," +
+            q(Protocol.MESSAGE) + ":" + q(result.message) + "}"
+
+    fun decodeApkResult(line: String): ApkResult? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.APK_RESULT) return null
+        return ApkResult(ok = map.bool(Protocol.OK), message = map.str(Protocol.MESSAGE))
+    }
+
+    /** 수신 메시지 종류만 빠르게 — 큰 오디오 줄에서도 앞부분만 본다(패키지 miniJson 대신 가벼운 정규식). */
+    fun typeOf(line: String): String =
+        Regex("\\\"t\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"").find(line.take(256))?.groupValues?.get(1).orEmpty()
+
+    private fun q(value: String): String = MiniJson.quote(value)
+}

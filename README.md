@@ -1,0 +1,162 @@
+# Balni 양방향 통역 (Balni Translator)
+
+> **개인 개발·테스트용 앱입니다.** 실기기(폰·로키드 AI 글래스) 동작은 일부 항목이 아직 확인 전입니다 — 아래 [실기기·실API 미확인 항목](#실기기실api-미확인-항목)을 꼭 읽어 주세요.
+
+폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
+
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 1 / versionName 1.0)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 1 / versionName 1.0)
+- 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
+- 빌드: `targetSdk 36` · `minSdk 29` · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+
+---
+
+## 무엇을 해 주나
+
+| 구분 | 내용 |
+|---|---|
+| 방향 | **턴 기반** — 1탭 = 나 말하기(한국어 → 현지어 + 한글 발음), 길게 누르기 = 상대 말하기(현지어 → 한국어). 자동 감지로 방향이 뒤집히지 않습니다(자동 감지는 선택적 참고 뱃지). |
+| 내 말 | 안경에 **현지어 원문(작게) + 한글 발음(30px 3줄, 내가 읽기)**. 읽는 동안 **마이크 잠금(3~4초)** — 안경 1탭으로 즉시 재개. |
+| 상대 말 | 안경에 **한국어 번역(30px 3줄)** + 현지어 원문(작게). 긴급·금액·장문은 자동으로 **24px 3줄**로 전환. |
+| 하단 스트립 | **숫자·금액·시간·게이트** 추출 고정 스트립(`₩65,000 · 14:30 · Gate 12`) + 연결/턴/마이크/잠금 + 배터리. 사용자가 확인(1탭)할 때까지 유지. |
+| 에코·역번역 방지 | ① 한글 발음 읽는 동안 마이크 잠금 ② **TTS 기본 OFF**(켤 때만 재생 중 게이트 + 종료 후 300ms 쿨다운) ③ 통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`) 마이크 차단. |
+| 번역 1차 | **Gemini API `gemini-3.5-flash-lite`** (설정에서 모델 ID 변경 가능, 2026-12-01 종료된 `gemini-2.5-flash`/`pro`는 자동 차단). `responseSchema` JSON · `requestId` 멱등 캐시 · 타임아웃·지수 백오프. 키는 `x-goog-api-key` 헤더로만. |
+| 번역 2차(오프라인) | **Google ML Kit Translation**(온디바이스, 한국어↔영/일/중). 키 공란·오프라인·무료 한도 소진·429/503/타임아웃/키 오류 시 자동 폴백. 음성은 기기 음성인식(오프라인 선호)으로 글자를 얻어 번역합니다. |
+| 폰 메인 | **심플** — 언어 쌍(한↔영/일/중) · 시작/종료 · 나/상대 턴 버튼 · 핵심 결과(원문·한국어 번역·한글 발음·키 스트립) · 직접 입력 · 상대에게 보여주기 카드(180° 회전) · 무료 한도/원화 비용 배지. |
+| ⚙️ 설정(우측 상단 드롭다운) | ⚙️ 통역 설정 · 🔑 API 입력 · 🔄 펌업 (업데이트) · ☕ 후원하기. **하위 화면에서 뒤로가기 → 앱 종료가 아니라 ⚙️ 드롭다운 복귀**(`OnBackPressedCallback`, Android API 36). |
+| 마이크 경로 3종 | ① **폰 마이크**(기본) ② **안경 앱 직접 녹음**(`AudioRecord` 16kHz 모노 → SPP, **실기기 미확인**) ③ **HFP/SCO 폴백**(빔포밍·A2DP 중단 경고 표시). |
+
+---
+
+## 내려받기 (apk-latest 릴리스)
+
+| 파일 | 설명 |
+|---|---|
+| `BalniTranslator-Phone-v1.0.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 1 · versionName 1.0 |
+| `BalniTranslator-Glasses-v1.0.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 1 · versionName 1.0 |
+| `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
+| `release-notes.md` | 릴리스 노트 |
+
+릴리스 페이지: `https://github.com/ssil247-boop/balni-translator/releases/tag/apk-latest`
+
+---
+
+## 처음 실행 고지 3종
+
+첫 실행 때 다이얼로그로 알려 줍니다(⚙️ 통역 설정 → 안내 · 안전에서 다시 보기).
+
+1. **해외 서버 전송** — 음성(녹음)과 번역할 문장은 번역을 위해 Google 서버(미국)로 전송됩니다. 오프라인일 때만 기기 안의 ML Kit 번역을 씁니다.
+2. **무료 API 키 주의** — 본인이 발급한 Gemini 무료 API 키는 입력·출력이 Google 제품 개선(학습)에 사용될 수 있습니다. 사적인 대화는 유료 키를 권합니다. 키는 이 휴대폰 Keystore 에만 암호화 저장됩니다.
+3. **상대방에게 미리 알리세요** — 대화 상대의 말을 녹음·번역합니다. 통역 전에 상대에게 알려 주세요(국가·지역에 따라 녹음 동의 법이 다릅니다).
+
+---
+
+## 무료 한도 · 비용 · 약관
+
+- Gemini **무료 티어** 기준: `gemini-3.5-flash-lite` 약 **500 RPD**, `gemini-3.8-flash` 약 **20 RPD**(계정별로 다를 수 있음 — Google AI Studio 에서 확인). 한도는 **태평양 자정(한국 시간 16~17시)** 에 초기화됩니다.
+- 비용 어림(2026-12-21 공식 가격표): 오디오 25토큰/초 · 프롬프트 약 1,240토큰 · 출력 약 70토큰 기준 **Flash-Lite 턴당 약 0.8원**. 앱 메인에 `오늘 42/500 · 약 34원` 배지를 띄웁니다.
+- 무료 키의 입력·출력은 Google 제품 개선(학습)에 사용될 수 있습니다(유료 티어는 아님).
+- ML Kit Translation 은 Google 의 ML Kit 약관을 따르며, 언어 모델(약 30MB/언어)을 기기에 내려받아 사용합니다.
+- 이 앱은 **비공식 크롤링·상용 앱 복제·키 하드코딩이 없습니다.** 사용자 본인이 발급한 키를 그 휴대폰에만 저장합니다.
+
+---
+
+## 개인정보 · 보안
+
+- API 키: **`EncryptedSharedPreferences`**(Android Keystore AES256_GCM · 키 이름 AES256_SIV)에 저장. 평문 `SharedPreferences`·소스·APK·저장소·로그·크래시 기록에 남기지 않습니다.
+- API 키 입력 칸: 마스킹(`••••`) + **`👁️ 보기`/`🙈 숨기기`** + **`📋 복사`**(Android 13+ 민감 클립보드 `EXTRA_IS_SENSITIVE`) · **`onPause()` 자동 다시 가림** · `bindViews()` 완료 후 와이어링.
+- 키 전송: **`x-goog-api-key` 헤더로만**. URL 쿼리(`?key=`)에 넣지 않으며, 보내기 전 URL 검증(`GeminiSecurity.assertSafeUrl`).
+- **대화 원문·음성은 저장하지 않습니다.** 최근 번역 1건(복원용)과 날짜별 사용량 합계(횟수·토큰)만 이 기기에 남습니다.
+- 로그에 발화 원문·API 키를 남기지 않습니다(정적 테스트로 강제).
+- 안경 링크: **본드(페어링) 기기만** 접속(secure RFCOMM 우선 → insecure 폴백), writer `synchronized`.
+- 펌업: 새 APK 내려받기에 **4자리 비밀번호 게이트**(솔트 + SHA-256 해시로만 검증, 원문은 코드·테스트·문서에 없음). 입력란은 항상 공란·`numberPassword`·보기/복사 불가.
+
+---
+
+## Balni 공통 가이드라인 준수 체크
+
+| # | 가이드라인 | 적용 |
+|---|---|---|
+| 1 | 폰+안경 2-APK · 자동 펌업 ON/OFF · 수동 펌업 비밀번호 게이트(평문 금지) | ✅ 2-APK · `swAutoPush`/`swUpdateAutoPush` 기본 ON · `UpdatePasswordGate`(솔트+SHA-256) |
+| 2 | 심플 메인 + ⚙️ 드롭다운에 API·세부조건·펌업·후원 | ✅ 메인 8요소 · ⚙️ 4줄(통역 설정/API 입력/펌업/후원) |
+| 3 | 설정 뒤로가기 → ⚙️ 복귀 (`OnBackPressedCallback`, API 36) | ✅ `SettingsActivity.returnToMenu()` → `RESULT_OK` → MainActivity 가 ⚙️ 팝업 재표시 |
+| 4 | API 키 마스킹·👁️ 보기·📋 복사·`onPause` 가림·`EncryptedSharedPreferences`·`bindViews()` 후 와이어링 | ✅ `ApiKeyFieldPolicy` · `SecureKeyStore` · `wireApiKeyRevealAndCopy()` (정적 테스트) |
+| 5 | 녹색(`#00FF66`/`#00E676`) 테마 · 다크 배경 | ✅ 안경 `#00FF66` 3단계, 폰 `#00E676`/`#070C09`/`#0F1813` |
+| 6 | GitHub 유사 앱 벤치마킹 + 출처 표기 + 무료 한도/약관 고지 | ✅ 아래 벤치마킹 · `LICENSE` · 온보딩 3고지 · API 화면 고지 |
+| 7 | 시뮬레이션·회귀 테스트 0 fail + 480×640 겹침 0건 + 예상화면 2장 | ✅ **107개 테스트 통과/실패 0** · 겹침 0건(12상태) · `downloads/balni_translator_v1_0/preview_v1_0_*.png` |
+| 8 | 진행률 10% 단위 막대 보고 · 실기기/실API 미확인 항목 구분 | ✅ |
+| 추가 | 앱 실행 완결성 점검(생명주기 순서·R.id·복원·실패 경로·Manifest) | ✅ `CompletenessAuditTest` (아래 참고) |
+
+---
+
+## 벤치마킹한 공개 패턴 (코드 복제 없음)
+
+| 출처 | 패턴 | 적용 |
+|---|---|---|
+| Even Realities G2 공식 문서 | 글래스는 한 방향, 반대 방향 번역은 폰 앱에 | 안경=상대 번역/내 한글 발음, 폰=대화 카드 |
+| RayNeo iO / X3 Pro | 렌즈=상대 번역, 폰=내 말 보여주기(뒤집기) | **상대에게 보여주기 카드**(180° 회전) |
+| Rokid Glasses 공식 | 모드별 지원 언어 분리(자동감지 vs 언어쌍 고정) | 언어쌍 고정 기본 + 선택적 자동 감지(참고용) |
+| MentraOS LiveTranslation (공개 아이디어) | 신뢰도 기반 필터, AR 자동 줄바꿈, 40초 무음 자동 지움 | `PartialUpdateFilter` · `TextCut` · `SilenceClearPolicy` |
+| Android HFP 문서 | HFP 는 착용자 빔포밍·A2DP 동시 불가 | 마이크 3경로 + HFP 경고 |
+
+---
+
+## 저장소 구조
+
+```
+balni-translator/
+├── shared/     순수 Kotlin/JVM — 프로토콜, 480×640 HUD 레이아웃, TextCut, 한글 발음, 키 정보 추출,
+│               턴 상태머신·에코 가드, Gemini 프로토콜·멱등 캐시, 사용량 미터, 폴백, 세션, 펌업 릴리스
+├── phone/      Balni 양방향 통역 — MainActivity, SettingsActivity, TranslatorRuntime,
+│               TranslatorService(FGS microphone), GlassesLink/GlassesLinkService, GeminiClient,
+│               MlKitTranslator, OfflineSpeechRecognizer, SecureKeyStore, Prefs, UpdateManager …
+├── glasses/    Balni 통역 HUD — HudActivity, HudView, BluetoothClient, GlassesMicRecorder, HudState
+├── docs/       architecture.md, release-notes-v1.0.md, release-body-apk-latest.md, github-workflow-build.yml
+├── tools/      build.sh, render_preview.py
+└── downloads preview (저장소 밖: downloads/balni_translator_v1_0/)
+```
+
+자세한 설계는 [`docs/architecture.md`](docs/architecture.md) 참고.
+
+---
+
+## 검증 결과
+
+### JVM 단위·회귀 테스트 — **107개 통과, 실패 0**
+
+| 모듈 | 테스트 수 | 주요 내용 |
+|---|---:|---|
+| `:shared` | 72 | HUD 480×640 겹침 0건(20종 문장·배터리 7값·상태 4종) · 30px 14자/24px 18자 · 서로게이트 안전 절단 · 금액/시간/게이트 추출 · 한글 발음 길이·읽기 잠금 3~4초 · 턴 상태머신 · 에코 가드(잠금·해제·TTS 300ms·통화) · 부분 자막 필터·300ms 스로틀 · 40초 무음 · Gemini 요청(헤더 키·URL 노출 0·종료 모델 차단·스키마) · 멱등 캐시·백오프 · 무료 한도 500/20·비용 0.8원·태평양 자정 리셋 · ML Kit 폴백 · 프로토콜 왕복 · 세션·펌업 · VAD/WAV |
+| `:phone` | 26 | 설정 기본값·정규화 · 마스킹/키 형식 · 모델 ID 검증 · API 키 보기/복사 정책 · 펌업 비밀번호 해시 검증(평문 없음) · 마이크 3경로 · 후원 · UI 정책 · EdgeInset · CrashRecorder · **실행 완결성 정적 감사**(생명주기 순서·lateinit 초기화·R.id/리소스 일치·복원 필드·실패 경로·Manifest/FGS/targetSdk 36·뒤로가기 복귀·키 보안) |
+| `:glasses` | 9 | HudState(스트립 유지·확인·연결 끊김·우선순위) · HUD 프레임 12상태 겹침 0건 · BluetoothClient 본드 검증/secure 우선/synchronized/64KB · HudActivity 탭 매핑·마이크 권한 · GlassesMicRecorder 16kHz·3200바이트·해제 · 프로토콜 왕복 |
+
+### 빌드·서명
+
+- `phone`: `versionCode 1`, `versionName 1.0`, `targetSdkVersion 36`, 27.4MB (arm64-v8a — ML Kit 네이티브 라이브러리 포함)
+- `glasses`: `versionCode 1`, `versionName 1.0`, `targetSdkVersion 36`, 6.3MB
+- 서명: `debug.keystore`(기존 Balni 앱과 같은 키) — `apksigner` 인증서 SHA-256 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462`
+- 릴리스 `apk-latest` 업로드 후 **원격 재다운로드 `sha256sum -c` 일치 검증**
+
+---
+
+## 실기기·실API 미확인 항목
+
+정직하게 구분합니다 — 아래는 단위 테스트·정적 감사·빌드로 검증할 수 없는 항목입니다.
+
+1. **안경 앱 직접 녹음** — 로키드 안경에서 `AudioRecord` 가 마이크를 잡을 수 있는지, 16kHz PCM 100ms 조각의 **SPP 연속 전송 안정성·지연**, **배터리(210mAh) 소모**.
+2. **안경 스피커/TTS 누설·AEC** — TTS 기본 OFF 가 맞는지, TTS 를 켰을 때 SCO 전환 지연·되먹임.
+3. **HFP/SCO 폴백** — 빔포밍으로 상대 말이 얼마나 줄어드는지, A2DP 중단 체감.
+4. **실제 Gemini 3.5 Flash-Lite** — 실키로 TTFT·JSON 스키마 안정성·계정별 무료 RPD(500) 확인 필요. 이 저장소에는 API 키가 없습니다.
+5. **ML Kit 실기기 모델 다운로드** — 첫 언어 모델(약 30MB/언어) 다운로드·오프라인 번역 품질, 기기 음성인식(오프라인 선호) 언어팩 유무.
+6. **실기기 가독성** — 480×640 30px 3줄(주간 1500니트/야간 저휘도), 12cps 체감.
+7. **안경 링크·펌업 실기기** — `Glasses_7727` 본드 연결, 재연결 시 세션 복원, SPP 펌업 전송 속도.
+8. 폰·안경 앱의 실제 설치·실행·권한 요청 흐름은 실기기에서 확인해야 합니다. (에뮬레이터·실기기 실행은 이 작업 환경에 없습니다.)
+
+---
+
+## 라이선스 · 출처
+
+- 이 저장소의 코드: **MIT License** ([`LICENSE`](LICENSE)).
+- 사용한 공개 라이브러리: AndroidX Core/AppCompat/Security-Crypto (Apache-2.0), **Google ML Kit Translation** (Google APIs Terms / ML Kit Terms), **Gemini API** (Google APIs Terms).
+- 벤치마킹은 공개 문서·오픈소스의 **아이디어만** 참고했고 코드·문구를 복제하지 않았습니다.
+- 이 앱은 Google·Rokid 와 공식 제휴 관계가 없는 개인 개발 앱입니다.
