@@ -445,9 +445,9 @@ class SettingsActivity : AppCompatActivity() {
             setOnClickListener {
                 val raw = etApiKey.text?.toString().orEmpty()
                 TranslatorRuntime.prefs.geminiApiKey = SettingsPolicy.normalizeApiKey(raw)
-                tvApiSaved.text = SettingsPolicy.savedText(SettingsPolicy.apiSaveMessage(raw))
                 setApiKeyVisible(false)
                 refreshApi()
+                tvApiSaved.text = SettingsPolicy.savedText(SettingsPolicy.apiSaveMessage(raw))
             }
         }
         card.addView(btnSaveApi, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })

@@ -108,6 +108,17 @@ object TranslatorRuntime {
         if (turnMachine.state == TurnState.SHOW_MINE) {
             echoGuard.releaseReadingLock(System.currentTimeMillis())
             turnMachine.handle(TurnEvent.LOCK_TIMEOUT)
+            updateGlassesMicRequest()
+            sendStatus()
+            notifyListeners()
+        }
+    }
+
+    /** 상대 말 번역을 잠깐 보여 준 뒤 자동으로 내 차례(마이크 열기)로 넘어간다 */
+    private val displayDoneRunnable = Runnable {
+        if (turnMachine.state == TurnState.SHOW_OTHER) {
+            turnMachine.handle(TurnEvent.DISPLAY_DONE)
+            updateGlassesMicRequest()
             sendStatus()
             notifyListeners()
         }
@@ -221,6 +232,7 @@ object TranslatorRuntime {
         sessionActive = false
         pendingRequest = false
         main.removeCallbacks(lockTimeoutRunnable)
+        main.removeCallbacks(displayDoneRunnable)
         TranslatorService.stopSession(appContext)
         turnMachine.handle(TurnEvent.STOP)
         updateGlassesMicRequest()
@@ -343,8 +355,9 @@ object TranslatorRuntime {
         // 안경 HUD 메시지 만들기 (30px 3줄 → 넘치면 24px 3줄/페이지)
         val lang = prefs.targetLang
         val isMine = r.direction == Direction.KO_TO_TARGET
-        val mainRaw = if (isMine) HangulPronunciation.forHud(r.targetText, r.pronunciationHangul) else r.translationKo
-        val original = if (isMine) r.targetText else r.targetText
+        val mainRaw = (if (isMine) HangulPronunciation.forHud(r.targetText, r.pronunciationHangul) else r.translationKo)
+            .ifBlank { r.translationKo.ifBlank { r.targetText } }
+        val original = r.targetText
         val badge = if (isMine) "[KO → ${lang.uppercase()}] 내 말 · 한글 발음" else UiPolicy.otherBadge(lang)
         val urgent = HangulPronunciation.isUrgent(r.translationKo) || HangulPronunciation.isUrgent(mainRaw)
         val sizeForWrap = if (urgent || prefs.fontSizeKey == "small") 24f else 30f
@@ -379,12 +392,15 @@ object TranslatorRuntime {
             glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(first))
         }
 
-        // 읽는 동안 마이크 잠금 (내 말일 때)
+        // 읽는 동안 마이크 잠금 (내 말일 때) / 상대 말 번역은 잠깐 보여 준 뒤 내 차례로
+        main.removeCallbacks(lockTimeoutRunnable)
+        main.removeCallbacks(displayDoneRunnable)
         if (isMine) {
             val pron = mainRaw
             echoGuard.onPronunciationShown(now, pron)
-            main.removeCallbacks(lockTimeoutRunnable)
             main.postDelayed(lockTimeoutRunnable, HangulPronunciation.readingLockMs(pron))
+        } else {
+            main.postDelayed(displayDoneRunnable, if (pages.size > 1) 6_000L else 3_500L)
         }
 
         // 저장 (복원용 1건 + 세션)
@@ -503,6 +519,7 @@ object TranslatorRuntime {
         }
         // 재개 — 읽는 동안 마이크 잠금을 즉시 풀고 상대 말 듣기로
         main.removeCallbacks(lockTimeoutRunnable)
+        main.removeCallbacks(displayDoneRunnable)
         echoGuard.releaseReadingLock(now)
         if (sessionActive && (turnMachine.state == TurnState.SHOW_MINE || turnMachine.state == TurnState.SHOW_OTHER || turnMachine.state == TurnState.LOCKED)) {
             turnMachine.handle(TurnEvent.GLASSES_TAP)

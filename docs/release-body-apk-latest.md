@@ -14,12 +14,12 @@ VERSION_NAME=1.0
 ## 내려받기
 | 파일 | 설명 |
 | --- | --- |
-| `BalniTranslator-Phone-v1.0.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 1, versionName 1.0 (27,436,173 bytes · 27.4MB · arm64-v8a) |
-| `BalniTranslator-Glasses-v1.0.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 1, versionName 1.0 (6,282,496 bytes · 6.3MB) |
+| `BalniTranslator-Phone-v1.0.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 1, versionName 1.0 (27,436,173 bytes · 26.2MB · arm64-v8a) |
+| `BalniTranslator-Glasses-v1.0.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 1, versionName 1.0 (6,282,568 bytes · 6.0MB) |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱이 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 
-- `BalniTranslator-Phone-v1.0.apk` — `98e585d1ca303b07e640ce5c590857ecd8698c3e98000d950f102d2d7bdad51f`
-- `BalniTranslator-Glasses-v1.0.apk` — `be13dc59ebe21768ecfb4cfb6d99bf53c69b0c334529b07d5d6e246bb71bbba3`
+- `BalniTranslator-Phone-v1.0.apk` — `a03efb23303e473bb93630dc3ce7da7b96544970ff7f4b13609da540fee5da82`
+- `BalniTranslator-Glasses-v1.0.apk` — `3cf48d0f3c2a1f69d713b1a51b18aeb36e8368fd752108a1c64b2cad761bfe40`
 
 ## v1.0 새 기능
 
