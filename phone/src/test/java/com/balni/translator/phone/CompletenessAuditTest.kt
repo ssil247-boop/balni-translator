@@ -181,7 +181,8 @@ class CompletenessAuditTest {
         assertTrue(rt.contains("prefs.lastTurn = turnMachine.turn"))
         assertTrue(rt.contains("prefs.lastKorean = r.translationKo"))
         assertTrue(rt.contains("prefs.sessionJson = SessionCodec.encode(session)"))
-        assertTrue(rt.contains("turnMachine.primeTurn(prefs.lastTurn)"))
+        assertTrue(rt.contains("SessionCodec.decode(prefs.sessionJson)"))
+        assertTrue(rt.contains("turnMachine.primeTurn("))
     }
 
     // ── 4. 실패해도 크래시 0건 — 안내 경로 ─────────────────────────
@@ -253,14 +254,14 @@ class CompletenessAuditTest {
         assertTrue(m.contains("REQUEST_INSTALL_PACKAGES"))
         assertTrue(m.contains("FileProvider"))
         val gb = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gb.contains("versionCode = 1"))
-        assertTrue(gb.contains("versionName = \"1.0\""))
+        assertTrue(gb.contains("versionCode = 2"))
+        assertTrue(gb.contains("versionName = \"1.1\""))
         assertTrue(gb.contains("targetSdk = 36"))
         assertTrue(gb.contains("applicationId = \"com.balni.translator.glasses\""))
         assertTrue(gb.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         val pb = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pb.contains("versionCode = 1"))
-        assertTrue(pb.contains("versionName = \"1.0\""))
+        assertTrue(pb.contains("versionCode = 2"))
+        assertTrue(pb.contains("versionName = \"1.1\""))
         assertTrue(pb.contains("targetSdk = 36"))
         assertTrue(pb.contains("applicationId = \"com.balni.translator.phone\""))
         assertTrue(pb.contains("androidx.security:security-crypto"))

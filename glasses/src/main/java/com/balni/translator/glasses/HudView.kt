@@ -92,7 +92,11 @@ class HudView @JvmOverloads constructor(
             batteryPercent = state.batteryPercent,
             micLabel = micLabel,
             stripText = state.stripForHud(),
-            closingMessage = state.closingMessage
+            closingMessage = state.closingMessage,
+            replies = state.replyOptions(),
+            replySelected = state.replySelected,
+            nightMode = state.nightModeForHud(),
+            toneLabel = state.status?.tone.orEmpty()
         )
     }
 

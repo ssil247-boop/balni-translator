@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -57,6 +58,14 @@ class HudActivity : AppCompatActivity() {
     private var pendingMicStart = false
     private val handler = Handler(Looper.getMainLooper())
     private var exitRunnable: Runnable? = null
+    private var lastLongPressAt = 0L
+    private var exitConfirmAt = 0L
+    private var lowBatteryWarned = false
+    private val exitConfirmReset = Runnable {
+        if (SystemClock.elapsedRealtime() - exitConfirmAt >= 2_400L) {
+            hudView.state = hudView.state.copy(notice = "")
+        }
+    }
 
     private val clearSubtitleRunnable = Runnable {
         hudView.state = hudView.state.cleared()
@@ -80,6 +89,18 @@ class HudActivity : AppCompatActivity() {
                 if (level >= 0 && scale > 0) {
                     val pct = (level * 100 / scale).coerceIn(0, 100)
                     hudView.state = hudView.state.withBattery(pct)
+                    // v1.1: 저전력(≤15%) 경고 + 자동 절전(낮은 밝기)
+                    if (pct <= 15) {
+                        if (!lowBatteryWarned) {
+                            lowBatteryWarned = true
+                            hudView.state = hudView.state.withNotice("⚠ 배터리 ${pct}% — 충전이 필요합니다")
+                        }
+                        try {
+                            window.attributes = window.attributes.apply { screenBrightness = 0.2f }
+                        } catch (_: Exception) {}
+                    } else {
+                        lowBatteryWarned = false
+                    }
                 }
             }
         }
@@ -92,23 +113,49 @@ class HudActivity : AppCompatActivity() {
         hudView = findViewById(R.id.hudView)
 
         hudView.onSingleTap = {
-            // 읽기 잠금 중이면 재개, 여러 페이지면 다음 페이지, 그 밖에는 스트립 확인 — 폰이 최종 판단
             val state = hudView.state
-            val kind = when {
-                state.subtitle?.mode == HudMode.MY_PRON && state.status?.locked == true -> TapMessage.KIND_RESUME
-                state.subtitle != null && state.subtitle.pages > 1 && state.subtitle.page < state.subtitle.pages -> TapMessage.KIND_NEXT
-                state.stripForHud().isNotBlank() -> TapMessage.KIND_CONFIRM
-                else -> TapMessage.KIND_RESUME
+            if (state.touchLocked) {
+                // 터치 잠금 — 젖은 손·빗물 오작동 방지 (길게 두 번으로만 해제)
+                hudView.state = state.withNotice("🔒 터치 잠금 — 길게 두 번으로 해제")
+            } else {
+                val replyCount = state.replyOptions().size
+                if (replyCount > 0) {
+                    // 2지선다 답장 제안 — 1탭=선택(pick), 다음 탭은 다음 번호로 순환
+                    val pick = state.replySelected.coerceIn(0, replyCount - 1)
+                    btClient.sendTap(TapMessage.KIND_PICK, pick)
+                    hudView.state = state.withReplySelected((pick + 1) % replyCount)
+                } else {
+                    // 여러 페이지면 다음 페이지 우선(잠긴 2페이지 내 말 포함), 그 다음 잠금 재개·스트립 확인 — 폰이 최종 판단
+                    val sub = state.subtitle
+                    val kind = when {
+                        sub != null && sub.pages > 1 && sub.page < sub.pages -> TapMessage.KIND_NEXT
+                        sub?.mode == HudMode.MY_PRON && state.status?.locked == true -> TapMessage.KIND_RESUME
+                        state.stripForHud().isNotBlank() -> TapMessage.KIND_CONFIRM
+                        else -> TapMessage.KIND_RESUME
+                    }
+                    if (kind == TapMessage.KIND_CONFIRM) {
+                        hudView.state = hudView.state.confirmStrip()
+                        handler.removeCallbacks(clearStatusRunnable)
+                        handler.postDelayed(clearSubtitleRunnable, 4_000L)
+                    }
+                    btClient.sendTap(kind)
+                }
             }
-            if (kind == TapMessage.KIND_CONFIRM) {
-                hudView.state = hudView.state.confirmStrip()
-                handler.removeCallbacks(clearStatusRunnable)
-                handler.postDelayed(clearSubtitleRunnable, 4_000L)
-            }
-            btClient.sendTap(kind)
         }
-        hudView.onLongPress = { btClient.sendLongPress() }
-        hudView.onDoubleTap = { shutdown() }
+        hudView.onLongPress = {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastLongPressAt in 0..1_500L) {
+                // 길게 두 번 — 터치 잠금 ON/OFF
+                lastLongPressAt = 0L
+                val locked = !hudView.state.touchLocked
+                hudView.state = hudView.state.withTouchLocked(locked)
+                if (locked) hudView.state = hudView.state.withNotice("🔒 터치 잠금 켜짐 — 길게 두 번으로 해제")
+            } else {
+                lastLongPressAt = now
+                if (!hudView.state.touchLocked) btClient.sendLongPress()
+            }
+        }
+        hudView.onDoubleTap = { requestExit() }
 
         btClient = BluetoothClient(
             context = this,
@@ -124,6 +171,12 @@ class HudActivity : AppCompatActivity() {
                 runOnUiThread {
                     handler.removeCallbacks(clearSubtitleRunnable)
                     hudView.state = hudView.state.cleared()
+                }
+            },
+            onReply = { message ->
+                runOnUiThread {
+                    handler.removeCallbacks(clearSubtitleRunnable)
+                    hudView.state = hudView.state.withReply(message)
                 }
             },
             onMicRequest = { on -> runOnUiThread { handleMicRequest(on) } },
@@ -173,10 +226,12 @@ class HudActivity : AppCompatActivity() {
     private fun showSubtitle(message: SubtitleMessage) {
         handler.removeCallbacks(clearSubtitleRunnable)
         handler.removeCallbacks(clearStatusRunnable)
-        hudView.state = hudView.state.withSubtitle(message)
+        // 새 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다
+        hudView.state = hudView.state.withSubtitle(message).withReply(null)
         val duration = message.durationMs.takeIf { it > 0 } ?: 8000L
         handler.postDelayed(clearSubtitleRunnable, duration)
-        Log.d(TAG, "자막 표시: [${message.mode}] ${message.main.take(24)} (${duration}ms)")
+        // 자막 원문은 로그에 남기지 않는다(v1.1) — 모드와 글자 수만
+        Log.d(TAG, "자막 표시: [${message.mode}] ${message.main.length}자 (${duration}ms)")
     }
 
     private fun applyStatus(status: StatusMessage) {
@@ -219,6 +274,16 @@ class HudActivity : AppCompatActivity() {
 
     private fun installApk(file: File) {
         try {
+            // v1.1: 알 수 없는 출처 설치 권한 확인 — 없으면 설정 화면으로 안내
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                hudView.state = hudView.state.withNotice("안경 앱 설치를 허용해 주세요 — 설정에서 이 앱의 설치 허용을 켜고 다시 받으세요")
+                val settings = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                launchingExternal = true
+                startActivity(settings)
+                return
+            }
             launchingExternal = true
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -248,10 +313,24 @@ class HudActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
         if (event != null && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ENTER) {
-            shutdown()
+            requestExit()
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** 두 번 탭·ENTER 한 번 더 = 종료 (젖은 손 오작동 방지, 2.4초 안에 두 번) */
+    private fun requestExit() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - exitConfirmAt <= 2_400L) {
+            exitConfirmAt = 0L
+            shutdown()
+            return
+        }
+        exitConfirmAt = now
+        hudView.state = hudView.state.withNotice("종료하려면 두 번 탭 한 번 더")
+        handler.removeCallbacks(exitConfirmReset)
+        handler.postDelayed(exitConfirmReset, 2_500L)
     }
 
     override fun onStart() {

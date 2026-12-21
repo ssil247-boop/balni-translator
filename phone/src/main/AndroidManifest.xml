@@ -22,6 +22,16 @@
     <!-- 폰 앱 자체 업데이트 설치 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Android 11+ 패키지 가시성 — TTS 엔진·음성인식 서비스 조회 (v1.1 P0) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TranslatorApplication"
         android:allowBackup="false"

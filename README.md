@@ -2,12 +2,13 @@
 
 > **개인 개발·테스트용 앱입니다.** 실기기(폰·로키드 AI 글래스) 동작은 일부 항목이 아직 확인 전입니다 — 아래 [실기기·실API 미확인 항목](#실기기실api-미확인-항목)을 꼭 읽어 주세요.
 
-폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
+폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 14개 언어 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 1 / versionName 1.0)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 1 / versionName 1.0)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 2 / versionName 1.1)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 2 / versionName 1.1)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29` · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.1 (versionCode 2)**: 2지선다 답장 제안(안경 25px×2행 한글 발음 · 1탭 pick) · 톤·관계 프로필/용어집 · 적응형 VAD · 통화/단위 파서 · SAFETY 차단 · 프라이버시 초기화 · 세션 기록 SRT/VTT/CSV · HUD 겹침 0px. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -15,9 +16,9 @@
 
 | 구분 | 내용 |
 |---|---|
-| 방향 | **턴 기반** — 1탭 = 나 말하기(한국어 → 현지어 + 한글 발음), 길게 누르기 = 상대 말하기(현지어 → 한국어). 자동 감지로 방향이 뒤집히지 않습니다(자동 감지는 선택적 참고 뱃지). |
+| 방향 | **턴 기반** — 1탭 = 나 말하기(한국어 → 현지어 + 한글 발음), 길게 누르기 = 상대 말하기(현지어 → 한국어). 자동 감지로 방향이 뒤집히지 않습니다(자동 감지는 선택적 참고 뱃지·v1.1 뱃지 연동). |
 | 내 말 | 안경에 **현지어 원문(작게) + 한글 발음(30px 3줄, 내가 읽기)**. 읽는 동안 **마이크 잠금(3~4초)** — 안경 1탭으로 즉시 재개. |
-| 상대 말 | 안경에 **한국어 번역(30px 3줄)** + 현지어 원문(작게). 긴급·금액·장문은 자동으로 **24px 3줄**로 전환. |
+| 상대 말 | 안경에 **한국어 번역(30px 3줄)** + 현지어 원문(작게) + **2지선다 답장 제안 25px×2행(한글 발음, 안경 1탭 = 선택)**. 긴급·금액·장문은 자동으로 **24px 3줄**로 전환. |
 | 하단 스트립 | **숫자·금액·시간·게이트** 추출 고정 스트립(`₩65,000 · 14:30 · Gate 12`) + 연결/턴/마이크/잠금 + 배터리. 사용자가 확인(1탭)할 때까지 유지. |
 | 에코·역번역 방지 | ① 한글 발음 읽는 동안 마이크 잠금 ② **TTS 기본 OFF**(켤 때만 재생 중 게이트 + 종료 후 300ms 쿨다운) ③ 통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`) 마이크 차단. |
 | 번역 1차 | **Gemini API `gemini-3.5-flash-lite`** (설정에서 모델 ID 변경 가능, 2026-12-01 종료된 `gemini-2.5-flash`/`pro`는 자동 차단). `responseSchema` JSON · `requestId` 멱등 캐시 · 타임아웃·지수 백오프. 키는 `x-goog-api-key` 헤더로만. |
@@ -25,6 +26,7 @@
 | 폰 메인 | **심플** — 언어 쌍(한↔영/일/중) · 시작/종료 · 나/상대 턴 버튼 · 핵심 결과(원문·한국어 번역·한글 발음·키 스트립) · 직접 입력 · 상대에게 보여주기 카드(180° 회전) · 무료 한도/원화 비용 배지. |
 | ⚙️ 설정(우측 상단 드롭다운) | ⚙️ 통역 설정 · 🔑 API 입력 · 🔄 펌업 (업데이트) · ☕ 후원하기. **하위 화면에서 뒤로가기 → 앱 종료가 아니라 ⚙️ 드롭다운 복귀**(`OnBackPressedCallback`, Android API 36). |
 | 마이크 경로 3종 | ① **폰 마이크**(기본) ② **안경 앱 직접 녹음**(`AudioRecord` 16kHz 모노 → SPP, **실기기 미확인**) ③ **HFP/SCO 폴백**(빔포밍·A2DP 중단 경고 표시). |
+| v1.1 음성·프라이버시 | 소음 적응형 VAD(기침 필터·최대 25초) · 오디오 포커스 · 번역 중 `mic_req off` · `chunk.seq` 검증 · 세션 종료 시 문맥·최근 번역 초기화 · `최근 번역 지우기` · 온디바이스 전용 · FLAG_SECURE · 옵트인 세션 기록 **SRT/VTT/CSV** · 톤·관계 프로필·용어집(⚙️ 통역 설정). |
 
 ---
 
@@ -32,8 +34,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.0.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 1 · versionName 1.0 |
-| `BalniTranslator-Glasses-v1.0.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 1 · versionName 1.0 |
+| `BalniTranslator-Phone-v1.1.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 2 · versionName 1.1 |
+| `BalniTranslator-Glasses-v1.1.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 2 · versionName 1.1 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 

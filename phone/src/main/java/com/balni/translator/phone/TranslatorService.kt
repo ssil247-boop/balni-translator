@@ -21,8 +21,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.balni.translator.shared.audio.AdaptiveVadDetector
 import com.balni.translator.shared.audio.PcmAudio
-import com.balni.translator.shared.audio.VadDetector
 import com.balni.translator.shared.protocol.ApkStartInfo
 import com.balni.translator.shared.protocol.Protocol
 import com.balni.translator.shared.protocol.TranslatorCodec
@@ -122,8 +122,9 @@ class TranslatorService : Service() {
                         if (i % 8 == 0) Thread.sleep(12)
                     }
                     link.broadcast(TranslatorCodec.encodeApkEnd())
-                    rt.prefs.lastPushedGlassesVersionCode = release.versionCode
-                    rt.notice = UpdatePolicy.transferDoneText(release.versionName)
+                    // v1.1: 버전 갱신은 안경 `apk_result` 성공 확인 후로 미룬다
+                    rt.pendingPushedGlassesVersionCode = release.versionCode
+                    rt.notice = "안경 앱 전송 중… 안경 화면의 설치·검증 결과를 기다립니다"
                     rt.notifyListeners()
                     Log.i(TAG, "안경 앱 전송 완료: ${file.name} ${chunks}조각")
                 } catch (e: Exception) {
@@ -146,6 +147,37 @@ class TranslatorService : Service() {
     private var pendingTts: String? = null
     private val ttsCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private var ttsTimeout: Runnable? = null
+    private var audioManager: AudioManager? = null
+    private var focusRequest: android.media.AudioFocusRequest? = null
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            try { tts?.stop() } catch (_: Exception) {}
+            endTtsGate()
+        }
+    }
+
+    /** 통역 세션·TTS 동안 오디오 포커스(일시적 duck)를 잡고, 끝나면 반납한다(v1.1) */
+    private fun requestAudioFocus() {
+        try {
+            val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
+            am ?: return
+            if (focusRequest == null) {
+                focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .setWillPauseWhenDucked(false)
+                    .build()
+            }
+            am.requestAudioFocus(focusRequest!!)
+        } catch (_: Exception) {}
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+            val req = focusRequest
+            if (am != null && req != null) am.abandonAudioFocusRequest(req)
+        } catch (_: Exception) {}
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -159,6 +191,7 @@ class TranslatorService : Service() {
         try {
             TranslatorRuntime.init(this)
             startForeground(NOTIFICATION_ID, buildNotification())
+            requestAudioFocus()
             val path = TranslatorRuntime.prefs.micPath
             activePath = path
             if (path.usesGlassesMic) {
@@ -178,6 +211,7 @@ class TranslatorService : Service() {
 
     override fun onDestroy() {
         cleanupAudio()
+        abandonAudioFocus()
         try {
             tts?.stop()
             tts?.shutdown()
@@ -333,10 +367,13 @@ class TranslatorService : Service() {
         }
 
         val rt = TranslatorRuntime
-        val vad = VadDetector(thresholdRms = if (path == MicPath.HFP) 800.0 else 520.0)
+        // v1.1: 소음 적응형 VAD — 고정 문턱 대신 주변 소음 바닥을 학습한다
+        val vad = AdaptiveVadDetector(baseThresholdRms = if (path == MicPath.HFP) 300.0 else 250.0)
         val buf = ByteArray(3200) // 100ms
+        val drainBuf = ByteArray(3200)
         var out: ByteArrayOutputStream? = null
         var utteranceTurn = rt.turnMachine.turn
+        var lockDrainFrames = 0
         try {
             while (recording.get()) {
                 val now = System.currentTimeMillis()
@@ -354,9 +391,17 @@ class TranslatorService : Service() {
                         vad.reset()
                         out = null
                     }
-                    Thread.sleep(30)
+                    // v1.1: 잠금·번역 중 들어온 소리는 계속 읽어 버린다 — 해제 직후 400ms 묵은 버퍼가 올라가지 않게
+                    try {
+                        val dn = rec.read(drainBuf, 0, drainBuf.size)
+                        lockDrainFrames++
+                        if (dn <= 0) Thread.sleep(20)
+                    } catch (_: Exception) {
+                        Thread.sleep(30)
+                    }
                     continue
                 }
+                lockDrainFrames = 0
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) {
                     if (n < 0) break else continue
@@ -365,13 +410,13 @@ class TranslatorService : Service() {
                 val rms = PcmAudio.rms(buf, 0, n)
                 val ev = vad.onFrame(rms, frameMs)
                 when (ev) {
-                    VadDetector.Event.SPEECH_START -> {
+                    AdaptiveVadDetector.Event.SPEECH_START -> {
                         utteranceTurn = rt.turnMachine.turn
                         out = ByteArrayOutputStream()
                         out.write(PcmAudio.silenceMs(150))
                         out.write(buf, 0, n)
                     }
-                    VadDetector.Event.UTTERANCE_END, VadDetector.Event.TOO_LONG -> {
+                    AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
                         val bytes = out?.toByteArray()
                         val turn = utteranceTurn
                         vad.reset()

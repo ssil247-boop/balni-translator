@@ -7,18 +7,27 @@ package com.balni.translator.shared.text
  * · `String.substring` 로 자르면 서로게이트 쌍(이모지 등)이 반으로 잘려 깨진 글자가 생기므로,
  *   **그래핌 클러스터(결합 문자·ZWJ·피부색·지역 표시기 포함)** 단위로 자른다.
  * · 숫자·금액(`65,000`, `14:30`, `Gate 12`)은 되도록 한 줄에 붙여 둔다(줄바꿈 금지 토큰).
+ * · v1.1: 한국어 고아 줄(`30` 단독 줄) 방지 밸런싱 · 일본어 금칙 처리(`。` 등이 줄 첫머리에 오지 않음) ·
+ *   라틴 낱말 중간 절단 방지 · 3줄 잘림은 [paginate] 로 이어 페이지에 남긴다.
  */
 object TextMetrics {
 
     fun charWeight(c: Char): Float = when {
         c.isWhitespace() -> 0.40f
+        // NFD 베트남어·결합 문자 — 폭 0 (v1.0 에서 0.58 로 잡아 +44% 과대)
+        Character.getType(c) == Character.NON_SPACING_MARK.toInt() ||
+            Character.getType(c) == Character.COMBINING_SPACING_MARK.toInt() -> 0.0f
         c.code in 0xAC00..0xD7A3 -> 1.0f      // 한글 음절
         c.code in 0x2E80..0x9FFF -> 1.0f      // 한자·일본어 가나·중국어
         c.code in 0x3000..0x303F -> 1.0f      // CJK 문장부호
         c.code in 0xFF00..0xFFEF -> 1.0f      // 전각
+        c.code in 0x0E00..0x0E7F -> 0.95f     // 태국어 (자체 결합부호 포함)
+        c.code in 0x0900..0x0DFF -> 0.95f     // 데바나가리·벵골·타밀 등 인도계 문자
+        c.code in 0x0600..0x06FF -> 0.85f     // 아랍어
+        c.code in 0x0590..0x05FF -> 0.85f     // 히브리어
         c in '0'..'9' -> 0.62f
         c.isUpperCase() -> 0.68f
-        c in "ilj|!'.,:;·()[]…-/" -> 0.40f
+        c in "ilj|!'.,:;·()[]…-/…" -> 0.40f
         else -> 0.58f
     }
 
@@ -93,7 +102,22 @@ data class WrapResult(
 
 object TextCut {
 
-    private val KEEP_TOGETHER = Regex("""(?:[₩$€£¥]?\s?\d[\d,]*(?:\.\d+)?\s?(?:원|달러|엔|유로|위안)?|\d{1,2}:\d{2}|(?i)gate\s?[A-Z]?\d{1,3}|[A-Z]\d{1,3}|[A-Za-z]{2,})""")
+    private val KEEP_TOGETHER = Regex(
+        "(?:[₩$€£¥₹฿]?\\s?\\d[\\d.,]*(?:\\d)?\\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소|mg|kg|ml|mL|%)?" +
+            "|(?i)Rp\\s?\\d[\\d.]*" +
+            "|\\d[\\d.]*₫" +
+            "|\\d{1,2}:\\d{2}" +
+            "|(?i)gate\\s?[A-Z]?\\d{1,3}" +
+            "|(?i)@[A-Za-z0-9_.]{2,30}" +
+            "|[A-Za-z]{1,3}-\\d[\\d-]*" +
+            "|[A-Z]\\d{1,3}" +
+            "|[A-Za-z]{2,})"
+    )
+
+    /** 줄 첫머리에 올 수 없는 닫는 문장부호(일본어·중국어 금칙 포함) */
+    private const val NO_LINE_START = "。、，．,.;:!?！？：；)）]】」』〉》】"
+    /** 줄 끝에 올 수 없는 여는 괄호 */
+    private const val NO_LINE_END = "([{（「『【〈《"
 
     /** 코드포인트(그래핌) 안전 절단 — `maxGraphemes` 를 넘으면 잘라내고 끝에 `…` 를 붙인다. */
     fun safeTruncate(text: String, maxGraphemes: Int, ellipsis: String = "…"): String {
@@ -121,6 +145,71 @@ object TextCut {
         return out.filter { it.isNotEmpty() }
     }
 
+    private fun nonSpaceLen(s: String): Int = s.count { !it.isWhitespace() }
+
+    /** 마지막 줄이 1~2글자 고아 줄이면 앞 줄에서 낱말/글자를 내려 균형을 맞춘다 */
+    private fun fixOrphan(lines: MutableList<String>, maxWidthPx: Float, sizePx: Float) {
+        if (lines.size < 2) return
+        val last = lines[lines.size - 1]
+        val prev = lines[lines.size - 2]
+        if (nonSpaceLen(last) > 2) return
+        // 1) 앞 줄의 마지막 낱말을 내려 본다
+        val sp = prev.lastIndexOf(' ')
+        if (sp > 0) {
+            val head = prev.substring(0, sp).trimEnd()
+            val tail = prev.substring(sp + 1)
+            val cand = (tail + " " + last).trim()
+            if (head.isNotEmpty() && TextMetrics.widthPx(head, sizePx) <= maxWidthPx &&
+                TextMetrics.widthPx(cand, sizePx) <= maxWidthPx) {
+                lines[lines.size - 2] = head
+                lines[lines.size - 1] = cand
+                return
+            }
+        }
+        // 2) 긴 한글 토큰(공백 없음) — 앞 줄 끝 글자를 내려 고아 줄을 채운다
+        val pg = TextMetrics.graphemes(prev)
+        val lg = TextMetrics.graphemes(last)
+        if (pg.size <= 3) return
+        val newPrev = pg.toMutableList()
+        val moved = ArrayList<String>()
+        while (newPrev.size > 3 && moved.size < 3) {
+            // moved 는 앞 줄 끝에서 꺼낸 순서(역순)이므로 앞에 붙인다
+            val nextChar = newPrev.last()
+            val trialLast = nextChar + moved.joinToString("") + last
+            if (TextMetrics.widthPx(trialLast, sizePx) > maxWidthPx) break
+            newPrev.removeAt(newPrev.size - 1)
+            moved.add(0, nextChar)
+            if (nonSpaceLen(trialLast) >= 4) break
+        }
+        if (moved.isNotEmpty()) {
+            val newPrevStr = newPrev.joinToString("").trimEnd()
+            val newLastStr = (moved.joinToString("") + last).trimStart()
+            if (newPrevStr.isNotEmpty() && TextMetrics.widthPx(newPrevStr, sizePx) <= maxWidthPx &&
+                TextMetrics.widthPx(newLastStr, sizePx) <= maxWidthPx) {
+                lines[lines.size - 2] = newPrevStr
+                lines[lines.size - 1] = newLastStr
+            }
+        }
+    }
+
+    /** 금칙 처리 — 열린 괄호가 줄 끝에 남지 않게 다음 줄로 넘긴다 */
+    private fun carryOpeningBracket(lines: MutableList<String>, maxWidthPx: Float, sizePx: Float) {
+        if (lines.size < 2) return
+        for (i in 0 until lines.size - 1) {
+            val cur = lines[i]
+            if (cur.isEmpty()) continue
+            val lastCh = cur.last()
+            if (lastCh in NO_LINE_END) {
+                val head = cur.dropLast(1).trimEnd()
+                val next = (lastCh + lines[i + 1]).trimStart()
+                if (head.isNotEmpty() && TextMetrics.widthPx(next, sizePx) <= maxWidthPx) {
+                    lines[i] = head
+                    lines[i + 1] = next
+                }
+            }
+        }
+    }
+
     /**
      * [maxWidthPx] 안에 들어가도록 줄을 나눈다. [maxLines] 를 넘으면 `truncated=true` 와 남은 글자를 돌려준다.
      * 공백 단위로 끊고, 한 토큰이 한 줄보다 길면 그래핌 단위로 끊는다.
@@ -128,7 +217,7 @@ object TextCut {
     fun wrap(text: String, maxWidthPx: Float, sizePx: Float, maxLines: Int): WrapResult {
         val clean = text.replace("\r", "").replace("\n", " ").trim()
         if (clean.isEmpty() || maxLines <= 0) return WrapResult(emptyList(), false, clean)
-        val lines = ArrayList<String>(maxLines)
+        val lines = ArrayList<String>(maxLines + 2)
         var current = StringBuilder()
         val splitTokens = ArrayList<String>()
 
@@ -153,9 +242,25 @@ object TextCut {
                 current.append(t2)
                 return
             }
-            // 토큰이 한 줄보다 길다 — 그래핌 단위로 자른다
-            for (g in TextMetrics.graphemes(t2)) {
-                if (current.isNotEmpty() && TextMetrics.widthPx(current.toString() + g, sizePx) > maxWidthPx) flushLine()
+            // 토큰이 한 줄보다 길다 — 그래핌 단위로 자른다 (금칙: 닫는 문장부호가 줄 첫머리에 오지 않게)
+            val gs = TextMetrics.graphemes(t2)
+            for (gi in gs.indices) {
+                val g = gs[gi]
+                if (current.isNotEmpty() && TextMetrics.widthPx(current.toString() + g, sizePx) > maxWidthPx) {
+                    val firstCh = g.firstOrNull() ?: ' '
+                    if (firstCh in NO_LINE_START && current.length > 1) {
+                        // 앞 글자와 함께 다음 줄로 보낸다
+                        val curG = TextMetrics.graphemes(current.toString())
+                        if (curG.size > 1) {
+                            val lastG = curG.last()
+                            current = StringBuilder(curG.dropLast(1).joinToString(""))
+                            flushLine()
+                            current.append(lastG).append(g)
+                            continue
+                        }
+                    }
+                    flushLine()
+                }
                 current.append(g)
             }
             if (t2.length > 1) splitTokens.add(t2)
@@ -164,12 +269,15 @@ object TextCut {
         for (token in tokenize(clean)) appendPiece(token)
         if (current.isNotEmpty()) flushLine()
 
+        // 고아 줄·여는 괄호 금칙 보정
+        fixOrphan(lines, maxWidthPx, sizePx)
+        carryOpeningBracket(lines, maxWidthPx, sizePx)
+
         if (lines.size <= maxLines) return WrapResult(lines, false, "", splitTokens)
 
         // 넘친 줄을 이어 붙여 remainder 로 돌려준다(페이지 2 로 이어 표시)
         val shown = lines.subList(0, maxLines)
         val rest = lines.subList(maxLines, lines.size).joinToString(" ").trim()
-        // 마지막 줄이 잘린 경우 표시용으로 남긴다 — remainder 가 있으면 잘린 것
         return WrapResult(shown, rest.isNotEmpty(), rest, splitTokens)
     }
 

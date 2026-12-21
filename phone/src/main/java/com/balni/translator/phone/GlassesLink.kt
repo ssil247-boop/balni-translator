@@ -119,7 +119,8 @@ class GlassesLink(
                     val session = Session(socket, writer, address)
                     sessions.add(session)
                     onClientChanged?.invoke()
-                    replayJson?.let { sendTo(writer, it) }
+                    // 접속 직후 한 번만 replayJson 을 보낸다 — hello 때 Runtime 이 상태·자막을 다시 보내 중복을 막는다(v1.1)
+                    replayJson?.let { sendTo(writer, it); replayJson = null }
                     readLoop(session)
                 } catch (e: Exception) {
                     if (running) Log.w(TAG, "$label accept 오류: ${e.message}")

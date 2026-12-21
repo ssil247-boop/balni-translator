@@ -13,4 +13,9 @@ class TranslatorApplication : Application() {
             CrashRecorder.append(this, Thread.currentThread().name, e)
         }
     }
+
+    override fun onTerminate() {
+        try { MlKitTranslator.closeAll() } catch (_: Exception) {}
+        super.onTerminate()
+    }
 }

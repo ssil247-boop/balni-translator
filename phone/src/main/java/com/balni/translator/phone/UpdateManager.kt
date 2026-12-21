@@ -265,6 +265,7 @@ class UpdateManager(private val context: Context, private val prefs: Prefs) {
 
     private fun open(url: String, accept: String): HttpURLConnection {
         var current = URL(url)
+        if (current.protocol != "https") throw IOException("HTTPS 주소만 허용합니다")
         var redirects = 0
         while (true) {
             val connection = current.openConnection() as HttpURLConnection
@@ -280,7 +281,10 @@ class UpdateManager(private val context: Context, private val prefs: Prefs) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
                 if (location.isNullOrBlank() || ++redirects > 5) throw IOException("리디렉션 오류 ($code)")
-                current = URL(current, location)
+                val next = URL(current, location)
+                // v1.1: HTTPS 가 아닌 리디렉션은 거부(다운그레이드 공격 방지)
+                if (next.protocol != "https") throw IOException("HTTPS 가 아닌 리디렉션을 거부했습니다")
+                current = next
                 continue
             }
             return connection

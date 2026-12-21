@@ -9,6 +9,7 @@ import com.balni.translator.shared.audio.PcmAudio
 import com.balni.translator.shared.engine.ContextTurn
 import com.balni.translator.shared.engine.Direction
 import com.balni.translator.shared.engine.GeminiModelPolicy
+import com.balni.translator.shared.engine.GeminiProtocol
 import com.balni.translator.shared.engine.IdempotencyStore
 import com.balni.translator.shared.engine.TranslationRequest
 import com.balni.translator.shared.engine.TranslationResult
@@ -21,7 +22,10 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 번역 파이프라인 — 1차 온라인 Gemini(오디오/텍스트) → 실패 시 2차 오프라인 ML Kit 폴백.
  *
- * · API 키 공란 / 오프라인 / 무료 한도 소진 / 429·503·타임아웃·키 오류 → [FallbackPolicy] 가 ML Kit 로 내린다.
+ * · API 키 공란 / 오프라인 / 캡티브 포털 / 무료 한도 소진 / 429·503·타임아웃·키 오류 → [FallbackPolicy] 가 ML Kit 로 내린다.
+ * · **Gemini SAFETY 차단**은 ML Kit 으로 폴백하지 않고 전용 안내만 돌려준다(v1.1).
+ * · **온디바이스 전용(Prefs.onDeviceOnly)** 이면 Gemini 를 부르지 않고 ML Kit 만 쓴다.
+ * · 네트워크 판정은 `NET_CAPABILITY_VALIDATED` 까지 본다 — 호텔·공항 Wi-Fi 캡티브 포털을 구분해 안내한다.
  * · ML Kit 은 텍스트 번역만 한다 — 음성이면 [OfflineSpeechRecognizer] 로 먼저 글자를 얻고 번역한다(실기기 미확인).
  * · 성공한 Gemini 요청은 [UsageTracker] 에 횟수·토큰 합계를 기록한다(원문·음성은 저장하지 않음).
  */
@@ -42,20 +46,29 @@ class TranslatorRepository(
         val fromCache: Boolean = false
     )
 
-    fun isOnline(): Boolean = try {
+    private data class NetState(val online: Boolean, val captivePortal: Boolean)
+
+    private fun netState(): NetState = try {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val network = cm?.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val network = cm?.activeNetwork ?: return NetState(false, false)
+        val caps = cm.getNetworkCapabilities(network) ?: return NetState(false, false)
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        NetState(online = hasInternet && validated, captivePortal = hasInternet && !validated)
     } catch (_: Exception) {
-        false
+        NetState(false, false)
     }
+
+    /** 인터넷이 실제로 검증된 상태인가(캡티브 포털은 false) */
+    fun isOnline(): Boolean = netState().online
+
+    fun isCaptivePortal(): Boolean = netState().captivePortal
 
     /**
      * @param directionKey `ko_to_target`(내 말) 또는 `target_to_ko`(상대 말)
      * @param audioPcm 16kHz 모노 16bit PCM (음성 입력) — 텍스트 입력이면 null
      * @param textInput 직접 입력한 문장 — 있으면 텍스트 모드
-     * @param contextTurns 최근 6턴까지의 텍스트 문맥(음성 재전송 없음)
+     * @param contextTurns 최근 12턴까지의 텍스트 문맥(음성 재전송 없음)
      */
     fun translate(
         directionKey: String,
@@ -70,16 +83,29 @@ class TranslatorRepository(
         val targetLang = prefs.targetLang
         val model = prefs.modelId
         val apiKey = prefs.geminiApiKey
-        val online = isOnline()
+        val net = netState()
+        val online = net.online
         val exhausted = usage.isExhausted(nowMs, model)
         val requestId = IdempotencyStore.newRequestId(nowMs, seq.incrementAndGet(), direction)
 
-        // 1) 보내기 전 사다리 판단 — 키 공란·오프라인·한도 소진이면 곧바로 ML Kit
+        // 0) 온디바이스 전용 모드 — Gemini 로 보내지 않는다
+        if (prefs.onDeviceOnly) {
+            fallbackToMlKit(
+                direction, targetLang, audioPcm, textInput,
+                message = "온디바이스 전용 모드 — 기기 안 ML Kit 번역으로 진행합니다",
+                supported = FallbackPolicy.supportsMlKit(targetLang),
+                reason = "ON_DEVICE_ONLY", onDone = onDone
+            )
+            return
+        }
+
+        // 1) 보내기 전 사다리 판단 — 키 공란·오프라인·캡티브·한도 소진이면 곧바로 ML Kit
         val preDecision = FallbackPolicy.decide(
             errorKind = null,
             apiKeyBlank = apiKey.isBlank(),
             exhausted = exhausted,
             online = online,
+            captivePortal = net.captivePortal,
             targetLang = targetLang,
             modelLabel = model,
             rpdLimit = GeminiModelPolicy.freeRpdLimit(model)
@@ -98,8 +124,12 @@ class TranslatorRepository(
             targetLang = targetLang,
             audioWavBase64 = audioWav,
             text = if (audioWav == null) textInput?.trim().orEmpty().ifBlank { null } else null,
-            context = contextTurns.takeLast(6),
-            model = model
+            context = contextTurns.takeLast(GeminiProtocol.MAX_CONTEXT_TURNS),
+            model = model,
+            toneMode = prefs.toneMode,
+            partnerName = prefs.partnerName,
+            partnerRelation = prefs.partnerRelation,
+            glossary = prefs.glossary
         )
         Thread {
             val client = GeminiClient(apiKey, model, idempotency)
@@ -108,7 +138,8 @@ class TranslatorRepository(
                 val result = call.result
                 val inputTokens = UsageMeter.estimateInputTokens(audioSec, 0, contextTextLen)
                 val outputTokens = UsageMeter.estimateOutputTokens(
-                    result.translationKo + result.targetText + result.pronunciationHangul
+                    result.translationKo + result.targetText + result.pronunciationHangul + result.meaningNote +
+                        result.replySuggestions.joinToString("") { it.text + it.meaningKo }
                 )
                 if (!call.fromCache) usage.record(System.currentTimeMillis(), model, inputTokens, outputTokens)
                 prefs.saveUsage(usage.usage)
@@ -124,6 +155,11 @@ class TranslatorRepository(
                 modelLabel = model,
                 rpdLimit = GeminiModelPolicy.freeRpdLimit(model)
             )
+            if (call.errorKind == FallbackPolicy.KIND_SAFETY || decision.safetyBlock) {
+                // SAFETY 차단 — ML Kit 으로 조용히 넘어가지 않고 전용 안내
+                onDone(Outcome(null, TranslationLane.GEMINI, decision.userMessage, FallbackPolicy.KIND_SAFETY))
+                return@Thread
+            }
             Log.w(TAG, "Gemini 실패(${call.errorKind}) → ${decision.lane}")
             fallbackToMlKit(direction, targetLang, audioPcm, textInput, decision.userMessage, decision.supported, call.errorKind ?: "UNKNOWN", onDone)
         }.start()

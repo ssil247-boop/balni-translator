@@ -18,9 +18,13 @@ import java.net.URL
  * Gemini 번역 호출 클라이언트.
  *
  * · URL: `…/v1beta/models/{model}:generateContent` — **키는 URL 에 넣지 않고 `x-goog-api-key` 헤더로만** 보낸다.
- * · 타임아웃(연결 10초 · 응답 35초)과 지수 백오프(0.5s → 1s → 2s, 최대 3회). 429 는 재시도하지 않고 즉시 오프라인 폴백.
- * · 같은 `requestId` 가 [IdempotencyStore] 에 있으면 **네트워크를 타지 않고 저장된 결과**를 돌려준다(중복 과금·중복 표시 방지).
- * · 오류 메시지는 [GeminiSecurity.maskSecrets] 로 키를 가린 뒤 돌려준다. 원문·음성은 로그에 남기지 않는다.
+ * · v1.1 타임아웃 단축 — 연결 5초 · 응답 12초 (v1.0 최악 ~136초 → 약 50초 이내), 지수 백오프(0.5s → 1s → 2s, 최대 3회).
+ *   429 는 재시도하지 않고 즉시 오프라인 폴백.
+ * · **HTTP 200 파싱 실패는 재전송하지 않는다**(같은 요청을 다시 보내도 같은 응답).
+ * · **Gemini SAFETY 차단**(`finishReason=SAFETY` · `promptFeedback.blockReason`)은 재시도·ML Kit 폴백 없이
+ *   전용 안내(`KIND_SAFETY`)로 돌려준다.
+ * · 같은 `requestId` 가 [IdempotencyStore] 에 있으면 네트워크를 타지 않고 저장된 결과를 돌려준다.
+ * · 오류 메시지는 [GeminiSecurity.maskSecrets] 로 키를 가린다. 원문·음성은 로그에 남기지 않는다.
  */
 class GeminiClient(
     private val apiKey: String,
@@ -29,8 +33,8 @@ class GeminiClient(
 ) {
     companion object {
         private const val TAG = "GeminiClient"
-        private const val CONNECT_TIMEOUT_MS = 10_000
-        private const val READ_TIMEOUT_MS = 35_000
+        const val CONNECT_TIMEOUT_MS = 5_000
+        const val READ_TIMEOUT_MS = 12_000
         private const val MAX_RESPONSE_BYTES = 512 * 1024
     }
 
@@ -70,7 +74,8 @@ class GeminiClient(
             try {
                 val (code, responseText) = post(url, body, headers)
                 if (code in 200..299) {
-                    val result = GeminiProtocol.parseResult(responseText, safeRequest)
+                    val ins = GeminiProtocol.inspectResponse(responseText, safeRequest)
+                    val result = ins.result
                     if (result != null) {
                         val finished = result.copy(
                             model = model,
@@ -80,8 +85,18 @@ class GeminiClient(
                         idempotency.put(finished, System.currentTimeMillis())
                         return CallResult(finished)
                     }
-                    lastKind = FallbackPolicy.KIND_EMPTY_RESPONSE
-                    lastMessage = "응답을 해석하지 못했습니다"
+                    if (ins.blocked) {
+                        // SAFETY 차단 — 재시도 금지, ML Kit 폴백 금지
+                        Log.w(TAG, "Gemini 안전 차단: ${ins.blockReason}")
+                        return CallResult(
+                            null, FallbackPolicy.KIND_SAFETY,
+                            "안전 정책으로 차단된 표현이 있습니다 — 원문을 그대로 보여 주니 다른 표현으로 다시 말해 주세요",
+                            code
+                        )
+                    }
+                    // HTTP 200 인데 JSON 해석 실패 — 같은 요청을 다시 보내지 않는다
+                    Log.w(TAG, "Gemini 200 응답 해석 실패 — 재전송하지 않음")
+                    return CallResult(null, FallbackPolicy.KIND_EMPTY_RESPONSE, "응답을 해석하지 못했습니다", code)
                 } else {
                     lastCode = code
                     lastKind = when (code) {

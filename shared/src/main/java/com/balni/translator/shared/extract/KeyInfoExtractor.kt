@@ -1,13 +1,17 @@
 package com.balni.translator.shared.extract
 
 /**
- * 대화에서 **숫자 · 금액 · 시간 · 게이트** 만 뽑아 안경 하단 고정 스트립으로 만든다.
+ * 대화에서 **숫자 · 금액 · 시간 · 게이트 · 코드** 만 뽑아 안경 하단 고정 스트립으로 만든다.
  *
  * 예: `"It's 65,000 won, boarding at Gate 12 at 2:30 PM"` → `"65,000원 · Gate 12 · 14:30"`
  *
- * · 정규식은 공백·기호 변형(₩65,000 / 65,000원 / $12.50 / 2:30 PM / 오후 2시 30분 / 게이트 12 / G12)을 받아 준다.
- * · 뽑은 값은 원문에 나온 순서대로 최대 4개, 전체 44자 안으로 줄인다(안경 하단 한 줄).
- * · 스트립은 **사용자가 확인(안경 1탭)할 때까지** 유지한다 — [KeyStripPolicy.retain].
+ * v1.1 파서 보강:
+ *  · 여행 통화 1,000배 오류 수정 — `Rp 150.000`, `50.000₫`, `12,50 €`, `€1.234,56`, `4,50유로`, `1,500만원`, `6만 5천원`
+ *  · 여러 통화/환산문(`1,200 baht or 35 dollars or 4,500 yen`, `2,500 yen is about 23,000 won`) 모두 추출
+ *  · 단위·퍼센트 보존(`500mg`, `30%`, `38.5°C`, `100g`) — 팁 `%` 가 금액을 밀어내지 않는다
+ *  · 계약·비자 코드(`net-30`, `F-6-1`, `A-2026-121`), 전화(`010-1234-5678`), 날짜(`2027-02-28`), `@handle`
+ *  · `11시`·`14時30分` 같은 시각, `30%` 와 `30일` dedupe 충돌 해소, 원문/번역문 중복(`500円`→`500엔`) 제거
+ *  · 뽑은 값은 원문에 나온 순서대로 최대 4개, 전체 44자 안으로 줄인다(안경 하단 한 줄).
  */
 data class KeyStrip(val items: List<String> = emptyList()) {
     val isEmpty: Boolean get() = items.isEmpty()
@@ -30,21 +34,60 @@ object KeyInfoExtractor {
     const val MAX_ITEMS = 4
     const val MAX_CHARS = 44
 
-    private val AMOUNT_CUR = Regex("""[₩$€£¥]\s?\d[\d,]*(?:\.\d+)?""")
-    private val AMOUNT_WORD = Regex("""\d[\d,]*(?:\.\d+)?\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소)""")
-    private val AMOUNT_CODE = Regex("""(?i)\b(?:KRW|USD|JPY|CNY|EUR|THB)\s?\d[\d,]*(?:\.\d+)?""")
-    private val GATE = Regex("""(?i)(?:boarding\s+gate|gate|게이트|탑승구)\s?([A-Za-z]?\s?\d{1,3})""")
-    private val GATE_SHORT = Regex("""(?i)(?<![A-Za-z])G\s?(\d{1,3})(?!\d)""")
-    private val TIME_AMPM = Regex("""(?i)(?<![\d:])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s?(a\.?m\.?|p\.?m\.?)(?![A-Za-z])""")
-    private val TIME_HM = Regex("""(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])""")
-    private val TIME_KO = Regex("""(오전|오후)\s?(\d{1,2})시(?:\s?(\d{1,2})분|\s?반)?""")
-    private val TIME_KO_PLAIN = Regex("""(\d{1,2})시(?:\s?(\d{1,2})분|\s?반)?""")
-    private val NUMBER_UNIT = Regex("""(?<!\d)(\d{1,4})\s?(번|층|호)""")
-    private val PLAIN_NUMBER = Regex("""(?<![\d,.:/\-])\d{2,}(?![\d,])""")
+    /** 천단위 점/쉼표와 소수점을 모두 담는 숫자 토큰 */
+    private const val NUM = "(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d+)?)"
+
+    private val AMOUNT_PREFIX_SYMBOL = Regex("([₩$€£¥₹฿])\\s?($NUM)")
+    private val AMOUNT_SUFFIX_EURO = Regex("($NUM)\\s?€")
+    private val AMOUNT_SUFFIX_DONG = Regex("($NUM)\\s?(₫|đ)")
+    private val AMOUNT_RP = Regex("(?i)\\bRp\\.?\\s?($NUM)")
+    private val AMOUNT_CODE = Regex("(?i)\\b(KRW|USD|JPY|CNY|EUR|THB|IDR|VND|SGD|MYR|PHP|GBP|AUD|HKD|TWD|CHF|CAD)\\s?($NUM)")
+    private val AMOUNT_KO_BIG = Regex("(?<!\\d)($NUM)\\s?(만|억)\\s?(?:($NUM)\\s?(천|백|십)?\\s?)?원")
+    private val AMOUNT_KO_SMALL = Regex("(?<!\\d)($NUM)\\s?(천|백)\\s?원")
+    private val AMOUNT_WORD = Regex(
+        "(?i)($NUM)\\s?(원|달러|엔|유로|위안|바트|동|링깃|페소|루피아|루피|円|원화|달러화|엔화|유로화" +
+            "|won|dollars?|yen|euros?|baht|yuan|dong|ringgit|pesos?|rupiah|rupees?)"
+    )
+
+    private val DATE = Regex("(?<!\\d)\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}(?!\\d)")
+    private val PHONE = Regex("(?<!\\d)\\d{2,3}-\\d{3,4}-\\d{4}(?!\\d)")
+    private val CONTRACT_CODE = Regex("(?i)\\b[A-Za-z]{1,4}-\\d{1,4}(?:-[A-Za-z0-9]{1,4}){0,2}\\b")
+
+    private val GATE = Regex("(?i)(?:boarding\\s+gate|gate|게이트|탑승구)\\s?([A-Za-z]?\\s?\\d{1,3})")
+    private val GATE_SHORT = Regex("(?i)(?<![A-Za-z])G\\s?(\\d{1,3})(?!\\d)")
+    private val TIME_AMPM = Regex("(?i)(?<![\\d:])(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s?(a\\.?m\\.?|p\\.?m\\.?)(?![A-Za-z])")
+    private val TIME_HM = Regex("(?<![\\d:])([01]?\\d|2[0-3]):([0-5]\\d)(?![\\d:])")
+    private val TIME_KO = Regex("(오전|오후)\\s?(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
+    private val TIME_KO_PLAIN = Regex("(?<![\\d])(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
+    private val TIME_JA = Regex("(?<![\\d])(\\d{1,2})時(?:\\s?(\\d{1,2})分)?")
+
+    private val UNIT = Regex(
+        "(?<![\\d.])($NUM)\\s?(mg|㎎|kg|mL|ml|km|cm|mm|g|L|m²|°C|℃|℉|%|개월|시간|분|초|일|박|개|명|회차|회|차|세|살|년|주|달|번째|층|호|번)"
+    )
+    private val PLUS_CODE = Regex("(?<!\\d)\\d+\\+\\d+(?!\\d)")
+    private val DECIMAL = Regex("(?<![\\d.,])\\d+\\.\\d+(?![\\d.])")
+    private val HANDLE = Regex("(?<![A-Za-z0-9_])@[A-Za-z0-9_.]{2,30}")
+    private val ROOM_WORD = Regex("(?i)\\b(?:room|platform|seat|좌석|객실)\\s?(\\d{1,3})(?![\\d])")
+    private val NUMBER_UNIT = Regex("(?<!\\d)(\\d{1,4})\\s?(번|층|호)")
+    private val PLAIN_NUMBER = Regex("(?<![\\d,.:/@A-Za-z_\\-])\\d{2,}(?![\\d,A-Za-z_])")
 
     private data class Hit(val start: Int, val end: Int, val value: String, val priority: Int)
-
     private data class Span(var start: Int, var end: Int)
+
+    private fun mapWordUnit(u: String): String = when (u.lowercase()) {
+        "won", "원", "원화" -> "원"
+        "dollar", "dollars", "달러", "달러화" -> "달러"
+        "yen", "엔", "円", "엔화" -> "엔"
+        "euro", "euros", "유로", "유로화" -> "유로"
+        "baht" -> "바트"
+        "yuan" -> "위안"
+        "dong" -> "동"
+        "ringgit" -> "링깃"
+        "peso", "pesos" -> "페소"
+        "rupiah" -> "루피아"
+        "rupee", "rupees" -> "루피"
+        else -> u
+    }
 
     /** 원문·번역문에서 키 정보를 뽑아 스트립으로 */
     fun extract(vararg texts: String): KeyStrip {
@@ -53,25 +96,44 @@ object KeyInfoExtractor {
             if (text.isBlank()) continue
             val spans = ArrayList<Span>()
             fun occupied(a: Int, b: Int): Boolean = spans.any { a < it.end && b > it.start }
-            fun accept(m: MatchResult, value: String, priority: Int) {
-                if (occupied(m.range.first, m.range.last + 1)) return
-                spans.add(Span(m.range.first, m.range.last + 1))
-                hits.add(Hit(m.range.first, m.range.last + 1, value, priority))
+            fun accept(spanStart: Int, spanEnd: Int, value: String, priority: Int) {
+                if (value.isBlank()) return
+                if (occupied(spanStart, spanEnd)) return
+                spans.add(Span(spanStart, spanEnd))
+                hits.add(Hit(spanStart, spanEnd, value, priority))
+            }
+            fun accept(m: MatchResult, value: String, priority: Int) = accept(m.range.first, m.range.last + 1, value, priority)
+
+            // 1) 금액 — 기호/코드/한국어 큰 단위/단어 단위
+            for (m in AMOUNT_PREFIX_SYMBOL.findAll(text)) accept(m, m.groupValues[1] + m.groupValues[2], 1)
+            for (m in AMOUNT_SUFFIX_EURO.findAll(text)) accept(m, "€" + m.groupValues[1], 1)
+            for (m in AMOUNT_SUFFIX_DONG.findAll(text)) accept(m, m.groupValues[1] + "₫", 1)
+            for (m in AMOUNT_RP.findAll(text)) accept(m, "Rp " + m.groupValues[1], 1)
+            for (m in AMOUNT_CODE.findAll(text)) accept(m, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", 1)
+            for (m in AMOUNT_KO_BIG.findAll(text)) {
+                val v = m.value.replace(Regex("\\s+"), "")
+                accept(m, v, 1)
+            }
+            for (m in AMOUNT_KO_SMALL.findAll(text)) accept(m, m.value.replace(Regex("\\s+"), ""), 1)
+            for (m in AMOUNT_WORD.findAll(text)) {
+                val num = m.groupValues[1]
+                val unit = mapWordUnit(m.groupValues[2])
+                accept(m, num + unit, 1)
             }
 
-            // 1) 금액 (통화 기호 → 단위 → 코드)
-            for (m in AMOUNT_CUR.findAll(text)) accept(m, m.value.replace(Regex("\\s+"), "").trimEnd(',', '.'), 1)
-            for (m in AMOUNT_CODE.findAll(text)) accept(m, m.value.replace(Regex("\\s+"), " ").trim().trimEnd(','), 1)
-            for (m in AMOUNT_WORD.findAll(text)) accept(m, m.value.replace(Regex("\\s+"), "").trimEnd(','), 1)
+            // 2) 날짜 · 전화 · 계약/비자 코드
+            for (m in DATE.findAll(text)) accept(m, m.value.replace(' ', '-'), 2)
+            for (m in PHONE.findAll(text)) accept(m, m.value, 2)
+            for (m in CONTRACT_CODE.findAll(text)) accept(m, m.value, 2)
 
-            // 2) 게이트
+            // 3) 게이트
             for (m in GATE.findAll(text)) {
                 val code = m.groupValues[1].replace(" ", "").uppercase()
                 accept(m, "Gate $code", 2)
             }
             for (m in GATE_SHORT.findAll(text)) accept(m, "Gate ${m.groupValues[1]}", 2)
 
-            // 3) 시간 (12시간 AM/PM → 24시간)
+            // 4) 시간 (12시간 AM/PM → 24시간 · 일본어 時 · 한국어 시)
             for (m in TIME_KO.findAll(text)) {
                 val h = to24(m.groupValues[1], m.groupValues[2].toInt())
                 val min = when {
@@ -90,17 +152,34 @@ object KeyInfoExtractor {
                 if (m.value.startsWith("+")) continue
                 accept(m, "%02d:%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()), 3)
             }
+            for (m in TIME_JA.findAll(text)) {
+                val h = m.groupValues[1].toInt()
+                val min = m.groupValues[2].ifBlank { "00" }.toInt()
+                if (h in 0..24) accept(m, "%02d:%02d".format(h, min), 3)
+            }
             for (m in TIME_KO_PLAIN.findAll(text)) {
-                if (m.groupValues[2].isBlank() && !m.value.endsWith("반")) continue
-                val min = if (m.groupValues[2].isNotBlank()) m.groupValues[2].toInt()
-                else if (m.value.endsWith("반")) 30 else 0
-                accept(m, "%d:%02d".format(m.groupValues[1].toInt(), min), 3)
+                val h = m.groupValues[1].toInt()
+                if (h !in 0..24) continue
+                val min = when {
+                    m.groupValues[2].isNotBlank() -> m.groupValues[2].toInt()
+                    m.value.endsWith("반") -> 30
+                    else -> 0
+                }
+                accept(m, "%d:%02d".format(h, min), 3)
             }
 
-            // 4) 번지·층·호
+            // 5) 단위 (mg·kg·ml·%·°C·일·시간·층·호·번 …)
+            for (m in UNIT.findAll(text)) {
+                accept(m, m.groupValues[1] + m.groupValues[2], 4)
+            }
+            // 6) 1+1 · 소수(체온 38.5 등) · @handle · Room/Platform 숫자
+            for (m in PLUS_CODE.findAll(text)) accept(m, m.value, 4)
+            for (m in DECIMAL.findAll(text)) accept(m, m.value, 4)
+            for (m in HANDLE.findAll(text)) accept(m, m.value.trimEnd('.'), 4)
+            for (m in ROOM_WORD.findAll(text)) accept(m, m.groupValues[1], 4)
             for (m in NUMBER_UNIT.findAll(text)) accept(m, "${m.groupValues[1]}${m.groupValues[2]}", 4)
 
-            // 5) 그 밖의 숫자 (2자리 이상)
+            // 7) 그 밖의 숫자 (2자리 이상)
             for (m in PLAIN_NUMBER.findAll(text)) accept(m, m.value, 5)
         }
 
@@ -113,6 +192,13 @@ object KeyInfoExtractor {
             if (seen.add(key) && values.size < MAX_ITEMS) values.add(h.value)
         }
         return limitWidth(values)
+    }
+
+    /** `@handle` 만 따로 추출 — 폰 카드에서 별도 표시·복사용 */
+    fun handles(vararg texts: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for (t in texts) for (m in HANDLE.findAll(t)) out.add(m.value.trimEnd('.'))
+        return out.toList()
     }
 
     /** 스트립 전체가 44자를 넘으면 뒤쪽 항목부터 뺀다 */

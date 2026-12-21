@@ -1,5 +1,23 @@
 # 변경 이력
 
+## v1.1 (2026-12-22) — versionCode 2
+
+v1.0 감사·시나리오 1~5차의 P0/P1 수정 + 사용자 확정 **2지선다 답장 제안 + 한글 발음**.
+
+### 추가·수정
+- **2지선다 답장 제안**: Gemini `responseSchema.reply_suggestions`(최대 2, `MAX_OUTPUT_TOKENS` 800) · `{"t":"reply"}` 프로토콜 · `tap kind="pick"` · **REPLY_WAIT** 상태 · 안경 HUD **25px×2행**(한글 발음, 0px 겹침) · 폰 카드 버튼 2개 · 톤 정렬(격식/반말/친밀/거래처·긴급).
+- **톤·관계 프로필**: `Prefs.toneMode`(auto/formal/casual/intimate) · PartnerProfile(이름·호칭/관계) · 용어집 · `meaning_note` · `⚠ 확인 필요 · 원문 병기` 경계·동의 배지 · 敬語/vous/Sie/usted · 캐주얼 temperature 0.3 · 친족/직급/경조사/완곡 거절/코드스위칭 지시.
+- **HUD**: 상태줄↔배터리 박스 겹침 0px(상태줄 maxW 410, 12px 자동 축소) · 야간 저휘도 · 저전력 ≤15% 경고·절전 · 톤 표시 · 답장 2행 25px.
+- **턴 상태머신**: `SHOW_OTHER + GLASSES_TAP → LISTEN_ME` · 잠금 중 2페이지 `next` 우선 · 끼어들기 후 `SHOW_MINE` · 긴 사연(≥8초) 뒤 `LISTEN_OTHER` 유지 · 잠금 타임아웃 세대 가드 · TTS 내 말 차례 한국어 원문 금지.
+- **음성·파서**: 소음 적응형 VAD(기침 필터·최소 200ms·최대 25초) · 잠금 중 버퍼 비움 · 오디오 포커스 · 번역 중 `mic_req off` · `chunk.seq` 검증 · 통화/단위 파서 대폭 확장(Rp·₫·€ 소수점/천단위·만원·mg·%·계약코드·전화·날짜·@handle) · 한글 발음 가드 · 언어 14종+번체 분리 · 타임아웃 5s/12s · 200 파싱 실패 재전송 금지 · SAFETY 폴백 금지 · 문맥 12턴/800자 줄 경계 절단 · ML Kit `문맥 없음` · 캡티브 포털 · 고아 줄/일본어 금칙/복합 문자.
+- **프라이버시**: `stopSession()` 문맥·최근 번역·스트립·멱등·`prefs.last*`/sessionJson 초기화 · `최근 번역 지우기` · 온디바이스 전용 · FLAG_SECURE · 옵트인 세션 기록 + **SRT/VTT/CSV 내보내기·공유**.
+- **완결성**: 런타임 권한 요청+거부 동기화 · `<queries>` TTS/RecognitionService · `glassesLinkOn` 기본 ON · 안경 설치 권한 확인 · HTTPS 리디렉션 검증 · 평문 키 폴백 고지 · ML Kit 모델 미리 받기 · 상대 카드 실시간 갱신 · `@handle` 복사 · 직접 입력 방향 표시 · `autoDetect` 뱃지 연동 · 무음 clear 반복 해소 · 펌업 `lastPushedVersionCode` 는 `apk_result` 성공 후 · 재연결 replay 중복 제거 · 자막 원문 로그 제거.
+
+### 검증
+- JVM 테스트 **138개(debug) / 276개(debug+release) 통과, 실패 0** (shared 95 · phone 34 · glasses 9).
+- 예상화면: `downloads/balni_translator_v1_1/preview_v1_1_phone.png`, `preview_v1_1_glasses.png`.
+- APK: `versionCode 2 / versionName 1.1` · 서명 `e1044484…7a8462` (v1.0 동일 키).
+
 ## v1.0 (2026-12-21) — versionCode 1
 
 첫 배포. **폰 + 로키드 AI 글래스 2-APK 양방향 통역**.

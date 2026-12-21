@@ -8,7 +8,11 @@ import com.balni.translator.shared.text.HangulPronunciation
  *  · 1탭(폰 `나 말하기` / 안경 1탭) = 나 말하기(LISTEN_ME) · 길게 누르기 = 상대 말하기(LISTEN_OTHER)
  *  · 수동 토글(TOGGLE_TURN)로 언제든 방향 전환
  *  · 상대 말 번역 표시(SHOW_OTHER)가 끝나면 내 차례(LISTEN_ME)
+ *  · 상대 말 번역에 **2지선다 답장 제안**이 있으면 REPLY_WAIT(마이크 닫힘)로 대기 — 3.5초 안에
+ *    안경 1탭(pick)을 고르면 REPLY_PICK → SHOW_MINE(읽기 잠금), 시간이 지나면 DISPLAY_DONE → LISTEN_ME
+ *  · 안경 1탭(SHOW_OTHER + GLASSES_TAP)은 상대 말 듣기가 아니라 **내 말 듣기(LISTEN_ME)** 로 간다(v1.1 수정)
  *  · 내 말 발음 표시(SHOW_MINE)는 **읽는 동안 마이크 잠금** → 3~4초(LOCK_TIMEOUT) 또는 안경 1탭(GLASSES_TAP)에 상대 차례(LISTEN_OTHER)로 복귀
+ *  · 끼어들기(TAP_ME) 후 뒤늦게 RESULT_MINE 이 와도 SHOW_MINE 으로 전이(v1.1)
  *  · TTS 재생·통화 중에는 LOCKED 로 멈췄다가 끝나면 원래 듣던 상태로 복귀
  */
 enum class TurnState {
@@ -18,6 +22,8 @@ enum class TurnState {
     TRANSLATING,
     SHOW_OTHER,
     SHOW_MINE,
+    /** 답장 제안 2개를 보여 주며 선택을 기다림 — 마이크 닫힘 */
+    REPLY_WAIT,
     LOCKED
 }
 
@@ -30,6 +36,10 @@ enum class TurnEvent {
     VAD_END,
     RESULT_OTHER,
     RESULT_MINE,
+    /** 답장 제안 표시 시작 — SHOW_OTHER → REPLY_WAIT */
+    REPLY_WAIT_OPEN,
+    /** 안경 1탭으로 답장 제안 선택 — SHOW_OTHER/REPLY_WAIT → SHOW_MINE */
+    REPLY_PICK,
     DISPLAY_DONE,
     GLASSES_TAP,
     LOCK_TIMEOUT,
@@ -93,6 +103,7 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 TurnState.LISTEN_ME, TurnState.SHOW_MINE, TurnState.LOCKED ->
                     if (state != TurnState.LOCKED) { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
                 TurnState.LISTEN_OTHER, TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.TRANSLATING ->
                     if (turn == TURN_ME) { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER } else { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.IDLE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
@@ -102,24 +113,37 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 state = TurnState.TRANSLATING
             }
 
-            TurnEvent.RESULT_OTHER -> if (state == TurnState.TRANSLATING) {
+            TurnEvent.RESULT_OTHER -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_OTHER) {
                 state = TurnState.SHOW_OTHER
                 turn = TURN_ME
             }
 
-            TurnEvent.RESULT_MINE -> if (state == TurnState.TRANSLATING) {
+            // 끼어들기(TAP_ME → LISTEN_ME) 뒤 결과가 와도 SHOW_MINE 으로 반드시 전이한다(v1.1)
+            TurnEvent.RESULT_MINE -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_ME) {
+                state = TurnState.SHOW_MINE
+                turn = TURN_ME
+            }
+
+            TurnEvent.REPLY_WAIT_OPEN -> if (state == TurnState.SHOW_OTHER) {
+                state = TurnState.REPLY_WAIT
+                turn = TURN_ME
+            }
+
+            TurnEvent.REPLY_PICK -> if (state == TurnState.SHOW_OTHER || state == TurnState.REPLY_WAIT) {
                 state = TurnState.SHOW_MINE
                 turn = TURN_ME
             }
 
             TurnEvent.DISPLAY_DONE -> when (state) {
-                TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.SHOW_OTHER, TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
                 else -> {}
             }
 
+            // SHOW_OTHER 에서의 안경 1탭은 상대 말 듣기가 아니라 내 말 듣기(LISTEN_ME)
             TurnEvent.GLASSES_TAP -> when (state) {
-                TurnState.SHOW_MINE, TurnState.SHOW_OTHER -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                TurnState.SHOW_OTHER, TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.LOCKED -> { state = resumeState; turn = if (resumeState == TurnState.LISTEN_ME) TURN_ME else TURN_OTHER }
                 else -> {}
             }

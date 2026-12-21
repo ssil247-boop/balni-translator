@@ -6,6 +6,7 @@
     <item name="btnLangEn" type="id" />
     <item name="btnLangJa" type="id" />
     <item name="btnLangZh" type="id" />
+    <item name="btnLangMore" type="id" />
     <item name="tvAutoDetect" type="id" />
     <item name="btnMain" type="id" />
     <item name="btnMe" type="id" />
@@ -15,8 +16,13 @@
     <item name="tvBadge" type="id" />
     <item name="tvMainResult" type="id" />
     <item name="tvOriginal" type="id" />
+    <item name="tvMeaning" type="id" />
+    <item name="tvHandles" type="id" />
     <item name="tvPron" type="id" />
     <item name="tvStrip" type="id" />
+    <item name="tvReplies" type="id" />
+    <item name="btnReply1" type="id" />
+    <item name="btnReply2" type="id" />
     <item name="tvNotice" type="id" />
     <item name="etDirectInput" type="id" />
     <item name="btnSendText" type="id" />
@@ -46,6 +52,26 @@
     <item name="btnOnboardingAgain" type="id" />
     <item name="tvCrashSummary" type="id" />
     <item name="btnCrashClear" type="id" />
+    <item name="toneChipAuto" type="id" />
+    <item name="toneChipFormal" type="id" />
+    <item name="toneChipCasual" type="id" />
+    <item name="toneChipIntimate" type="id" />
+    <item name="etPartnerName" type="id" />
+    <item name="etPartnerRelation" type="id" />
+    <item name="btnSavePartner" type="id" />
+    <item name="etGlossary" type="id" />
+    <item name="btnSaveGlossary" type="id" />
+    <item name="btnMlkitDownload" type="id" />
+    <item name="btnClearRecent" type="id" />
+    <item name="swOnDeviceOnly" type="id" />
+    <item name="swSecureFlag" type="id" />
+    <item name="swNightMode" type="id" />
+    <item name="swSessionLog" type="id" />
+    <item name="tvLogSummary" type="id" />
+    <item name="btnExportSrt" type="id" />
+    <item name="btnExportVtt" type="id" />
+    <item name="btnExportCsv" type="id" />
+    <item name="btnClearLog" type="id" />
     <item name="tvKeyMask" type="id" />
     <item name="etApiKey" type="id" />
     <item name="btnToggleApiKey" type="id" />

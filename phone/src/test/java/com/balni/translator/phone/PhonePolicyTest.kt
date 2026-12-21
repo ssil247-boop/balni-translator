@@ -31,13 +31,25 @@ class PhonePolicyTest {
         assertFalse(Prefs.DEFAULT_ONBOARDING_ACCEPTED)
         assertFalse(Prefs.DEFAULT_AUTO_DETECT)
         assertEquals("other", Prefs.DEFAULT_TURN)
-        assertEquals(listOf("en", "ja", "zh"), Prefs.SUPPORTED_TARGET_LANGS)
+        assertEquals(
+            listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi"),
+            Prefs.SUPPORTED_TARGET_LANGS
+        )
+        assertEquals("auto", Prefs.DEFAULT_TONE_MODE)
+        assertFalse(Prefs.DEFAULT_ON_DEVICE_ONLY)
+        assertFalse(Prefs.DEFAULT_SECURE_FLAG)
+        assertFalse(Prefs.DEFAULT_NIGHT_MODE)
+        assertFalse(Prefs.DEFAULT_SESSION_LOG_ON)
     }
 
     @Test fun `설정 정규화 - 언어·글자 크기`() {
         assertEquals("ja", Prefs.normalizeTargetLang("JA"))
         assertEquals("zh", Prefs.normalizeTargetLang("zh-CN"))
-        assertEquals("en", Prefs.normalizeTargetLang("th"))
+        assertEquals("zh-tw", Prefs.normalizeTargetLang("zh-TW"))
+        assertEquals("zh-tw", Prefs.normalizeTargetLang("zh_Hant"))
+        assertEquals("th", Prefs.normalizeTargetLang("th"))
+        assertEquals("vi", Prefs.normalizeTargetLang("VI"))
+        assertEquals("en", Prefs.normalizeTargetLang("xx"))
         assertEquals("en", Prefs.normalizeTargetLang(null))
         assertEquals("small", Prefs.normalizeFontSizeKey("small"))
         assertEquals("medium", Prefs.normalizeFontSizeKey("huge"))

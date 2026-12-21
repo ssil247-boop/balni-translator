@@ -47,6 +47,14 @@ object Protocol {
     const val MIC_ON = "micOn"
 
     const val TAP_KIND = "kind"
+    const val TAP_INDEX = "idx"
+    const val REPLY_OPTIONS = "opts"
+    const val REPLY_TEXT = "text"
+    const val REPLY_PRON = "pron"
+    const val REPLY_MEANING = "meaning"
+    const val REPLY_SELECTED = "sel"
+    const val TONE = "tone"
+    const val NIGHT = "night"
     const val MIC_ON_ARG = "on"
     const val MIC_SEQ = "seq"
     const val MIC_RATE = "sr"
@@ -76,6 +84,7 @@ object Protocol {
         const val TAP = "tap"
         const val LONG_PRESS = "longpress"
         const val TOGGLE = "toggle"
+        const val REPLY = "reply"
         const val VERSION_INFO = "version_info"
         const val APK_START = "apk_start"
         const val APK_CHUNK = "apk_chunk"
@@ -131,17 +140,38 @@ data class StatusMessage(
     val batteryPercent: Int = -1,
     val micOn: Boolean = false,
     val turn: String = "other",
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    /** 현재 톤 모드 표시 — 예: `자동` / `격식` / `반말` / `친밀` */
+    val tone: String = "",
+    /** 안경 야간 저휘도 모드 */
+    val night: Boolean = false
 )
 
-/** 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) */
-data class TapMessage(val kind: String = TapMessage.KIND_RESUME) {
+/** 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) / `pick`(답장 제안 선택) */
+data class TapMessage(val kind: String = TapMessage.KIND_RESUME, val index: Int = -1) {
     companion object {
         const val KIND_RESUME = "resume"
         const val KIND_NEXT = "next"
         const val KIND_CONFIRM = "confirm"
+        const val KIND_PICK = "pick"
     }
 }
+
+/** 상황별 답장 제안 1개 — 현지어 문장 + 한글 발음 + 한국어 뜻 */
+data class ReplyOption(
+    val text: String = "",
+    val pronunciation: String = "",
+    val meaningKo: String = ""
+)
+
+/** 폰 → 안경: 2지선다 답장 제안 메시지 (`{"t":"reply"}`) — 최대 2개 */
+data class ReplyMessage(
+    val id: String = "",
+    val options: List<ReplyOption> = emptyList(),
+    val selected: Int = 0,
+    val turn: String = "other",
+    val sentAtMillis: Long = 0L
+)
 
 data class GlassesVersion(val versionCode: Int = 0, val versionName: String = "")
 
@@ -233,7 +263,9 @@ object TranslatorCodec {
         sb.append(q(Protocol.BATTERY)).append(':').append(s.batteryPercent).append(',')
         sb.append(q(Protocol.MIC_ON)).append(':').append(s.micOn).append(',')
         sb.append(q(Protocol.TURN)).append(':').append(q(s.turn)).append(',')
-        sb.append(q(Protocol.LOCKED)).append(':').append(s.locked)
+        sb.append(q(Protocol.LOCKED)).append(':').append(s.locked).append(',')
+        sb.append(q(Protocol.TONE)).append(':').append(q(s.tone)).append(',')
+        sb.append(q(Protocol.NIGHT)).append(':').append(s.night)
         sb.append('}')
         return sb.toString()
     }
@@ -249,25 +281,80 @@ object TranslatorCodec {
             batteryPercent = map.num(Protocol.BATTERY).toInt().let { if (it == 0 && !map.containsKey(Protocol.BATTERY)) -1 else it },
             micOn = map.bool(Protocol.MIC_ON),
             turn = map.str(Protocol.TURN).ifBlank { "other" },
-            locked = map.bool(Protocol.LOCKED)
+            locked = map.bool(Protocol.LOCKED),
+            tone = map.str(Protocol.TONE),
+            night = map.bool(Protocol.NIGHT)
         )
     }
 
     fun encodeClear(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.CLEAR) + "}"
+
+    fun encodeClearReply(): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.REPLY) + "," + q(Protocol.REPLY_OPTIONS) + ":[]}"
 
     fun encodeHello(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.HELLO) + "}"
 
     fun encodeAck(id: String): String =
         "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.ACK) + "," + q(Protocol.ID) + ":" + q(id) + "}"
 
-    fun encodeTap(kind: String = TapMessage.KIND_RESUME): String =
-        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.TAP) + "," + q(Protocol.TAP_KIND) + ":" + q(kind) + "}"
+    fun encodeTap(kind: String = TapMessage.KIND_RESUME, index: Int = -1): String {
+        val sb = StringBuilder(80)
+        sb.append('{').append(q(Protocol.TYPE)).append(':').append(q(Protocol.MessageType.TAP)).append(',')
+        sb.append(q(Protocol.TAP_KIND)).append(':').append(q(kind))
+        if (index >= 0) sb.append(',').append(q(Protocol.TAP_INDEX)).append(':').append(index)
+        sb.append('}')
+        return sb.toString()
+    }
 
     fun decodeTap(line: String): TapMessage? {
         val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
         if (map.str(Protocol.TYPE) != Protocol.MessageType.TAP) return null
         val kind = map.str(Protocol.TAP_KIND).ifBlank { TapMessage.KIND_RESUME }
-        return TapMessage(kind)
+        val idx = if (map.containsKey(Protocol.TAP_INDEX)) map.num(Protocol.TAP_INDEX).toInt() else -1
+        return TapMessage(kind, idx)
+    }
+
+    // ── 2지선다 답장 제안 ────────────────────────────────────────────
+
+    fun encodeReply(m: ReplyMessage): String {
+        val sb = StringBuilder(512)
+        sb.append('{').append(q(Protocol.TYPE)).append(':').append(q(Protocol.MessageType.REPLY)).append(',')
+        sb.append(q(Protocol.ID)).append(':').append(q(m.id)).append(',')
+        sb.append(q(Protocol.REPLY_SELECTED)).append(':').append(m.selected).append(',')
+        sb.append(q(Protocol.TURN)).append(':').append(q(m.turn)).append(',')
+        sb.append(q(Protocol.SENT_AT)).append(':').append(m.sentAtMillis).append(',')
+        sb.append(q(Protocol.REPLY_OPTIONS)).append(":[")
+        for ((i, o) in m.options.take(2).withIndex()) {
+            if (i > 0) sb.append(',')
+            sb.append('{').append(q(Protocol.REPLY_TEXT)).append(':').append(q(o.text)).append(',')
+            sb.append(q(Protocol.REPLY_PRON)).append(':').append(q(o.pronunciation)).append(',')
+            sb.append(q(Protocol.REPLY_MEANING)).append(':').append(q(o.meaningKo)).append('}')
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    fun decodeReply(line: String): ReplyMessage? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.REPLY) return null
+        val opts = ArrayList<ReplyOption>()
+        for (node in map[Protocol.REPLY_OPTIONS].let { (it as? List<*>) ?: emptyList<Any?>() }) {
+            val m = node as? Map<*, *> ?: continue
+            val text = (m[Protocol.REPLY_TEXT] as? String).orEmpty().trim()
+            val pron = (m[Protocol.REPLY_PRON] as? String).orEmpty().trim()
+            val meaning = (m[Protocol.REPLY_MEANING] as? String).orEmpty().trim()
+            if (text.isBlank() && pron.isBlank()) continue
+            opts.add(ReplyOption(text, pron, meaning))
+            if (opts.size == 2) break
+        }
+        if (opts.isEmpty()) return null
+        return ReplyMessage(
+            id = map.str(Protocol.ID),
+            options = opts,
+            selected = map.num(Protocol.REPLY_SELECTED).toInt().coerceIn(0, opts.size - 1),
+            turn = map.str(Protocol.TURN).ifBlank { "other" },
+            sentAtMillis = map.num(Protocol.SENT_AT).toLong()
+        )
     }
 
     fun encodeLongPress(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.LONG_PRESS) + "}"

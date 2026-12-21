@@ -123,3 +123,95 @@ class VadDetector(
         return Event.NONE
     }
 }
+
+/**
+ * **소음 적응형 VAD**(v1.1) — 고정 520/800 RMS 문턱을 없앤다.
+ *
+ *  · 시작 직후 [calibrationMs] 동안은 주변 소음 바닥([noiseFloor])을 학습한다 — 도쿄 이자카야 소음(650)에서도 오발화하지 않는다.
+ *  · 발화 문턱 = `max(baseThresholdRms, noiseFloor × noiseMultiplier)` — 조용한 곳의 속삭임(320)은 잡고,
+ *    시끄러운 곳의 배경 소음은 배경으로 남긴다.
+ *  · 말이 없을 때는 [noiseFloor] 를 천천히 따라가 소음 변화(클럽 입장 등)에 적응한다.
+ *  · **짧은 기침 필터** — 0.4초 미만의 아주 큰 소리(기침·박수)는 발화로 치지 않는다.
+ *  · **최소 발화 창 200ms** — 짧은 대답("Yes")은 살리고 150ms 미만 맞장구는 버린다.
+ */
+class AdaptiveVadDetector(
+    val baseThresholdRms: Double = 250.0,
+    val noiseMultiplier: Double = 2.2,
+    val calibrationMs: Int = 600,
+    val endSilenceMs: Int = 700,
+    val minSpeechMs: Int = 200,
+    /** 긴 사연(25초)이 12초에서 부당하게 끊기지 않도록 25초까지 한 요청으로 보낸다(v1.1) */
+    val maxUtteranceMs: Int = 25_000,
+    val coughMaxMs: Int = 400,
+    val coughPeakRatio: Double = 6.0,
+    val initialNoiseFloor: Double = 120.0
+) {
+    enum class Event { NONE, SPEECH_START, UTTERANCE_END, TOO_LONG }
+
+    var speaking: Boolean = false
+        private set
+    var noiseFloor: Double = initialNoiseFloor
+        private set
+
+    private var calibratedMs = 0
+    private var speechMs = 0
+    private var silenceMs = 0
+    private var totalMs = 0
+    private var peakRms = 0.0
+
+    /** 현재 발화 문턱 — 소음 바닥에 따라 움직인다 */
+    fun currentThreshold(): Double = maxOf(baseThresholdRms, noiseFloor * noiseMultiplier)
+
+    fun reset() {
+        speaking = false
+        speechMs = 0
+        silenceMs = 0
+        totalMs = 0
+        peakRms = 0.0
+    }
+
+    fun onFrame(rms: Double, frameMs: Int): Event {
+        val t = frameMs.coerceAtLeast(1)
+        if (!speaking) {
+            if (calibratedMs < calibrationMs) {
+                // 초기 보정 — 주변 소음 바닥을 빠르게 학습하고 아직 발화로 치지 않는다
+                noiseFloor = noiseFloor * 0.65 + rms * 0.35
+                calibratedMs += t
+                return Event.NONE
+            }
+            val th = currentThreshold()
+            if (rms >= th) {
+                speaking = true
+                speechMs = t
+                silenceMs = 0
+                totalMs = t
+                peakRms = rms
+                return Event.SPEECH_START
+            }
+            // 말이 없을 때 — 소음 바닥을 천천히 따라간다
+            noiseFloor = (noiseFloor * 0.95 + rms * 0.05).coerceAtLeast(20.0)
+            return Event.NONE
+        }
+        totalMs += t
+        val th = currentThreshold()
+        if (rms >= th) {
+            speechMs += t
+            silenceMs = 0
+            if (rms > peakRms) peakRms = rms
+        } else {
+            silenceMs += t
+        }
+        if (totalMs >= maxUtteranceMs) {
+            reset()
+            return Event.TOO_LONG
+        }
+        if (silenceMs >= endSilenceMs) {
+            val dur = speechMs
+            val cough = dur < coughMaxMs && peakRms >= th * coughPeakRatio
+            val enough = dur >= minSpeechMs && !cough
+            reset()
+            return if (enough) Event.UTTERANCE_END else Event.NONE
+        }
+        return Event.NONE
+    }
+}

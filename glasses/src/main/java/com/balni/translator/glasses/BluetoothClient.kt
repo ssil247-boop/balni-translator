@@ -13,6 +13,7 @@ import com.balni.translator.shared.protocol.ApkStartInfo
 import com.balni.translator.shared.protocol.GlassesVersion
 import com.balni.translator.shared.protocol.MicChunk
 import com.balni.translator.shared.protocol.Protocol
+import com.balni.translator.shared.protocol.ReplyMessage
 import com.balni.translator.shared.protocol.StatusMessage
 import com.balni.translator.shared.protocol.SubtitleMessage
 import com.balni.translator.shared.protocol.TapMessage
@@ -45,6 +46,7 @@ class BluetoothClient(
     private val onStatus: (StatusMessage) -> Unit = {},
     private val onConnection: (Boolean) -> Unit,
     private val onClear: () -> Unit = {},
+    private val onReply: (ReplyMessage?) -> Unit = {},
     private val onMicRequest: (Boolean) -> Unit = {},
     private val onApkProgress: (sentChunks: Int, totalChunks: Int) -> Unit = { _, _ -> },
     private val onApkReady: (File, ApkStartInfo) -> Unit = { _, _ -> },
@@ -112,7 +114,9 @@ class BluetoothClient(
             return
         }
         while (running) {
-            if (!adapter.isEnabled) {
+            // v1.1: 권한(BLUETOOTH_CONNECT) 허용 전에 adapter.isEnabled 가 예외를 던져 연결 스레드가 죽지 않게 try 안으로 넣는다
+            val adapterEnabled = try { adapter.isEnabled } catch (_: Exception) { false }
+            if (!adapterEnabled) {
                 Thread.sleep(RECONNECT_DELAY_MS)
                 continue
             }
@@ -181,11 +185,12 @@ class BluetoothClient(
                     Protocol.MessageType.SUBTITLE -> TranslatorCodec.decodeSubtitle(line)?.let(onSubtitle)
                     Protocol.MessageType.STATUS -> TranslatorCodec.decodeStatus(line)?.let(onStatus)
                     Protocol.MessageType.CLEAR -> onClear()
+                    Protocol.MessageType.REPLY -> onReply(TranslatorCodec.decodeReply(line))
                     Protocol.MessageType.MIC_REQ -> TranslatorCodec.decodeMicRequest(line)?.let(onMicRequest)
                     Protocol.MessageType.APK_START -> startApkReceive(TranslatorCodec.decodeApkStart(line))
                     Protocol.MessageType.APK_CHUNK -> writeApkChunk(TranslatorCodec.decodeApkChunk(line))
                     Protocol.MessageType.APK_END -> finishApkReceive()
-                    else -> Log.d(TAG, "무시: ${line.take(60)}")
+                    else -> Log.d(TAG, "무시: 알 수 없는 메시지")
                 }
             }
         } catch (e: Exception) {
@@ -217,7 +222,7 @@ class BluetoothClient(
     fun sendVersionInfo(): Boolean =
         send(TranslatorCodec.encodeVersionInfo(GlassesVersion(appVersionCode, appVersionName)))
 
-    fun sendTap(kind: String = TapMessage.KIND_RESUME): Boolean = send(TranslatorCodec.encodeTap(kind))
+    fun sendTap(kind: String = TapMessage.KIND_RESUME, index: Int = -1): Boolean = send(TranslatorCodec.encodeTap(kind, index))
 
     fun sendLongPress(): Boolean = send(TranslatorCodec.encodeLongPress())
 

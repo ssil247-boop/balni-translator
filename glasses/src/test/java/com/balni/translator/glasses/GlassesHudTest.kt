@@ -126,7 +126,8 @@ class GlassesHudTest {
         assertTrue(src.contains("TapMessage.KIND_RESUME"))
         assertTrue(src.contains("hudView.onLongPress"))
         assertTrue(src.contains("sendLongPress()"))
-        assertTrue(src.contains("hudView.onDoubleTap = { shutdown() }"))
+        assertTrue(src.contains("hudView.onDoubleTap = { requestExit() }"))
+        assertTrue(src.contains("private fun requestExit()"))
         assertTrue(src.contains("KeyEvent.KEYCODE_ENTER"))
         assertTrue(src.contains("ROKID_DOUBLE_BACK_ACTION"))
         assertTrue(src.contains("Manifest.permission.RECORD_AUDIO"))
@@ -134,6 +135,20 @@ class GlassesHudTest {
         assertTrue(src.contains("ACTION_BATTERY_CHANGED"))
         assertTrue(src.contains("micRecorder.stop()"))
         assertTrue(src.contains("goFullscreen()"))
+        // v1.1: 2지선다 pick 탭 · 잠금 중 2페이지 next 우선 · 터치 잠금(길게 2번) · 저전력 경고 · 원문 로그 금지
+        assertTrue(src.contains("TapMessage.KIND_PICK"))
+        assertTrue(src.contains("withReplySelected"))
+        assertTrue(src.contains("touchLocked"))
+        assertTrue(src.contains("lastLongPressAt"))
+        assertTrue(src.contains("lowBatteryWarned"))
+        assertTrue(src.contains("pct <= 15"))
+        assertTrue(
+            "2페이지 next 가 잠금 재개보다 먼저 판정돼야 한다",
+            src.indexOf("sub.pages > 1 && sub.page < sub.pages -> TapMessage.KIND_NEXT") in 0 until
+                src.indexOf("sub?.mode == HudMode.MY_PRON && state.status?.locked == true -> TapMessage.KIND_RESUME")
+        )
+        assertFalse("자막 원문을 로그에 남기지 않는다", src.contains("message.main.take"))
+        assertTrue(src.contains("message.main.length}자"))
     }
 
     @Test fun `GlassesMicRecorder - 16kHz 모노 100ms 조각 · 즉시 반납`() {

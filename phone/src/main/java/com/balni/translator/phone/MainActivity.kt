@@ -1,14 +1,21 @@
 package com.balni.translator.phone
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.widget.Toast
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -57,6 +64,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvPron: TextView
     private lateinit var tvStrip: TextView
     private lateinit var tvNotice: TextView
+    private lateinit var tvMeaning: TextView
+    private lateinit var tvHandles: TextView
+    private lateinit var tvReplies: TextView
+    private lateinit var btnReply1: Button
+    private lateinit var btnReply2: Button
+    private lateinit var btnLangMore: Button
     private lateinit var etDirectInput: EditText
     private lateinit var btnSendText: Button
     private lateinit var tvUsage: TextView
@@ -67,6 +80,59 @@ class MainActivity : AppCompatActivity() {
     private var partnerDialog: AlertDialog? = null
     private var partnerRotated = false
     private lateinit var root: LinearLayout
+
+    // v1.1 런타임 권한 요청 — RECORD_AUDIO / BLUETOOTH_CONNECT / POST_NOTIFICATIONS
+    private var pendingPermissionAction: (() -> Unit)? = null
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        val micOk = results[Manifest.permission.RECORD_AUDIO] != false &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val action = pendingPermissionAction
+        pendingPermissionAction = null
+        if (micOk) {
+            // 권한 허용 후 안경 연결이 꺼져 있으면 다시 시작
+            if (TranslatorRuntime.prefs.glassesLinkOn && !TranslatorRuntime.linkServiceActive) TranslatorRuntime.startLink()
+            action?.invoke()
+        } else {
+            TranslatorRuntime.abortSessionForPermission("마이크 권한이 필요합니다 — 설정 → 앱 → 권한에서 마이크를 허용해 주세요")
+        }
+        refreshUi()
+    }
+
+    private fun missingRuntimePermissions(): Array<String> {
+        val needed = ArrayList<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return needed.toTypedArray()
+    }
+
+    /** 마이크 권한을 확인한 뒤에 [onGranted] 실행 — 거부되면 세션 상태를 동기화한다 */
+    private fun ensureRuntimePermissions(onGranted: () -> Unit) {
+        val missing = missingRuntimePermissions()
+        if (missing.isEmpty()) {
+            onGranted()
+            return
+        }
+        pendingPermissionAction = onGranted
+        permissionLauncher.launch(missing)
+    }
+
+    /** 첫 화면에서 권한을 미리 요청 — 거부해도 크래시 없이 안내만 */
+    private fun requestStartupPermissions() {
+        val missing = missingRuntimePermissions()
+        if (missing.isNotEmpty() && pendingPermissionAction == null) {
+            pendingPermissionAction = null
+            permissionLauncher.launch(missing)
+        }
+    }
 
     private val settingsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
@@ -96,21 +162,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var wasSecure = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TranslatorRuntime.init(this)
+        if (TranslatorRuntime.prefs.secureFlag) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            wasSecure = true
+        }
         setContentView(buildRoot())
         onBackPressedDispatcher.addCallback(this, backCallback)
         applyEdgeInsets()
         refreshUi()
         if (!TranslatorRuntime.prefs.onboardingAccepted) showOnboardingDialog()
         if (TranslatorRuntime.prefs.glassesLinkOn) TranslatorRuntime.startLink()
+        root.post { requestStartupPermissions() }
     }
 
     override fun onResume() {
         super.onResume()
         TranslatorRuntime.addListener(runtimeListener)
+        applySecureFlag()
         refreshUi()
+    }
+
+    private fun applySecureFlag() {
+        val want = TranslatorRuntime.prefs.secureFlag
+        if (want && !wasSecure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            wasSecure = true
+        } else if (!want && wasSecure) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            wasSecure = false
+        }
     }
 
     override fun onPause() {
@@ -192,6 +277,7 @@ class MainActivity : AppCompatActivity() {
             }
             b.setOnClickListener {
                 TranslatorRuntime.prefs.targetLang = code
+                TranslatorRuntime.onTargetLangChanged()
                 refreshUi()
             }
             langRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -199,6 +285,12 @@ class MainActivity : AppCompatActivity() {
             })
             langButtons[code] = b
         }
+        btnLangMore = chipButton("🌐 더")
+        btnLangMore.id = R.id.btnLangMore
+        btnLangMore.setOnClickListener { showLanguageDialog() }
+        langRow.addView(btnLangMore, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(6)
+        })
         content.addView(langRow)
         tvAutoDetect = textView("", 12f, R.color.dim).apply {
             id = R.id.tvAutoDetect
@@ -218,8 +310,12 @@ class MainActivity : AppCompatActivity() {
                 setColor(col(R.color.primary))
             }
             setOnClickListener {
-                if (TranslatorRuntime.sessionActive) TranslatorRuntime.stopSession() else TranslatorRuntime.startSession()
-                refreshUi()
+                if (TranslatorRuntime.sessionActive) {
+                    TranslatorRuntime.stopSession()
+                    refreshUi()
+                } else {
+                    ensureRuntimePermissions { TranslatorRuntime.startSession(); refreshUi() }
+                }
             }
         }
         content.addView(btnMain, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply {
@@ -233,12 +329,12 @@ class MainActivity : AppCompatActivity() {
         }
         btnMe = turnButton()
         btnMe.id = R.id.btnMe
-        btnMe.setOnClickListener { TranslatorRuntime.chooseMe(); refreshUi() }
-        btnMe.setOnLongClickListener { TranslatorRuntime.chooseOther(); refreshUi(); true }
+        btnMe.setOnClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseMe(); refreshUi() } }
+        btnMe.setOnLongClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseOther(); refreshUi() }; true }
         btnOther = turnButton()
         btnOther.id = R.id.btnOther
-        btnOther.setOnClickListener { TranslatorRuntime.chooseOther(); refreshUi() }
-        btnOther.setOnLongClickListener { TranslatorRuntime.chooseOther(); refreshUi(); true }
+        btnOther.setOnClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseOther(); refreshUi() } }
+        btnOther.setOnLongClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseOther(); refreshUi() }; true }
         turnRow.addView(btnMe, LinearLayout.LayoutParams(0, dp(58), 1f).apply { marginEnd = dp(4) })
         turnRow.addView(btnOther, LinearLayout.LayoutParams(0, dp(58), 1f).apply { marginStart = dp(4) })
         content.addView(turnRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -276,6 +372,28 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(6), 0, 0)
         }
         card.addView(tvOriginal)
+        tvMeaning = textView("", 13f, R.color.warn_text).apply {
+            id = R.id.tvMeaning
+            setPadding(0, dp(4), 0, 0)
+            visibility = View.GONE
+        }
+        card.addView(tvMeaning)
+        tvHandles = textView("", 12.5f, R.color.primary).apply {
+            id = R.id.tvHandles
+            setPadding(0, dp(4), 0, 0)
+            visibility = View.GONE
+            setOnClickListener {
+                val h = tvHandles.text?.toString()?.substringAfter("📋 ")?.substringBefore(" ")?.trim().orEmpty()
+                if (h.isNotBlank()) {
+                    try {
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("handle", h))
+                        Toast.makeText(this@MainActivity, "$h 복사됨", Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        card.addView(tvHandles)
         tvPron = textView("", 16f, R.color.primary).apply {
             id = R.id.tvPron
             setPadding(0, dp(4), 0, 0)
@@ -286,6 +404,24 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, 0)
         }
         card.addView(tvStrip)
+        tvReplies = textView("", 12.5f, R.color.primary, bold = true).apply {
+            id = R.id.tvReplies
+            setPadding(0, dp(8), 0, 0)
+            visibility = View.GONE
+        }
+        card.addView(tvReplies)
+        btnReply1 = replyButton()
+        btnReply1.id = R.id.btnReply1
+        btnReply1.setOnClickListener { TranslatorRuntime.pickReply(0); refreshUi() }
+        card.addView(btnReply1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        btnReply2 = replyButton()
+        btnReply2.id = R.id.btnReply2
+        btnReply2.setOnClickListener { TranslatorRuntime.pickReply(1); refreshUi() }
+        card.addView(btnReply2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
         tvNotice = textView("", 12f, R.color.warn_text).apply {
             id = R.id.tvNotice
             setPadding(0, dp(6), 0, 0)
@@ -326,9 +462,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val t = etDirectInput.text?.toString().orEmpty().trim()
                 if (t.isNotBlank()) {
-                    etDirectInput.setText("")
-                    TranslatorRuntime.submitText(t)
-                    refreshUi()
+                    ensureRuntimePermissions {
+                        etDirectInput.setText("")
+                        TranslatorRuntime.submitText(t)
+                        refreshUi()
+                    }
                 }
             }
         }
@@ -400,6 +538,23 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(6), dp(8), dp(6), dp(8))
     }
 
+    private fun replyButton(): Button = Button(this).apply {
+        isAllCaps = false
+        stateListAnimator = null
+        textSize = 13f
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        minimumHeight = 0
+        minHeight = 0
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(col(R.color.surface_2))
+            setStroke(dp(1), col(R.color.primary_dark))
+        }
+        setTextColor(col(R.color.text))
+        visibility = View.GONE
+    }
+
     private fun styleChip(b: Button, selected: Boolean) {
         b.background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
@@ -456,7 +611,10 @@ class MainActivity : AppCompatActivity() {
         tvStatus.setTextColor(col(if (rt.sessionActive) R.color.primary else R.color.dim))
 
         for ((code, b) in langButtons) styleChip(b, code == targetLang)
-        tvAutoDetect.text = if (prefs.autoDetect) "자동 감지 켜짐 — 방향은 턴(나/상대)으로만 정합니다 · 상대 언어 뱃지 참고용" else "언어: ${UiPolicy.langPairText(targetLang)} · 마이크: ${prefs.micPath.label}"
+        val moreSelected = targetLang !in UiPolicy.QUICK_LANGS
+        styleChip(btnLangMore, moreSelected)
+        btnLangMore.text = if (moreSelected) UiPolicy.langChipText(targetLang) else "🌐 더"
+        tvAutoDetect.text = (if (prefs.autoDetect) "자동 감지 켜짐 — 방향은 턴(나/상대)으로만 정합니다 · 상대 언어 뱃지 참고용" else "언어: ${UiPolicy.langPairText(targetLang)} · 마이크: ${prefs.micPath.label}") + " · 톤: ${UiPolicy.toneLabel(prefs.toneMode)}"
 
         btnMain.text = UiPolicy.mainButtonText(rt.sessionActive)
         btnMain.background = GradientDrawable().apply {
@@ -482,6 +640,10 @@ class MainActivity : AppCompatActivity() {
             tvMainResult.setTextColor(col(R.color.dim))
             tvOriginal.text = ""
             tvPron.text = ""
+            tvMeaning.text = ""
+            tvMeaning.visibility = View.GONE
+            tvHandles.text = ""
+            tvHandles.visibility = View.GONE
         } else {
             val mine = r.direction == Direction.KO_TO_TARGET
             val engineLabel = when (r.engine) {
@@ -489,7 +651,8 @@ class MainActivity : AppCompatActivity() {
                 "gemini" -> GeminiModelLabel.of(r.model)
                 else -> r.engine
             }
-            tvBadge.text = (if (mine) "내 말 → ${UiPolicy.langLabel(targetLang)}" else "상대 말 → 한국어") + " · $engineLabel"
+            tvBadge.text = (if (mine) "내 말 → ${UiPolicy.langLabel(targetLang)}" else "상대 말 → 한국어") + " · $engineLabel" +
+                if (r.engine == TranslationResult.ENGINE_MLKIT) " · 문맥 없음" else ""
             tvMainResult.setTextColor(col(R.color.text))
             tvMainResult.text = if (mine) {
                 if (r.pronunciationHangul.isNotBlank()) r.pronunciationHangul else r.targetText
@@ -502,15 +665,49 @@ class MainActivity : AppCompatActivity() {
                 r.targetText
             }
             tvOriginal.visibility = if (tvOriginal.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            tvMeaning.text = if (r.meaningNote.isNotBlank()) "뜻: ${r.meaningNote}" else ""
+            tvMeaning.visibility = if (tvMeaning.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            val handles = com.balni.translator.shared.extract.KeyInfoExtractor.handles(r.targetText, r.translationKo)
+            tvHandles.text = if (handles.isEmpty()) "" else "📋 " + handles.joinToString(" ") + " (탭 = 복사)"
+            tvHandles.visibility = if (handles.isEmpty()) View.GONE else View.VISIBLE
             tvPron.text = if (mine && r.pronunciationHangul.isNotBlank()) {
                 "한글 발음: ${r.pronunciationHangul} — 소리내어 읽어 주세요 (읽는 동안 마이크 잠금)"
             } else ""
             tvPron.visibility = if (tvPron.text.isNullOrBlank()) View.GONE else View.VISIBLE
         }
+        // 2지선다 답장 제안 — 상대 말 번역 뒤 2개(안경 1탭 = 선택, 폰 버튼 = 같은 동작)
+        val replyOpts = r?.takeIf { it.direction == Direction.TARGET_TO_KO }?.replySuggestions.orEmpty().take(2)
+        val replyButtons = listOf(btnReply1, btnReply2)
+        if (replyOpts.isEmpty()) {
+            tvReplies.visibility = View.GONE
+            replyButtons.forEach { it.visibility = View.GONE }
+        } else {
+            tvReplies.text = if (rt.pendingReplies != null) "💬 답장 제안 ${replyOpts.size}개 — 안경 1탭 또는 아래 선택" else "💬 답장 제안"
+            tvReplies.visibility = View.VISIBLE
+            replyButtons.forEachIndexed { i, b ->
+                val opt = replyOpts.getOrNull(i)
+                if (opt == null) {
+                    b.visibility = View.GONE
+                } else {
+                    b.visibility = View.VISIBLE
+                    b.text = buildString {
+                        append("${i + 1}. ").append(opt.text.ifBlank { opt.pronunciationHangul })
+                        if (opt.pronunciationHangul.isNotBlank()) append("\n🔊 ").append(opt.pronunciationHangul)
+                        if (opt.meaningKo.isNotBlank()) append("  (").append(opt.meaningKo).append(")")
+                    }
+                }
+            }
+        }
+        etDirectInput.hint = if (rt.turnMachine.turn == "me") {
+            "직접 입력 — 내 말 (한국어 → ${UiPolicy.langLabel(targetLang)})"
+        } else {
+            "직접 입력 — 상대 말 (${UiPolicy.langLabel(targetLang)} → 한국어)"
+        }
         tvStrip.text = rt.stripText.takeIf { it.isNotBlank() }?.let { "핵심: $it" } ?: ""
         tvNotice.text = when {
             rt.lastError.isNotBlank() -> "⚠ ${rt.lastError}"
             rt.notice.isNotBlank() -> "ℹ ${rt.notice}"
+            rt.pendingReplies != null -> "💬 답장 제안 2개 — 안경 1탭 또는 위 버튼으로 골라 바로 읽어 보세요"
             rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼습니다 — 안경 1탭 또는 '상대 말하기'로 재개"
             else -> ""
         }
@@ -522,6 +719,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ── ⚙️ 설정 드롭다운 ─────────────────────────────────────────────
+
+    /** 🌐 더보기 — v1.1 여행 언어 전체 목록에서 고른다 */
+    private fun showLanguageDialog() {
+        val codes = Prefs.SUPPORTED_TARGET_LANGS
+        val labels = codes.map { UiPolicy.langLabel(it) + " (" + UiPolicy.langChipText(it) + ")" }.toTypedArray()
+        val current = codes.indexOf(TranslatorRuntime.prefs.targetLang)
+        AlertDialog.Builder(this)
+            .setTitle("언어 선택")
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                TranslatorRuntime.prefs.targetLang = codes[which]
+                TranslatorRuntime.onTargetLangChanged()
+                dialog.dismiss()
+                refreshUi()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
 
     private fun showSettingsPopup() {
         val width = dp(UiPolicy.POPUP_WIDTH_DP)
@@ -583,10 +797,11 @@ class MainActivity : AppCompatActivity() {
             setLineSpacing(0f, 1.15f)
         }
         container.addView(tvForeign, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.2f))
-        container.addView(textView(korean, 20f, R.color.dim).apply {
+        val tvPartnerKo = textView(korean, 20f, R.color.dim).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f))
+        }
+        container.addView(tvPartnerKo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f))
         container.addView(textView(UiPolicy.partnerCardNote(), 12f, R.color.dim).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(10))
@@ -615,6 +830,16 @@ class MainActivity : AppCompatActivity() {
             .setView(container)
             .create()
         partnerDialog = dialog
+        // v1.1: 카드를 띄운 동안에도 새 번역이 오면 실시간으로 갱신한다
+        val liveListener: () -> Unit = {
+            val rr = TranslatorRuntime.lastResult
+            if (!isFinishing && !isDestroyed) {
+                tvForeign.text = rr?.targetText.orEmpty().ifBlank { "—" }
+                tvPartnerKo.text = rr?.translationKo.orEmpty().ifBlank { "—" }
+            }
+        }
+        TranslatorRuntime.addListener(liveListener)
+        dialog.setOnDismissListener { TranslatorRuntime.removeListener(liveListener) }
         dialog.show()
     }
 }

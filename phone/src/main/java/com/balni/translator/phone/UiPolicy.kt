@@ -1,14 +1,15 @@
 package com.balni.translator.phone
 
 import com.balni.translator.shared.engine.Direction
+import com.balni.translator.shared.engine.TonePolicy
 
 /**
  * Balni 양방향 통역 — 심플 메인 + ⚙️ 드롭다운 공식(내비·부동산·오토플랜·유튜브영상번역과 동일).
  *
  *  · 메인 우측 상단 ⚙ → 둥근 흰색 드롭다운 팝업 4줄:
  *      ⚙️ 통역 설정 · 🔑 API 입력 · 🔄 펌업 (업데이트) · ☕ 후원하기
- *  · 메인에는 언어 쌍(한↔영/일/중) · 시작/종료 · 나/상대 턴 버튼 · 핵심 결과(대화 카드) · 상대 보여주기 카드 · 무료 한도/비용 배지만 둔다.
- *  · API 입력·세부 조건(마이크 경로·글자 크기·TTS·모델 ID·자동 감지)·펌업·후원은 모두 ⚙️ 안으로.
+ *  · 메인에는 언어 쌍(한↔영/일/중 + 🌐 더) · 시작/종료 · 나/상대 턴 버튼 · 핵심 결과(대화 카드) · 상대 보여주기 카드 · 무료 한도/비용 배지만 둔다.
+ *  · API 입력·세부 조건(마이크 경로·글자 크기·TTS·모델 ID·톤·프라이버시·세션 기록)·펌업·후원은 모두 ⚙️ 안으로.
  */
 object UiPolicy {
 
@@ -44,33 +45,64 @@ object UiPolicy {
     fun menuRow(panel: String): MenuRow? = MENU.firstOrNull { it.panel == panel }
     fun panelTitle(panel: String): String = menuRow(panel)?.label ?: "설정"
 
-    // ── 언어 ────────────────────────────────────────────────────────
+    // ── 언어 (v1.1 여행 언어 확장 + 번체 분리) ──────────────────────
 
-    val LANG_CHIPS: List<String> = Prefs.SUPPORTED_TARGET_LANGS // en, ja, zh
+    /** 메인에 바로 보이는 3개 + 🌐 더보기 */
+    val QUICK_LANGS: List<String> = listOf("en", "ja", "zh")
+    val LANG_CHIPS: List<String> = Prefs.SUPPORTED_TARGET_LANGS
 
-    fun langLabel(code: String): String = when (code) {
+    fun langLabel(code: String): String = when (code.lowercase()) {
         "en" -> "영어"
         "ja" -> "일본어"
-        "zh" -> "중국어"
+        "zh" -> "중국어(간체)"
+        "zh-tw" -> "중국어(번체·대만)"
+        "th" -> "태국어"
+        "vi" -> "베트남어"
+        "id" -> "인도네시아어"
+        "fr" -> "프랑스어"
+        "de" -> "독일어"
+        "es" -> "스페인어"
+        "it" -> "이탈리아어"
+        "pt" -> "포르투갈어"
+        "ru" -> "러시아어"
+        "hi" -> "힌디어"
         else -> code
     }
 
     fun langPairText(targetLang: String): String = "한국어 ↔ ${langLabel(targetLang)}"
 
-    fun langChipText(targetLang: String): String = when (targetLang) {
+    fun langChipText(targetLang: String): String = when (targetLang.lowercase()) {
         "en" -> "한↔영"
         "ja" -> "한↔일"
         "zh" -> "한↔중"
+        "zh-tw" -> "한↔번체"
+        "th" -> "한↔태"
+        "vi" -> "한↔베"
+        "id" -> "한↔인"
+        "fr" -> "한↔프"
+        "de" -> "한↔독"
+        "es" -> "한↔스"
+        "it" -> "한↔이"
+        "pt" -> "한↔포"
+        "ru" -> "한↔러"
+        "hi" -> "한↔힌"
         else -> "한↔영"
     }
 
-    fun langCodeUpper(targetLang: String): String = targetLang.uppercase().take(2)
+    fun langCodeUpper(targetLang: String): String = when (targetLang.lowercase()) {
+        "zh-tw" -> "ZH-TW"
+        else -> targetLang.uppercase().take(2)
+    }
 
     /** 상대 말 번역 뱃지 — `[EN → KO] 상대 말` */
     fun otherBadge(targetLang: String): String = "[${langCodeUpper(targetLang)} → KO] 상대 말"
 
     /** 내 말 발음 뱃지 — `[KO → EN] 내 말 · 한글 발음` */
-    fun myBadge(targetLang: String): String = "[KO → ${langCodeUpper(targetLang)}] 내 말 · 한글 발음 · 한글 발음은 읽어 주세요"
+    fun myBadge(targetLang: String): String = "[KO → ${langCodeUpper(targetLang)}] 내 말 · 한글 발음"
+
+    /** 톤 칩 라벨 — 자동/격식/반말/친밀 */
+    fun toneChipLabel(mode: String): String = TonePolicy.label(mode)
+    fun toneLabel(mode: String): String = TonePolicy.label(mode)
 
     /** 방향별 안내 — 지금 누구 차례인지 */
     fun turnLabel(turn: String): String = if (turn == "me") "내 차례" else "상대 차례"
@@ -86,7 +118,7 @@ object UiPolicy {
     // ── 헤더 · 메인 상태 ────────────────────────────────────────────
 
     fun headerStatus(sessionActive: Boolean, linkOn: Boolean, connected: Int, turn: String): String {
-        val state = if (sessionActive) "● 통역 중" else "● 대기 중"
+        val state = if (sessionActive) "● 통역 중 · 🔴 REC" else "● 대기 중"
         val link = when {
             linkOn && connected > 0 -> "안경 연결됨"
             linkOn -> "안경 연결 대기"
@@ -118,10 +150,10 @@ object UiPolicy {
 
     /** 설정 화면 안내 문구 */
     fun privacyNote(): String =
-        "대화 원문·음성은 저장하지 않습니다. 최근 번역 1건과 사용량 합계(횟수·토큰)만 이 기기에 남습니다. 음성·키는 로그에 남기지 않습니다."
+        "대화 원문·음성은 저장하지 않습니다. 최근 번역 1건과 사용량 합계(횟수·토큰)만 이 기기에 남고, 통역을 끝내면 최근 번역과 문맥을 바로 지웁니다. 세션 대화 기록은 직접 켰을 때만 저장되며 로그에 원문·키를 남기지 않습니다."
 
     fun hudNote(): String =
-        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 아래 스트립에 숫자·금액·시간·게이트와 상태·배터리."
+        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 상대 말 아래 2지선다 답장 제안 25px 2행(한글 발음), 아래 스트립에 숫자·금액·시간·게이트와 상태·톤·배터리."
 
     /** 🔄 펌업 화면의 자동 펌업 스위치 안내 */
     fun autoPushNote(on: Boolean): String = if (on) {
@@ -134,7 +166,7 @@ object UiPolicy {
 
     /** 웹앱·기존앱 벤치마킹 출처 문구 */
     fun benchmarkNote(): String =
-        "참고한 공개 패턴: Even Realities G2(글래스 반대 방향은 폰에), RayNeo iO(폰=상대 보여주기), Rokid 공식(언어쌍 고정 vs 자동감지 분리), MentraOS LiveTranslation(신뢰도 필터·40초 무음 지움), Android HFP 문서(HFP 빔포밍·A2DP 중단). 코드 복제 없음."
+        "참고한 공개 패턴: Even Realities G2(글래스 반대 방향은 폰에), RayNeo iO(폰=상대 보여주기), Rokid 공식(언어쌍 고정 vs 자동감지 분리), MentraOS LiveTranslation(신뢰도 필터·40초 무음 지움), Android HFP 문서(HFP 빔포밍·A2DP 중단), Thominho even-g1-translator(2지선다 답장 제안). 코드 복제 없음."
 
     /** 대화 카드 빈 상태 문구 */
     fun emptyConversationText(micPath: MicPath): String =

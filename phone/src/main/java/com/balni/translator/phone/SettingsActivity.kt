@@ -16,6 +16,7 @@ import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -28,12 +29,16 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.balni.translator.shared.engine.GeminiModelPolicy
+import com.balni.translator.shared.engine.TonePolicy
+import com.balni.translator.shared.session.SessionLogExporter
 import com.balni.translator.shared.update.ReleaseInfo
 import com.balni.translator.shared.update.UpdatePolicy
+import java.io.File
 import java.util.Locale
 
 /**
@@ -79,6 +84,17 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvAutoPushState: TextView
     private lateinit var tvCrashSummary: TextView
 
+    // ── v1.1 톤 · 관계 프로필 · 프라이버시 · 세션 기록 ──────────────────
+    private val toneButtons = LinkedHashMap<String, Button>()
+    private lateinit var etPartnerName: EditText
+    private lateinit var etPartnerRelation: EditText
+    private lateinit var etGlossary: EditText
+    private lateinit var swOnDeviceOnly: Switch
+    private lateinit var swSecureFlag: Switch
+    private lateinit var swNightMode: Switch
+    private lateinit var swSessionLog: Switch
+    private lateinit var tvLogSummary: TextView
+
     // ── 🔑 API 입력 ─────────────────────────────────────────────────
     private lateinit var tvKeyMask: TextView
     private lateinit var etApiKey: EditText
@@ -116,6 +132,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TranslatorRuntime.init(this)
+        if (TranslatorRuntime.prefs.secureFlag) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         panel = intent.getStringExtra(EXTRA_PANEL) ?: PANEL_CAPTION
         if (UiPolicy.menuRow(panel) == null) panel = PANEL_CAPTION
         setContentView(buildShell())
@@ -412,6 +429,116 @@ class SettingsActivity : AppCompatActivity() {
         etcCard.addView(note(UiPolicy.privacyNote()))
         etcCard.addView(note(UiPolicy.benchmarkNote()))
         content.addView(etcCard)
+
+        // ⑥ 톤 · 관계 프로필 (v1.1) — 격식/반말/친밀 · 敬語/vous/Sie/usted
+        val toneCard = newCard()
+        toneCard.addView(sectionTitle("톤 · 관계 프로필"))
+        for (mode in TonePolicy.MODES) {
+            val b = makeChip(UiPolicy.toneChipLabel(mode))
+            b.id = when (mode) {
+                TonePolicy.FORMAL -> R.id.toneChipFormal
+                TonePolicy.CASUAL -> R.id.toneChipCasual
+                TonePolicy.INTIMATE -> R.id.toneChipIntimate
+                else -> R.id.toneChipAuto
+            }
+            toneButtons[mode] = b
+        }
+        toneCard.addView(chipRow(toneButtons.values.toList()))
+        toneCard.addView(note("자동은 상대 프로필과 문맥으로 말투를 정합니다. 격식은 일본어 敬語 · 프랑스어 vous · 독일어 Sie · 스페인어 usted 를 지키고, 상대 말 답장 제안 2개도 같은 톤으로 맞춥니다.\n처가·어르신 = 격식 / 배우자·친구 = 반말·친밀 / 상사·거래처 = 격식 + 완곡한 거절·확약 금지 / 긴급 = 짧고 명확."))
+        toneCard.addView(label("상대 프로필 — 이름·호칭"))
+        etPartnerName = newEditText("예: 김 사장님 · 어머니 · 서연").apply { id = R.id.etPartnerName }
+        toneCard.addView(etPartnerName)
+        toneCard.addView(label("관계"))
+        etPartnerRelation = newEditText("예: 거래처 · 처가 어르신 · 배우자 · 상사").apply { id = R.id.etPartnerRelation }
+        toneCard.addView(etPartnerRelation)
+        toneCard.addView(newButton("프로필 저장", primary = true, small = true).apply {
+            id = R.id.btnSavePartner
+            setOnClickListener {
+                val prefs = TranslatorRuntime.prefs
+                prefs.partnerName = etPartnerName.text?.toString().orEmpty()
+                prefs.partnerRelation = etPartnerRelation.text?.toString().orEmpty()
+                Toast.makeText(this@SettingsActivity, "톤 · 관계 프로필을 저장했습니다", Toast.LENGTH_SHORT).show()
+                refreshCaption()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        toneCard.addView(label("용어집 — 원어=번역 (여러 개는 줄바꿈)"))
+        etGlossary = newEditText("예: 정산서=settlement\n=메뉴판").apply { id = R.id.etGlossary; maxLines = 3 }
+        toneCard.addView(etGlossary)
+        toneCard.addView(newButton("용어집 저장", small = true).apply {
+            id = R.id.btnSaveGlossary
+            setOnClickListener {
+                TranslatorRuntime.prefs.glossary = etGlossary.text?.toString().orEmpty()
+                Toast.makeText(this@SettingsActivity, "용어집을 저장했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        toneCard.addView(note("이 프로필·용어집은 번역 요청의 톤·용어 지시에만 쓰이며 이 휴대폰에만 저장됩니다."))
+        content.addView(toneCard)
+
+        // ⑦ 프라이버시 · 세션 기록 (v1.1) — 온디바이스 전용 · FLAG_SECURE · 야간 · SRT/VTT/CSV
+        val privacyCard = newCard()
+        privacyCard.addView(sectionTitle("프라이버시 · 세션 기록"))
+        privacyCard.addView(newButton("🧹 최근 번역 지우기 (문맥·최근 번역·스트립)", small = true).apply {
+            id = R.id.btnClearRecent
+            setOnClickListener {
+                TranslatorRuntime.clearRecentTranslations()
+                Toast.makeText(this@SettingsActivity, "최근 번역과 문맥을 지웠습니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        swOnDeviceOnly = newSwitch(R.id.swOnDeviceOnly).apply { text = "온디바이스 전용" }
+        privacyCard.addView(switchRow(textView("온디바이스 전용 (ML Kit — Gemini 로 안 보냄)", 14f, R.color.text), swOnDeviceOnly))
+        swSecureFlag = newSwitch(R.id.swSecureFlag).apply { text = "화면 가리기" }
+        privacyCard.addView(switchRow(textView("화면 캡처·최근 앱 미리보기 가리기 (FLAG_SECURE)", 14f, R.color.text), swSecureFlag))
+        swNightMode = newSwitch(R.id.swNightMode).apply { text = "야간 저휘도" }
+        privacyCard.addView(switchRow(textView("안경 야간 · 클럽 저휘도 모드", 14f, R.color.text), swNightMode))
+        swSessionLog = newSwitch(R.id.swSessionLog).apply { text = "세션 기록" }
+        privacyCard.addView(switchRow(textView("세션 대화 기록 (옵트인 · 타임코드 · SRT/VTT/CSV)", 14f, R.color.text), swSessionLog))
+        tvLogSummary = note("")
+        tvLogSummary.id = R.id.tvLogSummary
+        privacyCard.addView(tvLogSummary)
+        val exportRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val exportButtons = listOf(
+            Triple("SRT", R.id.btnExportSrt, "srt"),
+            Triple("VTT", R.id.btnExportVtt, "vtt"),
+            Triple("CSV", R.id.btnExportCsv, "csv")
+        )
+        exportButtons.forEachIndexed { i, (labelText, id, ext) ->
+            val b = makeChip("내보내기 $labelText")
+            b.id = id
+            b.setOnClickListener { exportSessionLog(ext) }
+            exportRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = if (i == 0) 0 else dp(6)
+            })
+        }
+        privacyCard.addView(exportRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        privacyCard.addView(newButton("세션 기록 비우기", small = true).apply {
+            id = R.id.btnClearLog
+            setOnClickListener {
+                TranslatorRuntime.clearSessionLog()
+                refreshCaption()
+                Toast.makeText(this@SettingsActivity, "세션 기록을 비웠습니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        privacyCard.addView(newButton("⬇️ ML Kit 오프라인 모델 미리 받기 (한↔영/일/중)", small = true).apply {
+            id = R.id.btnMlkitDownload
+            setOnClickListener {
+                val lang = TranslatorRuntime.prefs.targetLang
+                if (!com.balni.translator.shared.fallback.FallbackPolicy.supportsMlKit(lang)) {
+                    Toast.makeText(this@SettingsActivity, "ML Kit 오프라인 모델은 한↔영/일/중(간체)만 지원합니다 — ${UiPolicy.langLabel(lang)} 를 먼저 선택하세요", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@SettingsActivity, "ML Kit 모델을 준비합니다…", Toast.LENGTH_SHORT).show()
+                    MlKitTranslator.translate("안녕하세요", "ko", lang) { r ->
+                        runOnUiThread {
+                            Toast.makeText(this@SettingsActivity, if (r.text != null) "ML Kit 모델 준비 완료" else "모델 준비 실패: ${r.error}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        privacyCard.addView(note("세션 기록은 직접 켰을 때만 이 기기 메모리에 쌓고(최대 500건), 종료하면 문맥·최근 번역은 자동으로 지웁니다. ML Kit 폴백은 문맥 없음·발음 없음으로 표시됩니다."))
+        content.addView(privacyCard)
     }
 
     private fun bindApiPanel() {
@@ -612,6 +739,26 @@ class SettingsActivity : AppCompatActivity() {
                     TranslatorRuntime.prefs.autoPushGlasses = checked
                     tvAutoPushState.text = UiPolicy.autoPushNote(checked)
                 }
+                for ((mode, b) in toneButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.toneMode = mode
+                        refreshCaption()
+                    }
+                }
+                swOnDeviceOnly.setOnCheckedChangeListener { _, checked -> TranslatorRuntime.prefs.onDeviceOnly = checked }
+                swSecureFlag.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.secureFlag = checked
+                    if (checked) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                swNightMode.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.nightMode = checked
+                    TranslatorRuntime.sendStatus()
+                }
+                swSessionLog.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.sessionLogOn = checked
+                    refreshCaption()
+                }
             }
             PANEL_UPDATE -> {
                 swUpdateAutoPush.setOnCheckedChangeListener { _, checked ->
@@ -651,7 +798,52 @@ class SettingsActivity : AppCompatActivity() {
         swGlassesLink.isChecked = prefs.glassesLinkOn
         swAutoPush.isChecked = prefs.autoPushGlasses
         tvAutoPushState.text = UiPolicy.autoPushNote(prefs.autoPushGlasses)
+        keepApiKeyHiding()
+        for ((mode, b) in toneButtons) styleChip(b, mode == prefs.toneMode)
+        if (etPartnerName.text.isNullOrEmpty() && prefs.partnerName.isNotBlank()) etPartnerName.setText(prefs.partnerName)
+        if (etPartnerRelation.text.isNullOrEmpty() && prefs.partnerRelation.isNotBlank()) etPartnerRelation.setText(prefs.partnerRelation)
+        if (etGlossary.text.isNullOrEmpty() && prefs.glossary.isNotBlank()) etGlossary.setText(prefs.glossary)
+        swOnDeviceOnly.isChecked = prefs.onDeviceOnly
+        swSecureFlag.isChecked = prefs.secureFlag
+        swNightMode.isChecked = prefs.nightMode
+        swSessionLog.isChecked = prefs.sessionLogOn
+        val logCount = TranslatorRuntime.sessionLogEntries().size
+        tvLogSummary.text = "세션 기록: ${logCount}건 · ${if (prefs.sessionLogOn) "기록 켜짐" else "기록 꺼짐(옵트인)"}"
         refreshCrashSummary()
+    }
+
+    private fun keepApiKeyHiding() {
+        // API 패널이 아닐 때는 아무 일도 하지 않는다
+    }
+
+    /** 옵트인 세션 기록을 SRT/VTT/CSV 파일로 만들어 공유 시트로 내보낸다 */
+    private fun exportSessionLog(ext: String) {
+        val entries = TranslatorRuntime.sessionLogEntries()
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "내보낼 세션 기록이 없습니다 — '세션 대화 기록'을 켜고 통역하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val text = SessionLogExporter.format(entries, ext)
+            val dir = File(cacheDir, "logs").apply { if (!exists()) mkdirs() }
+            val file = File(dir, SessionLogExporter.fileName(System.currentTimeMillis(), ext))
+            file.writeText(text, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val mime = when (ext) {
+                SessionLogExporter.CSV_EXT -> "text/csv"
+                SessionLogExporter.VTT_EXT -> "text/vtt"
+                else -> "application/x-subrip"
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "세션 기록 내보내기 ($ext)"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "내보내지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun refreshModelNote() {
@@ -670,6 +862,10 @@ class SettingsActivity : AppCompatActivity() {
         tvKeyWarning.text = SettingsPolicy.keyFormatWarning(etApiKey.text?.toString().orEmpty()).orEmpty()
         tvKeyWarning.visibility = if (tvKeyWarning.text.isBlank()) View.GONE else View.VISIBLE
         tvApiNotes.text = SettingsPolicy.apiNotes(TranslatorRuntime.prefs.modelId).joinToString("\n• ", prefix = "• ")
+        if (!TranslatorRuntime.prefs.keyStoreEncrypted) {
+            tvKeyWarning.text = "⚠ 이 기기에서는 암호화 저장소를 쓸 수 없어 앱 전용 저장소에 보관합니다."
+            tvKeyWarning.visibility = View.VISIBLE
+        }
         btnToggleApiKey.text = ApiKeyFieldPolicy.toggleLabel(apiKeyVisible)
         btnCopyApiKey.text = ApiKeyFieldPolicy.BUTTON_COPY
         tvApiSaved.text = ""

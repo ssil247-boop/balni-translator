@@ -28,15 +28,25 @@ class Prefs(context: Context) {
         const val DEFAULT_TTS_ON = false
         const val DEFAULT_AUTO_DETECT = false
         const val DEFAULT_MODEL_ID = GeminiModelPolicy.DEFAULT_MODEL
-        const val DEFAULT_GLASSES_LINK_ON = false
+        /** v1.1: 안경 연결 기본 ON — 설정을 따로 켜지 않아도 왕복 가능(P-16) */
+        const val DEFAULT_GLASSES_LINK_ON = true
         const val DEFAULT_ONBOARDING_ACCEPTED = false
         const val DEFAULT_DONATE_LINK: String = DonationPolicy.DEFAULT_LINK
         const val DEFAULT_TURN = "other"
+        const val DEFAULT_TONE_MODE = "auto"
+        const val DEFAULT_ON_DEVICE_ONLY = false
+        const val DEFAULT_SECURE_FLAG = false
+        const val DEFAULT_NIGHT_MODE = false
+        const val DEFAULT_SESSION_LOG_ON = false
 
-        val SUPPORTED_TARGET_LANGS = listOf("en", "ja", "zh")
+        /** v1.1 지원 여행 언어 — 번체(zh-tw)를 간체(zh)와 분리한다. 미지원 언어를 en 으로 몰래 바꾸지 않는다 */
+        val SUPPORTED_TARGET_LANGS = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi")
 
         fun normalizeTargetLang(code: String?): String {
-            val c = code?.trim()?.lowercase().orEmpty().substringBefore('-')
+            val raw = code?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+            if (raw.isEmpty()) return DEFAULT_TARGET_LANG
+            if (raw == "zh-tw" || raw == "zh-hant" || raw == "zh-hk" || raw == "zh-mo" || raw.startsWith("zh-tw-") || raw.startsWith("zh-hant")) return "zh-tw"
+            val c = raw.substringBefore('-')
             return if (c in SUPPORTED_TARGET_LANGS) c else DEFAULT_TARGET_LANG
         }
 
@@ -60,6 +70,9 @@ class Prefs(context: Context) {
         }
 
     val hasApiKey: Boolean get() = geminiApiKey.isNotBlank()
+
+    /** Keystore 암호화 저장소를 쓸 수 있는가 — false 면 앱 전용 평문 저장소 폴백(고지용) */
+    val keyStoreEncrypted: Boolean get() = keyStore.encrypted
 
     // ── 언어 · 마이크 · 표시 ─────────────────────────────────────────
 
@@ -97,6 +110,59 @@ class Prefs(context: Context) {
     var modelId: String
         get() = GeminiModelPolicy.normalize(sp.getString("model_id", DEFAULT_MODEL_ID))
         set(value) { sp.edit().putString("model_id", GeminiModelPolicy.normalize(value)).apply() }
+
+    // ── v1.1 톤 · 관계 프로필 · 프라이버시 ─────────────────────────────
+
+    /** 톤 모드 — auto / formal / casual / intimate */
+    var toneMode: String
+        get() = com.balni.translator.shared.engine.TonePolicy.normalize(sp.getString("tone_mode", DEFAULT_TONE_MODE))
+        set(value) { sp.edit().putString("tone_mode", com.balni.translator.shared.engine.TonePolicy.normalize(value)).apply() }
+
+    var partnerName: String
+        get() = sp.getString("partner_name", "") ?: ""
+        set(value) { sp.edit().putString("partner_name", value.take(40)).apply() }
+
+    var partnerRelation: String
+        get() = sp.getString("partner_relation", "") ?: ""
+        set(value) { sp.edit().putString("partner_relation", value.take(40)).apply() }
+
+    /** 용어집 — `원어=번역` 줄 목록(선택) */
+    var glossary: String
+        get() = sp.getString("glossary", "") ?: ""
+        set(value) { sp.edit().putString("glossary", value.take(400)).apply() }
+
+    /** 온디바이스 전용(ML Kit) 토글 — Gemini 로 보내지 않는다 */
+    var onDeviceOnly: Boolean
+        get() = sp.getBoolean("on_device_only", DEFAULT_ON_DEVICE_ONLY)
+        set(value) { sp.edit().putBoolean("on_device_only", value).apply() }
+
+    /** FLAG_SECURE — 화면 캡처·최근 앱 미리보기 가리기 */
+    var secureFlag: Boolean
+        get() = sp.getBoolean("secure_flag", DEFAULT_SECURE_FLAG)
+        set(value) { sp.edit().putBoolean("secure_flag", value).apply() }
+
+    /** 안경 야간/클럽 저휘도 모드 */
+    var nightMode: Boolean
+        get() = sp.getBoolean("night_mode", DEFAULT_NIGHT_MODE)
+        set(value) { sp.edit().putBoolean("night_mode", value).apply() }
+
+    /** 세션 대화 기록 옵트인 — 켰을 때만 타임코드 기록을 쌓고 SRT/VTT/CSV 로 내보낸다 */
+    var sessionLogOn: Boolean
+        get() = sp.getBoolean("session_log_on", DEFAULT_SESSION_LOG_ON)
+        set(value) { sp.edit().putBoolean("session_log_on", value).apply() }
+
+    /** 최근 번역·세션 JSON 지우기(프라이버시 초기화) */
+    fun clearRecentTranslations() {
+        sp.edit()
+            .remove("last_original")
+            .remove("last_korean")
+            .remove("last_pron")
+            .remove("last_badge")
+            .remove("last_engine")
+            .remove("last_at")
+            .remove("session_json")
+            .apply()
+    }
 
     // ── 첫 실행 고지 3종 ─────────────────────────────────────────────
 
