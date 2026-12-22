@@ -234,6 +234,9 @@ class BluetoothClient(
 
     fun sendMicStop(): Boolean = send(TranslatorCodec.encodeMicStop())
 
+    /** v1.2: 안경 배터리 % 를 폰에 보고 */
+    fun sendBattery(percent: Int): Boolean = send(TranslatorCodec.encodeBattery(percent))
+
     // ── 안경 앱 무선 펌업 수신 ────────────────────────────────────────
 
     private fun startApkReceive(info: ApkStartInfo?) {

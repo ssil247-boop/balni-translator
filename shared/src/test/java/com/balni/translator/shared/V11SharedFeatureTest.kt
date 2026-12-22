@@ -286,7 +286,11 @@ class V11SharedFeatureTest {
                         assertEquals("답장 행 2개", 2, rows.size)
                         assertTrue("답장 행 크기 24~26px", rows.all { it.sizePx in 24f..26f })
                         assertTrue("답장 행은 한글 발음을 보여 준다", rows.any { it.text.contains("예스") } && rows.any { it.text.contains("노, 아일") })
-                        assertTrue("톤 표시", frame.texts.any { it.text.contains("톤 격식") })
+                        // v1.2 #6: 상단 줄 · 선택 ▶ 1. · 3단(원문→한글 발음→해석)
+                        assertTrue(frame.texts.any { it.text.contains("[추천 답변]") })
+                        assertTrue(frame.texts.any { it.text.startsWith("▶ 1.") || it.text.startsWith("▶ 2.") })
+                        assertTrue(frame.texts.any { it.text.contains("Yes, I have a reservation.") })
+                        assertTrue(frame.texts.any { it.text.contains("예약했습니다") })
                     }
                 }
             }

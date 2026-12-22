@@ -68,14 +68,15 @@ class HudLayoutEngineTest {
         assertTrue(texts.any { it.contains("마이크 꺼짐") })
     }
 
-    @Test fun `하단 스트립 - 숫자 금액 시간 게이트 + 상태 + 배터리 박스`() {
+    @Test fun `하단 스트립 - 숫자 금액 시간 게이트 + 상태 + 상단 우측 배터리 %`() {
         val subtitle = SubtitleMessage(main = "총 65,000원입니다", strip = "₩65,000 · 14:30 · Gate 12")
         val frame = HudLayoutEngine.build(subtitle, StatusMessage(connected = true, batteryPercent = 64, micOn = true, turn = "other"), batteryPercent = 64)
         assertClean(frame)
         assertTrue(frame.texts.any { it.text == "₩65,000 · 14:30 · Gate 12" && it.region == HudRegion.BOTTOM && it.bold })
-        assertTrue(frame.texts.any { it.text.contains("배터리 64%") })
-        // 배터리 박스 3개(테두리·꼬리·채움)
-        assertEquals(3, frame.boxes.size)
+        // v1.2: 배터리는 하단 상태줄이 아니라 상단 우측 아이콘+% (16px급)
+        val batText = frame.texts.firstOrNull { it.text == "64%" }
+        assertTrue("상단 우측 64% 텍스트", batText != null && batText.align == com.balni.translator.shared.hud.HudAlign.RIGHT && batText.x == 464f && batText.top < 40f)
+        assertEquals(3, frame.boxes.count { it.y < 100f })
     }
 
     @Test fun `배터리 0~100 모든 값에서 겹침 0건`() {
@@ -174,13 +175,21 @@ class HudLayoutEngineTest {
         )
         assertTrue(line.contains("● 연결"))
         assertTrue(line.contains("내 차례"))
-        assertTrue(line.contains("🎤 안경 켜짐"))
+        assertTrue(line.contains("🎤 안경"))
         assertTrue(line.contains("🔒 잠금"))
-        assertTrue(line.contains("배터리 73%"))
+        // v1.2: 배터리는 상단 우측 % 로 — 하단 상태줄에서는 뺐다
+        assertFalse(line.contains("배터리"))
         val line2 = HudLayoutEngine.bottomStatusLine(null, connected = false, micLabel = "폰", turn = "other")
-        assertTrue(line2.contains("○ 연결 대기"))
+        assertTrue(line2.contains("○ 대기"))
         assertTrue(line2.contains("상대 차례"))
-        assertTrue(line2.contains("🔇 폰 꺼짐"))
-        assertFalse(line2.contains("배터리"))
+        assertTrue(line2.contains("🔇 폰"))
+        val line3 = HudLayoutEngine.bottomStatusLine(
+            StatusMessage(connected = true, turn = "other", autoContinue = true, earbudTts = true), connected = true, micLabel = "폰"
+        )
+        assertTrue(line3.contains("3초 이어듣기 대기"))
+        assertTrue(line3.contains("이어폰 TTS"))
+        // 저전력이면 경고 표시
+        val low = HudLayoutEngine.bottomStatusLine(StatusMessage(batteryPercent = 10, micOn = true), connected = true)
+        assertTrue(low.contains("⚠ 저전력"))
     }
 }

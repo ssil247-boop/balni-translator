@@ -12,8 +12,9 @@ package com.balni.translator.shared.text
 object HangulPronunciation {
 
     const val MAX_CHARS = 120
-    const val READ_LOCK_MIN_MS = 3_000L
-    const val READ_LOCK_MAX_MS = 4_000L
+    /** v1.2 P0-08: 글자 수 비례 2,500 + n×230ms, 상한 12,000ms (60대가 천천히 읽어도 족게) */
+    const val READ_LOCK_MIN_MS = 2_500L
+    const val READ_LOCK_MAX_MS = 12_000L
 
     private val HANGUL_SYLLABLE = Regex("[\\uAC00-\\uD7A3]")
     private val LATIN_LETTER = Regex("[A-Za-z]")
@@ -70,10 +71,10 @@ object HangulPronunciation {
         return !w.truncated
     }
 
-    /** 읽는 동안 마이크를 잠글 시간(ms) — 3~4초 (글자 수에 비례) */
+    /** 읽는 동안 마이크를 잠글 시간(ms) — 2,500 + 글자수×230ms, 최대 12초 */
     fun readingLockMs(pron: String): Long {
         val n = charCount(pron)
-        return (READ_LOCK_MIN_MS + (n - 10).coerceAtLeast(0) * 45L).coerceIn(READ_LOCK_MIN_MS, READ_LOCK_MAX_MS)
+        return (READ_LOCK_MIN_MS + n * 230L).coerceIn(READ_LOCK_MIN_MS, READ_LOCK_MAX_MS)
     }
 
     private val EMERGENCY_KEYWORDS = listOf(

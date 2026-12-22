@@ -60,6 +60,10 @@ class TranslatorService : Service() {
         var instance: TranslatorService? = null
             private set
 
+        /** v1.2: 블루투스 이어폰 출력 가능 여부 — HUD 하단 `이어폰 TTS` 표시용 */
+        @Volatile
+        var earbudReady: Boolean = false
+
         fun startSession(context: Context) {
             try {
                 val intent = Intent(context, TranslatorService::class.java).setAction(ACTION_START)
@@ -76,17 +80,26 @@ class TranslatorService : Service() {
             }
         }
 
-        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트 */
-        fun speak(context: Context, text: String) {
+        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트. v1.2: 속도·이어폰 전용 지원 */
+        fun speak(context: Context, text: String, rate: Float = 1.0f) {
             val svc = instance ?: return
             val rt = TranslatorRuntime
             if (!rt.prefs.ttsOn || rt.echoGuard.callActive || text.isBlank()) return
+            // v1.2: 이어폰 전용 — 블루투스 이어폰이 없으면 스피커로 내보내지 않는다
+            val btOut = svc.hasBluetoothAudioOutput()
+            earbudReady = btOut
+            if (rt.prefs.earbudOnly && !btOut) {
+                rt.notice = "이어폰이 연결되지 않아 읽지 않았어요 — 이어폰을 연결하거나 설정에서 이어폰 전용을 끄세요"
+                rt.notifyListenersMain()
+                return
+            }
             val now = System.currentTimeMillis()
             rt.echoGuard.onTtsStart(now)
             rt.turnMachine.handle(TurnEvent.TTS_START)
             rt.sendStatus()
             rt.notifyListeners()
-            svc.mainHandler.post { svc.doTts(text) }
+            svc.requestAudioFocus(true)
+            svc.mainHandler.post { svc.doTts(text, rate) }
         }
 
         /** 안경 앱 APK 를 SPP 로 보내기 (수동 펌업 · 자동 펌업 공용) */
@@ -125,12 +138,12 @@ class TranslatorService : Service() {
                     // v1.1: 버전 갱신은 안경 `apk_result` 성공 확인 후로 미룬다
                     rt.pendingPushedGlassesVersionCode = release.versionCode
                     rt.notice = "안경 앱 전송 중… 안경 화면의 설치·검증 결과를 기다립니다"
-                    rt.notifyListeners()
+                    rt.notifyListenersMain()
                     Log.i(TAG, "안경 앱 전송 완료: ${file.name} ${chunks}조각")
                 } catch (e: Exception) {
                     Log.w(TAG, "안경 앱 전송 실패: ${e.message}")
                     rt.notice = UpdatePolicy.transferFailedText(e.message ?: "")
-                    rt.notifyListeners()
+                    rt.notifyListenersMain()
                 }
             }.start()
         }
@@ -156,8 +169,8 @@ class TranslatorService : Service() {
         }
     }
 
-    /** 통역 세션·TTS 동안 오디오 포커스(일시적 duck)를 잡고, 끝나면 반납한다(v1.1) */
-    private fun requestAudioFocus() {
+    /** 통역 세션·TTS 동안 오디오 포커스(일시적 duck)를 잡고, 끝나면 반납한다(v1.1 / v1.2 transient TTS) */
+    private fun requestAudioFocus(transient: Boolean = false) {
         try {
             val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
             am ?: return
@@ -168,8 +181,28 @@ class TranslatorService : Service() {
                     .build()
             }
             am.requestAudioFocus(focusRequest!!)
+            if (transient) ttsFocusHeld = true
         } catch (_: Exception) {}
     }
+
+    private var ttsFocusHeld = false
+
+    /** v1.2: TTS가 끝나면 블루투스 오디오 포커스를 즉시 반납한다(세션이 꺼져 있을 때) */
+    private fun releaseTtsAudioFocus() {
+        if (!ttsFocusHeld) return
+        ttsFocusHeld = false
+        if (!TranslatorRuntime.sessionActive) abandonAudioFocus()
+    }
+
+    /** 블루투스 이어폰(일반 A2DP/SCO/BLE) 출력이 연결되어 있는가 */
+    private fun hasBluetoothAudioOutput(): Boolean = try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        }
+    } catch (_: Exception) { false }
 
     private fun abandonAudioFocus() {
         try {
@@ -445,6 +478,15 @@ class TranslatorService : Service() {
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
                     tts?.language = Locale.KOREAN
+                    try {
+                        // v1.2: 블루투스 이어폰으로 바로 나가게 미디어/음성 속성
+                        tts?.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                    } catch (_: Exception) {}
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
                         override fun onDone(utteranceId: String?) { endTtsGate() }
@@ -459,7 +501,7 @@ class TranslatorService : Service() {
         }
     }
 
-    private fun doTts(text: String) {
+    private fun doTts(text: String, rate: Float = 1.0f) {
         val engine = tts
         if (!ttsReady || engine == null) {
             endTtsGate()
@@ -469,8 +511,9 @@ class TranslatorService : Service() {
         ttsTimeout?.let { mainHandler.removeCallbacks(it) }
         val timeout = Runnable { endTtsGate() }
         ttsTimeout = timeout
-        mainHandler.postDelayed(timeout, (text.length * 220L + 2_500L).coerceIn(3_000L, 20_000L))
+        mainHandler.postDelayed(timeout, ((text.length * 220L + 2_500L) / rate.coerceIn(0.5f, 1.5f)).toLong().coerceIn(3_000L, 25_000L))
         try {
+            engine.setSpeechRate(rate.coerceIn(0.5f, 1.5f))
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         } catch (_: Exception) {
             endTtsGate()
@@ -481,6 +524,7 @@ class TranslatorService : Service() {
         mainHandler.post {
             ttsTimeout?.let { mainHandler.removeCallbacks(it) }
             ttsTimeout = null
+            releaseTtsAudioFocus()
             val rt = TranslatorRuntime
             rt.echoGuard.onTtsEnd(System.currentTimeMillis())
             rt.turnMachine.handle(TurnEvent.TTS_END)

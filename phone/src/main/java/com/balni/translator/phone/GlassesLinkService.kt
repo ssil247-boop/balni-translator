@@ -77,6 +77,8 @@ class GlassesLinkService : Service() {
                 return START_NOT_STICKY
             }
             TranslatorRuntime.onLinkServiceStarted(this)
+            // v1.2 P0-05: 권한 허용 뒤 재시작 요청 때 SPP 서버가 안 떠 있으면 다시 연다
+            TranslatorRuntime.ensureLinkRunning()
             return START_STICKY
         } catch (e: Exception) {
             Log.w(TAG, "서비스 시작 처리 오류: ${e.message}")

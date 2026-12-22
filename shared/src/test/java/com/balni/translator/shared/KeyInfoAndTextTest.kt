@@ -78,15 +78,16 @@ class KeyInfoAndTextTest {
         assertEquals("", HangulPronunciation.normalize(null))
     }
 
-    @Test fun `한글 발음 길이 계산과 읽기 잠금 시간 3~4초`() {
+    @Test fun `한글 발음 길이 계산과 읽기 잠금 시간 v1_2 최대 12초`() {
         val short = "익스큐즈 미"
         val long = "웨어 이즈 더 게이트 트웰브 아이 캔트 파인드 마이 탑승권"
         assertEquals(5, HangulPronunciation.syllableCount(short))
-        assertTrue(HangulPronunciation.readingLockMs(short) in 3000L..4000L)
-        assertTrue(HangulPronunciation.readingLockMs(long) in 3000L..4000L)
+        // v1.2 P0-08: 2,500 + 글자수×230ms, 상한 12,000ms
+        assertEquals(2_500L + 5 * 230L, HangulPronunciation.readingLockMs(short))
+        assertTrue(HangulPronunciation.readingLockMs(long) in 5_700L..12_000L)
         assertTrue(HangulPronunciation.readingLockMs(long) >= HangulPronunciation.readingLockMs(short))
-        assertEquals(4000L, HangulPronunciation.readingLockMs("가".repeat(80)))
-        assertEquals(3000L, HangulPronunciation.readingLockMs(""))
+        assertEquals(12_000L, HangulPronunciation.readingLockMs("가".repeat(80)))
+        assertEquals(2_500L, HangulPronunciation.readingLockMs(""))
     }
 
     @Test fun `발음이 비면 원문으로 폴백`() {

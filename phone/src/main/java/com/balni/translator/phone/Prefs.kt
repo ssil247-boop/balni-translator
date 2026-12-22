@@ -38,6 +38,10 @@ class Prefs(context: Context) {
         const val DEFAULT_SECURE_FLAG = false
         const val DEFAULT_NIGHT_MODE = false
         const val DEFAULT_SESSION_LOG_ON = false
+        /** v1.2: 3초 자동 이어듣기 (설정 ON/OFF) */
+        const val DEFAULT_AUTO_CONTINUE_3S = true
+        /** v1.2: 이어폰 전용 TTS (블루투스 이어폰 미연결 시 스피커 출력 금지) */
+        const val DEFAULT_EARBUD_ONLY = false
 
         /** v1.1 지원 여행 언어 — 번체(zh-tw)를 간체(zh)와 분리한다. 미지원 언어를 en 으로 몰래 바꾸지 않는다 */
         val SUPPORTED_TARGET_LANGS = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi")
@@ -151,6 +155,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("session_log_on", DEFAULT_SESSION_LOG_ON)
         set(value) { sp.edit().putBoolean("session_log_on", value).apply() }
 
+    /** v1.2: 3초 자동 이어듣기 토글 */
+    var autoContinue3s: Boolean
+        get() = sp.getBoolean("auto_continue_3s", DEFAULT_AUTO_CONTINUE_3S)
+        set(value) { sp.edit().putBoolean("auto_continue_3s", value).apply() }
+
+    /** v1.2: 이어폰 전용 TTS */
+    var earbudOnly: Boolean
+        get() = sp.getBoolean("earbud_only", DEFAULT_EARBUD_ONLY)
+        set(value) { sp.edit().putBoolean("earbud_only", value).apply() }
+
+    /** v1.2: 마지막 번역 방향 — ML Kit ‘내 말’(발음 빈 값)도 재시작 복원 시 방향을 바로 안다 */
+    var lastDirection: String
+        get() = sp.getString("last_direction", "") ?: ""
+        set(value) { sp.edit().putString("last_direction", value).apply() }
+
     /** 최근 번역·세션 JSON 지우기(프라이버시 초기화) */
     fun clearRecentTranslations() {
         sp.edit()
@@ -160,6 +179,7 @@ class Prefs(context: Context) {
             .remove("last_badge")
             .remove("last_engine")
             .remove("last_at")
+            .remove("last_direction")
             .remove("session_json")
             .apply()
     }
@@ -211,7 +231,11 @@ class Prefs(context: Context) {
         requests = sp.getInt("usage_requests", 0),
         inputTokens = sp.getLong("usage_input_tokens", 0L),
         outputTokens = sp.getLong("usage_output_tokens", 0L),
-        lastModel = GeminiModelPolicy.normalize(sp.getString("usage_model", DEFAULT_MODEL_ID))
+        lastModel = GeminiModelPolicy.normalize(sp.getString("usage_model", DEFAULT_MODEL_ID)),
+        monthKey = sp.getString("usage_month", "") ?: "",
+        monthRequests = sp.getInt("usage_month_requests", 0),
+        monthInputTokens = sp.getLong("usage_month_input_tokens", 0L),
+        monthOutputTokens = sp.getLong("usage_month_output_tokens", 0L)
     )
 
     fun saveUsage(u: DailyUsage) {
@@ -221,6 +245,10 @@ class Prefs(context: Context) {
             .putLong("usage_input_tokens", u.inputTokens)
             .putLong("usage_output_tokens", u.outputTokens)
             .putString("usage_model", u.lastModel)
+            .putString("usage_month", u.monthKey)
+            .putInt("usage_month_requests", u.monthRequests)
+            .putLong("usage_month_input_tokens", u.monthInputTokens)
+            .putLong("usage_month_output_tokens", u.monthOutputTokens)
             .apply()
     }
 

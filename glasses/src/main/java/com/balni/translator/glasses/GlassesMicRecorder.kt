@@ -113,7 +113,12 @@ class GlassesMicRecorder(
         if (!running && record == null) return
         running = false
         try { record?.stop() } catch (_: Exception) {}
-        try { thread?.join(400) } catch (_: Exception) {}
+        // v1.2 P2-15: UI 스레드에서 join(400ms) 대기하지 않는다 — 워커 종료 대기는 배경에서
+        val t = thread
+        thread = null
+        if (t != null && t !== Thread.currentThread()) {
+            try { Thread { try { t.join(400) } catch (_: Exception) {} }.start() } catch (_: Exception) {}
+        }
         releaseInternal(sendStop = true)
     }
 

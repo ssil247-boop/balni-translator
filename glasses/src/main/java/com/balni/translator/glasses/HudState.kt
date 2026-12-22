@@ -35,17 +35,13 @@ data class HudState(
 
     fun withSubtitle(message: SubtitleMessage): HudState = copy(
         subtitle = message,
-        statusText = "",
-        notice = "",
         retainedStrip = if (message.strip.isNotBlank()) message.strip else retainedStrip
     )
 
     fun withStatus(message: StatusMessage): HudState = copy(
         status = message,
         btConnected = message.connected,
-        statusText = message.text,
-        notice = "",
-        retainedStrip = if (message.text.isBlank()) retainedStrip else retainedStrip
+        statusText = message.text
     )
 
     fun withReply(message: ReplyMessage?): HudState = if (message == null || message.options.isEmpty()) {
@@ -73,8 +69,8 @@ data class HudState(
     /** 폰의 `clear` 또는 유지 시간 만료 — 자막·답장을 지우고 키 스트립은 남긴다 */
     fun cleared(): HudState = copy(subtitle = null, statusText = "", notice = "", replyMessage = null, replySelected = 0)
 
-    /** 사용자가 1탭으로 스트립을 확인했을 때 */
-    fun confirmStrip(): HudState = copy(retainedStrip = "")
+    /** 사용자가 1탭으로 스트립을 확인했을 때 — 자막에 붙은 스트립도 함께 지운다(P2-08) */
+    fun confirmStrip(): HudState = copy(retainedStrip = "", subtitle = subtitle?.copy(strip = ""))
 
     val subtitleDurationMs: Long get() = subtitle?.durationMs?.takeIf { it > 0 } ?: 0L
 
@@ -85,9 +81,8 @@ data class HudState(
 
     fun nightModeForHud(): Boolean = status?.night == true
 
-    /** 자막이 없을 때 대신 보여 줄 안내 한 줄 */
+    /** 안내 한 줄 — 자막이 있어도 보여 준다(P1-08). 터치 잠금이 가장 먼저 */
     fun noticeForHud(): String = when {
-        subtitle != null -> ""
         touchLocked -> "🔒 터치 잠금 — 길게 두 번으로 해제"
         notice.isNotBlank() -> notice
         statusText.isNotBlank() -> statusText

@@ -57,14 +57,27 @@ class GlassesHudTest {
         assertEquals(33, eff.batteryPercent)
     }
 
-    @Test fun `HudState - 안내 우선순위 자막 notice statusText`() {
+    @Test fun `HudState - 안내 우선순위 자막 notice statusText (v1_2 자막 중에도 유지)`() {
         var s = HudState(notice = "업데이트 중")
         assertEquals("업데이트 중", s.noticeForHud())
+        // v1.2 P1-08: 자막이 있어도 안내를 보여 준다
         s = s.withSubtitle(SubtitleMessage(main = "안녕하세요"))
-        assertEquals("", s.noticeForHud())
+        assertEquals("업데이트 중", s.noticeForHud())
+        // 빈 text 의 status 는 notice 를 지우지 않는다
+        s = s.withStatus(StatusMessage(connected = true, text = "", batteryPercent = 70, micOn = true))
+        assertEquals("업데이트 중", s.noticeForHud())
+        s = s.withStatus(StatusMessage(connected = true, text = "오프라인", batteryPercent = 70, micOn = true))
+        assertEquals("업데이트 중", s.noticeForHud())
+        assertEquals("오프라인", s.copy(notice = "").noticeForHud())
         s = s.cleared()
+        assertEquals("", s.noticeForHud())
         s = s.withStatusText("연결됨")
         assertEquals("연결됨", s.noticeForHud())
+        // 터치 잠금 안내가 최우선
+        assertEquals("🔒 터치 잠금 — 길게 두 번으로 해제", s.withTouchLocked(true).noticeForHud())
+        // v1.2 P2-08: 확인(1탭) 하면 자막에 붙은 스트립도 함께 지운다
+        val withSub = HudState().withSubtitle(SubtitleMessage(main = "가", strip = "Gate 12"))
+        assertEquals("", withSub.confirmStrip().stripForHud())
     }
 
     @Test fun `안경 HUD 프레임 - 실제 상태 12종 겹침 0건`() {

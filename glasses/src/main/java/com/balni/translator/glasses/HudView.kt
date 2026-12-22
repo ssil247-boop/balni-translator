@@ -54,6 +54,9 @@ class HudView @JvmOverloads constructor(
     private val bgPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        // v1.2 P0-04: DOWN 을 소비해야 ViewGroup 이 UP/MOVE 를 뷰로 전달한다
+        override fun onDown(e: MotionEvent): Boolean = true
+
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             onSingleTap?.invoke()
             return true
@@ -76,6 +79,8 @@ class HudView @JvmOverloads constructor(
                 color = shade.argb
                 typeface = if (bold) Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) else Typeface.MONOSPACE
                 textSize = 24f
+                // v1.2: 밑줄 제거 — 도파관 하단 획 번짐 방지
+                isUnderlineText = false
             }
         }
     }
@@ -96,7 +101,9 @@ class HudView @JvmOverloads constructor(
             replies = state.replyOptions(),
             replySelected = state.replySelected,
             nightMode = state.nightModeForHud(),
-            toneLabel = state.status?.tone.orEmpty()
+            toneLabel = state.status?.tone.orEmpty(),
+            autoContinue = state.status?.autoContinue == true,
+            earbudTts = state.status?.earbudTts == true
         )
     }
 
@@ -132,6 +139,11 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(t.text, t.x, t.baseline, paint)
         }
         canvas.restore()
+    }
+
+    init {
+        // v1.2 P0-04: clickable 뷰로 등록해 터치 DOWN 을 확실히 소비한다
+        isClickable = true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean =

@@ -27,7 +27,8 @@ import com.balni.translator.shared.text.TextMetrics
 enum class HudShade(val argb: Int) {
     BRIGHT(0xFF00FF66.toInt()),
     NORMAL(0xFF00CC52.toInt()),
-    DIM(0xFF007A33.toInt());
+    /** v1.2: 야간 하한 3.83:1(AA 미달) → #00A344 (6.32:1) */
+    DIM(0xFF00A344.toInt());
 
     /** 야간 저휘도 — 한 단계씩 낮춘다 */
     fun night(): HudShade = when (this) {
@@ -183,17 +184,26 @@ object HudLayoutEngine {
     const val FONT_DEFAULT_BASE = 30f
     const val FONT_URGENT_BASE = 24f
     const val BADGE_SIZE_BASE = 18f
-    const val ORIGINAL_SIZE_BASE = 19f
-    const val NOTE_SIZE_BASE = 15f
+    const val ORIGINAL_SIZE_BASE = 20f
+    const val NOTE_SIZE_BASE = 16f
     const val WAITING_SIZE_BASE = 26f
     const val STRIP_SIZE_BASE = 20f
     const val STATUS_SIZE_BASE = 16f
-    const val HINT_SIZE_BASE = 13f
+    const val HINT_SIZE_BASE = 14f
 
-    /** 2지선다 답장 제안 — 25px × 2행(한글 발음). 본문 24px 긴급/장문과 크기로 구분된다 */
+    /** v1.2 상단 우측 배터리 아이콘 + `%` 숫자 (16px급 아이콘, 18px 숫자) */
+    const val BATTERY_TEXT_SIZE = 18f
+    const val BATTERY_ICON_W = 24f
+    const val BATTERY_ICON_H = 13f
+    const val TOP_ROW_H = 26f
+
+    /** 2지선다 답장 제안 — 3단(외국어 원문 18px → 한글 발음 25px → 해석 16px) × 2건 */
     const val REPLY_SIZE_BASE = 25f
-    const val REPLY_HEADER_SIZE_BASE = 15f
+    const val REPLY_ORIG_SIZE_BASE = 18f
+    const val REPLY_MEANING_SIZE_BASE = 16f
+    const val REPLY_HEADER_SIZE_BASE = 16f
     const val REPLY_MAX_OPTIONS = 2
+    const val REPLY_ITEM_GAP = 8f
 
     const val MAIN_REGION_BOTTOM_BASE = 420f
     const val BOTTOM_RULE_Y_BASE = 446f
@@ -233,15 +243,33 @@ object HudLayoutEngine {
         }
     }
 
-    /** 답장 제안 블록의 첫 행 top — 메인 영역 끝(420) 기준으로 2행×24px 를 쌓는다 */
+    /** 답장 항목 1건 높이(3단: 원문 → 한글 발음 → 해석) */
+    fun replyItemHeight(): Float =
+        REPLY_ORIG_SIZE_BASE * 1.06f + 4f + REPLY_SIZE_BASE * 1.06f + 2f + REPLY_MEANING_SIZE_BASE * 1.06f
+
+    /** 답장 블록(헤더 포함) 높이 — 2건이면 구분선 간격 1개 포함 */
+    fun replyBlockHeight(replyCount: Int): Float {
+        val n = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
+        if (n == 0) return 0f
+        val headerH = REPLY_HEADER_SIZE_BASE * 1.25f
+        return headerH + n * replyItemHeight() + (n - 1) * REPLY_ITEM_GAP
+    }
+
+    /** 답장 제안 블록의 첫 행 top — 메인 영역 끝(420) 기준으로 2건×3단 + 구분선을 쌓는다 */
     fun replyBlockTop(replyCount: Int): Float {
         val n = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
         if (n == 0) return MAIN_REGION_BOTTOM_BASE
-        val lineH = REPLY_SIZE_BASE * 1.25f
-        return MAIN_REGION_BOTTOM_BASE - n * lineH - 4f
+        return MAIN_REGION_BOTTOM_BASE - replyBlockHeight(n)
     }
 
-    /** 안경 하단 상태 줄 — 연결 · 마이크 · 턴 · 톤 · 잠금 · 저전력 · 배터리 */
+    /** 실명 대신 `[이름]` 자리표시 — 상대 프로필 이름이 응답에 들어가면 가린다 */
+    fun maskName(text: String, name: String): String {
+        val n = name.trim()
+        if (n.length < 2) return text
+        return text.replace(n, "[이름]")
+    }
+
+    /** 하단 상태 줄 — 연결 · 턴 · 마이크 · (3초 이어듣기 대기 · 이어폰 TTS · 잠금 · 저전력). 배터리는 상단 우측 `%` 로 뺐다 */
     fun bottomStatusLine(
         status: StatusMessage?,
         connected: Boolean,
@@ -249,24 +277,25 @@ object HudLayoutEngine {
         turn: String = "other",
         locked: Boolean = false,
         batteryPercent: Int = -1,
-        toneLabel: String = ""
+        toneLabel: String = "",
+        autoContinue: Boolean = false,
+        earbudTts: Boolean = false
     ): String {
         val parts = ArrayList<String>()
         val isConnected = status?.connected ?: connected
-        parts.add(if (isConnected) "● 연결" else "○ 연결 대기")
+        parts.add(if (isConnected) "● 연결" else "○ 대기")
         val turnLabel = when (status?.turn ?: turn) {
             "me" -> "내 차례"
             else -> "상대 차례"
         }
         parts.add(turnLabel)
-        val mic = if (status?.micOn == true) "🎤 $micLabel 켜짐" else "🔇 $micLabel 꺼짐"
+        val mic = if (status?.micOn == true) "🎤 $micLabel" else "🔇 $micLabel"
         parts.add(mic)
-        val tone = status?.tone?.takeIf { it.isNotBlank() } ?: toneLabel
-        if (tone.isNotBlank()) parts.add("톤 $tone")
-        if (status?.locked == true || locked) parts.add("🔒 잠금")
         val bat = status?.batteryPercent?.takeIf { it in 0..100 } ?: batteryPercent.takeIf { it in 0..100 }
-        if (bat != null && bat <= 15) parts.add("⚠ 저전력 ${bat}%")
-        else if (bat != null) parts.add("배터리 ${bat}%")
+        if (bat != null && bat <= 15) parts.add("⚠ 저전력")
+        if (status?.locked == true || locked) parts.add("🔒 잠금")
+        if (status?.autoContinue == true || autoContinue) parts.add("3초 이어듣기 대기")
+        if (status?.earbudTts == true || earbudTts) parts.add("이어폰 TTS")
         return parts.joinToString(" · ")
     }
 
@@ -286,7 +315,11 @@ object HudLayoutEngine {
         /** 야간/클럽 저휘도 모드 */
         nightMode: Boolean = false,
         /** 톤 표시 — `자동`/`격식`/`반말`/`친밀` */
-        toneLabel: String = ""
+        toneLabel: String = "",
+        /** 3초 자동 이어듣기 대기 (v1.2) */
+        autoContinue: Boolean = false,
+        /** 이어폰 TTS 사용 중 표시 (v1.2) */
+        earbudTts: Boolean = false
     ): HudFrame {
         val width = BASE_WIDTH.toInt()
         val height = BASE_HEIGHT.toInt()
@@ -303,10 +336,32 @@ object HudLayoutEngine {
 
         val replyOpts = replies.take(REPLY_MAX_OPTIONS).filter { replyRowText(it).isNotBlank() }
         val replyCount = replyOpts.size
-        val replyTop = replyBlockTop(replyCount)
-        val replyHeaderBaseline = replyTop - 8f
-        // 답장 블록이 있으면 본문은 그 위(헤더 포함)까지만 쓴다
-        val contentLimit = if (replyCount > 0) replyTop - 18f - NOTE_SIZE_BASE * 0.82f else mainBottom
+        val replyTopBase = replyBlockTop(replyCount)
+        val headerSize = REPLY_HEADER_SIZE_BASE * scale
+        val noticeSize = NOTE_SIZE_BASE * scale
+        // 안내(notice)는 자막이 있어도 보여 준다(P1-08) — 답장 블록이 있으면 그 위, 없으면 메인 영역 끝에
+        val replyTop: Float
+        val noticeBaseline: Float
+        val contentLimit: Float
+        if (replyCount > 0) {
+            replyTop = replyTopBase
+            if (notice.isNotBlank()) {
+                noticeBaseline = replyTopBase - 6f
+                contentLimit = noticeBaseline - noticeSize * 0.82f - 2f
+            } else {
+                noticeBaseline = -1f
+                contentLimit = replyTopBase - 4f
+            }
+        } else {
+            replyTop = mainBottom
+            if (subtitle != null && notice.isNotBlank()) {
+                noticeBaseline = mainBottom - noticeSize * 0.24f
+                contentLimit = noticeBaseline - noticeSize * 0.82f - 2f
+            } else {
+                noticeBaseline = -1f
+                contentLimit = mainBottom
+            }
+        }
 
         fun addMain(
             text: String,
@@ -343,8 +398,38 @@ object HudLayoutEngine {
             return t
         }
 
+        val bat = status?.batteryPercent?.takeIf { it in 0..100 } ?: batteryPercent.takeIf { it in 0..100 }
+
+        // ── ⓪ 상단 우측 배터리 아이콘 + % 숫자 (v1.2 #3) ─────────────
+        val batSize = BATTERY_TEXT_SIZE * scale
+        val batText = if (bat != null) "$bat%" else "--%"
+        val batShade = when {
+            bat == null -> HudShade.NORMAL
+            bat <= 20 -> HudShade.BRIGHT
+            else -> HudShade.NORMAL
+        }
+        val batTextRight = width - pad
+        val batTextW = estimateWidth(batText, batSize)
+        texts.add(
+            HudText(
+                text = batText, x = batTextRight, baseline = topMargin + batSize * 0.82f, sizePx = batSize,
+                align = HudAlign.RIGHT, bold = bat != null && bat <= 20, shade = batShade,
+                maxWidth = 52f, region = HudRegion.MAIN
+            )
+        )
+        if (bat != null) {
+            val bw = BATTERY_ICON_W * scale
+            val bh = BATTERY_ICON_H * scale
+            val bx = batTextRight - batTextW - 5f - bw
+            val by = topMargin + (batSize * 0.82f - bh) / 2f
+            boxes.add(HudBox(bx, by, bw, bh, batShade, 1.5f, filled = false))
+            boxes.add(HudBox(bx + bw, by + bh * 0.28f, 2.5f, bh * 0.44f, batShade, 1f, filled = true))
+            val fillW = ((bw - 4f) * bat / 100f).coerceAtLeast(1f)
+            boxes.add(HudBox(bx + 2f, by + 2f, fillW, bh - 4f, if (bat <= 20) HudShade.BRIGHT else HudShade.NORMAL, 1f, filled = true))
+        }
+
         // ── ① 상단/중앙 메인 ───────────────────────────────────────────
-        var cursorY = topMargin
+        var cursorY = topMargin + TOP_ROW_H * scale
         if (subtitle == null) {
             val size = WAITING_SIZE_BASE * scale
             val title = when {
@@ -420,24 +505,42 @@ object HudLayoutEngine {
             }
         }
 
-        // ── ② 2지선다 답장 제안 (24px × 2행, 한글 발음) ────────────────
+        // 안내 한 줄 — 자막이 있어도 표시한다(P1-08)
+        if (subtitle != null && noticeBaseline > 0f && notice.isNotBlank()) {
+            addMain(fitTextToWidth(notice, maxW, noticeSize), noticeBaseline, noticeSize, bold = true, shade = HudShade.NORMAL)
+        }
+
+        // ── ② 2지선다 답장 제안 (외국어 원문 → 한글 발음 → 해석 3단 × 2건) ──
         if (replyCount > 0) {
-            val headerSize = REPLY_HEADER_SIZE_BASE * scale
-            val header = "답장 제안 ${replyCount}개 · 1탭 선택" + if (replyCount == 2) " (1↔2)" else ""
-            addMain(fitTextToWidth(header, maxW, headerSize), replyHeaderBaseline, headerSize, bold = false, shade = HudShade.DIM)
-            val rowSize = REPLY_SIZE_BASE * scale
-            val lineH = rowSize * 1.25f
             val selected = replySelected.coerceIn(0, replyCount - 1)
+            val header = "[추천 답변] ${selected + 1}/$replyCount ↑ 질문 보기"
+            addMain(fitTextToWidth(header, maxW, headerSize), replyTop + headerSize * 0.82f, headerSize, bold = true, shade = HudShade.NORMAL)
+            var y = replyTop + headerSize * 1.25f
+            val origSize = REPLY_ORIG_SIZE_BASE * scale
+            val pronSize = REPLY_SIZE_BASE * scale
+            val meanSize = REPLY_MEANING_SIZE_BASE * scale
             for (i in 0 until replyCount) {
                 val row = replyOpts[i]
-                val label = "${i + 1}. " + replyRowText(row)
-                val baseline = replyTop + i * lineH + rowSize * 0.82f
-                addMain(
-                    fitTextToWidth(label, maxW, rowSize),
-                    baseline, rowSize,
-                    bold = (i == selected),
-                    shade = if (i == selected) HudShade.BRIGHT else HudShade.NORMAL
-                )
+                val sel = i == selected
+                val prefix = if (sel) "▶ ${i + 1}. " else "${i + 1}. "
+                val shadeMain = if (sel) HudShade.BRIGHT else HudShade.NORMAL
+                addMain(fitTextToWidth(prefix + row.text.trim(), maxW, origSize), y + origSize * 0.82f, origSize, bold = sel, shade = shadeMain)
+                y += origSize * 1.06f + 4f
+                val pron = HangulPronunciation.normalize(row.pronunciation)
+                if (pron.isNotBlank()) {
+                    addMain(fitTextToWidth(pron, maxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel, shade = shadeMain)
+                }
+                y += pronSize * 1.06f + 2f
+                val meaning = row.meaningKo.trim()
+                if (meaning.isNotBlank()) {
+                    addMain(fitTextToWidth("→ $meaning", maxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel) HudShade.NORMAL else HudShade.DIM)
+                }
+                y += meanSize * 1.06f
+                if (i < replyCount - 1) {
+                    val divY = y + REPLY_ITEM_GAP / 2f
+                    rules.add(HudRule(pad, divY, width - pad, divY, HudShade.DIM, 1f))
+                    y += REPLY_ITEM_GAP
+                }
             }
         }
 
@@ -445,18 +548,7 @@ object HudLayoutEngine {
         rules.add(HudRule(pad, ruleY, width - pad, ruleY, HudShade.DIM, 1f))
         var stripCursor = stripTop + 8f
         val stripSize = STRIP_SIZE_BASE * scale
-        // 배터리 박스 (오른쪽 위) — 글자보다 먼저 자리를 잡아 상태줄 폭을 제한한다
-        val bat = status?.batteryPercent?.takeIf { it in 0..100 } ?: batteryPercent.takeIf { it in 0..100 }
-        val bx = width - pad - 34f
-        val by = stripTop + 14f
-        if (bat != null) {
-            boxes.add(HudBox(bx, by, 30f, 14f, HudShade.NORMAL, 1.5f, filled = false))
-            boxes.add(HudBox(bx + 30f, by + 4f, 3f, 6f, HudShade.NORMAL, 1f, filled = true))
-            val fillW = (26f * bat / 100f).coerceAtLeast(1f)
-            boxes.add(HudBox(bx + 2f, by + 2f, fillW, 10f, if (bat <= 20) HudShade.BRIGHT else HudShade.NORMAL, 1f, filled = true))
-        }
-        // 배터리 박스 좌측을 넘지 않게 — 상태줄↔배터리 박스 겹침 0px (v1.1 P0)
-        val statusMaxW = if (bat != null) (bx - pad - 4f) else maxW
+        val statusMaxW = maxW
         val cleanStrip = stripText.ifBlank { subtitle?.strip.orEmpty() }.trim()
         if (cleanStrip.isNotBlank()) {
             val fitted = fitTextToWidth(cleanStrip, statusMaxW, stripSize)
@@ -472,9 +564,11 @@ object HudLayoutEngine {
             turn = subtitle?.turn ?: "other",
             locked = subtitle?.state?.contains("잠금") == true,
             batteryPercent = batteryPercent,
-            toneLabel = toneLabel
+            toneLabel = toneLabel,
+            autoContinue = autoContinue,
+            earbudTts = earbudTts
         )
-        // 상태줄이 배터리 박스 좌측을 넘지 않게 — 넘치면 12px까지 줄여서 다 보여 준다(v1.1)
+        // 상태줄이 480px 폭을 넘지 않게 — 넘치면 12px까지 줄여서 다 보여 준다
         var statusSize = STATUS_SIZE_BASE * scale
         while (statusSize > 12f && estimateWidth(statusLine, statusSize) > statusMaxW) statusSize -= 1f
         addBottom(fitTextToWidth(statusLine, statusMaxW, statusSize), stripCursor + statusSize * 0.82f, statusSize, bold = false, shade = HudShade.NORMAL, maxWidth = statusMaxW)

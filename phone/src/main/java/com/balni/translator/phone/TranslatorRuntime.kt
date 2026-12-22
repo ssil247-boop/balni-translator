@@ -18,6 +18,7 @@ import com.balni.translator.shared.extract.KeyInfoExtractor
 import com.balni.translator.shared.extract.KeyStrip
 import com.balni.translator.shared.extract.KeyStripPolicy
 import com.balni.translator.shared.fallback.FallbackPolicy
+import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.protocol.HudMode
 import com.balni.translator.shared.protocol.MicChunk
 import com.balni.translator.shared.protocol.Protocol
@@ -106,6 +107,20 @@ object TranslatorRuntime {
     @Volatile var pendingReplies: ReplyMessage? = null
         private set
 
+    /** v1.2: 안경 자체 배터리 보고(안경 → 폰 `battery`) — 5분 지나면 오래된 값 */
+    @Volatile var glassesBatteryPercent: Int = -1
+        private set
+    @Volatile var glassesBatteryAt: Long = 0L
+        private set
+
+    /** v1.2: 3초 자동 이어듣기 대기 중 */
+    @Volatile var autoContinueArmed: Boolean = false
+        private set
+    private var autoContinueGen: Int = 0
+    private var autoContinueTask: Runnable? = null
+    private const val AUTO_CONTINUE_MS = 3_000L
+    private const val GLASSES_BATTERY_STALE_MS = 300_000L
+
     /** 펌업 전송 후 안경 `apk_result` 성공 확인 때까지 버전 코드를 보류한다(v1.1) */
     @Volatile var pendingPushedGlassesVersionCode: Int = 0
         internal set
@@ -171,9 +186,13 @@ object TranslatorRuntime {
             if (gen != displayDoneGen) return@Runnable
             if (turnMachine.state == TurnState.SHOW_OTHER || turnMachine.state == TurnState.REPLY_WAIT) {
                 clearPendingRepliesOnGlasses()
-                if (displayDoneKeepOther) {
-                    // 긴 사연(≥8초) 뒤에는 상대가 계속 말할 가능성이 높아 상대 말 듣기를 유지한다
+                if (displayDoneKeepOther || prefs.autoContinue3s) {
+                    // 긴 사연(≥8초) 뒤 또는 3초 자동 이어듣기(기본 ON) — 상대 말 듣기를 유지하고 3초 안에 이어 말하면 그대로 번역한다
                     turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
+                    if (!displayDoneKeepOther) {
+                        turnMachine.armAutoContinue()
+                        armAutoContinue()
+                    }
                 } else {
                     turnMachine.handle(TurnEvent.DISPLAY_DONE)
                 }
@@ -184,6 +203,34 @@ object TranslatorRuntime {
         }
         displayDoneTask = task
         main.postDelayed(task, delayMs)
+    }
+
+    /** v1.2 3초 자동 이어듣기 — 3초 동안만 상대 말을 계속 듣고, 이어 말이 없으면 내 차례로 넘긴다 */
+    private fun armAutoContinue() {
+        cancelAutoContinue()
+        autoContinueArmed = true
+        val gen = autoContinueGen
+        var task: Runnable? = null
+        task = Runnable {
+            if (gen != autoContinueGen) return@Runnable
+            autoContinueArmed = false
+            autoContinueTask = null
+            if (sessionActive && turnMachine.state == TurnState.LISTEN_OTHER && turnMachine.turn == "other") {
+                turnMachine.handle(TurnEvent.AUTO_CONTINUE_TIMEOUT)
+                updateGlassesMicRequest()
+                sendStatus()
+                notifyListeners()
+            }
+        }
+        autoContinueTask = task
+        main.postDelayed(task, AUTO_CONTINUE_MS)
+    }
+
+    private fun cancelAutoContinue() {
+        autoContinueGen++
+        autoContinueTask?.let { main.removeCallbacks(it) }
+        autoContinueTask = null
+        autoContinueArmed = false
     }
 
     private val silenceCheckRunnable = object : Runnable {
@@ -213,10 +260,15 @@ object TranslatorRuntime {
             // sessionJson 을 실제로 읽어 턴을 복원한다(write-only 정리) — 없으면 lastTurn
             val savedSession = SessionCodec.decode(prefs.sessionJson)
             turnMachine.primeTurn(if (savedSession.turn.isNotBlank()) savedSession.turn else prefs.lastTurn)
-            // 재시작 복원: 마지막 번역 1건
+            // 재시작 복원: 마지막 번역 1건 — v1.2: 저장된 방향 우선(ML Kit ‘내 말’은 발음이 빈 값이라 추정 오류)
             if (prefs.lastKorean.isNotBlank() || prefs.lastOriginal.isNotBlank()) {
+                val restoredMine = when (prefs.lastDirection) {
+                    "ko_to_target" -> true
+                    "target_to_ko" -> false
+                    else -> prefs.lastPron.isNotBlank()
+                }
                 lastResult = TranslationResult(
-                    direction = if (prefs.lastPron.isNotBlank()) Direction.KO_TO_TARGET else Direction.TARGET_TO_KO,
+                    direction = if (restoredMine) Direction.KO_TO_TARGET else Direction.TARGET_TO_KO,
                     translationKo = prefs.lastKorean,
                     targetText = prefs.lastOriginal,
                     pronunciationHangul = prefs.lastPron,
@@ -233,6 +285,11 @@ object TranslatorRuntime {
     fun removeListener(l: () -> Unit) { listeners.remove(l) }
     fun notifyListeners() {
         for (l in listeners) try { l() } catch (_: Exception) {}
+    }
+
+    /** v1.2 P2-10: 배경 스레드에서 온 UI 갱신을 메인 스레드로 옮긴다 */
+    fun notifyListenersMain() {
+        main.post { notifyListeners() }
     }
 
     // ── 안경 연결 ─────────────────────────────────────────────────────
@@ -274,6 +331,20 @@ object TranslatorRuntime {
         GlassesLinkService.start(appContext)
     }
 
+    /** v1.2 P0-05: 서비스는 살아 있지만 SPP 서버가 안 떠 있으면(권한 허용 전 실패) 다시 기동한다 */
+    fun ensureLinkRunning() {
+        if (!prefs.glassesLinkOn) return
+        val link = glassesLink
+        if (linkServiceActive && link != null && link.isRunning) return
+        if (!linkServiceActive) {
+            GlassesLinkService.start(appContext)
+        } else {
+            // 서비스는 살아 있음 — 권한 허용 후 SPP 서버만 다시 연다
+            link?.start()
+            main.post { sendStatus(); notifyListeners() }
+        }
+    }
+
     fun stopLink() {
         GlassesLinkService.stop(appContext)
     }
@@ -303,6 +374,7 @@ object TranslatorRuntime {
         pendingRequest = false
         cancelLockTimeout()
         cancelDisplayDone()
+        cancelAutoContinue()
         TranslatorService.stopSession(appContext)
         turnMachine.handle(TurnEvent.STOP)
         echoGuard.releaseReadingLock(System.currentTimeMillis())
@@ -335,7 +407,7 @@ object TranslatorRuntime {
         glassesLink?.replayJson = null
     }
 
-    /** 언어를 바꿨을 때 문맥·스트립·페이지·답장 제안을 정리한다(v1.1) */
+    /** 언어를 바꿨을 때 문맥·스트립·페이지·답장 제안·이전 결과와 replayJson 을 정리한다(v1.1 / v1.2 P1-09·P2-09) */
     fun onTargetLangChanged() {
         synchronized(recentTurns) { recentTurns.clear() }
         pendingPages = emptyList()
@@ -344,6 +416,10 @@ object TranslatorRuntime {
         stripText = ""
         pendingReplies = null
         lastSubtitle = null
+        lastResult = null
+        lastResultAt = 0L
+        prefs.clearRecentTranslations()
+        glassesLink?.replayJson = null
         clearPendingRepliesOnGlasses()
         glassesLink?.broadcast(TranslatorCodec.encodeClear())
         updateGlassesMicRequest()
@@ -389,6 +465,7 @@ object TranslatorRuntime {
     fun chooseMe() {
         if (!sessionActive) startSession()
         cancelLockTimeout()
+        cancelAutoContinue()
         clearPendingRepliesOnGlasses()
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.TAP_ME)
@@ -400,6 +477,7 @@ object TranslatorRuntime {
     fun chooseOther() {
         if (!sessionActive) startSession()
         cancelLockTimeout()
+        cancelAutoContinue()
         clearPendingRepliesOnGlasses()
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
@@ -410,6 +488,7 @@ object TranslatorRuntime {
     fun toggleTurn() {
         if (!sessionActive) startSession()
         cancelLockTimeout()
+        cancelAutoContinue()
         clearPendingRepliesOnGlasses()
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.TOGGLE_TURN)
@@ -423,6 +502,8 @@ object TranslatorRuntime {
     fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000) {
         if (!sessionActive || pendingRequest) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
+        // v1.2: 3초 이어듣기 대기 중에 말이 들어왔으면 그대로 번역한다
+        cancelAutoContinue()
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
         lastRequestAtMs = now
@@ -478,7 +559,8 @@ object TranslatorRuntime {
             pendingReplies = null
             clearPendingRepliesOnGlasses()
             updateGlassesMicRequest()
-            sendStatus()
+            // v1.2 P1-08: 오류·SAFETY 안내를 안경에도 보여 준다
+            sendStatus(lastError.take(44))
             notifyListeners()
             return
         }
@@ -545,11 +627,11 @@ object TranslatorRuntime {
             pendingReplies = replies
             turnMachine.handle(TurnEvent.REPLY_WAIT_OPEN)
             glassesLink?.broadcast(TranslatorCodec.encodeReply(replies))
-            scheduleDisplayDone(if (pages.size > 1) 6_000L else 3_500L)
+            scheduleDisplayDone(if (pages.size > 1) 8_000L else 6_000L)
         } else {
             pendingReplies = null
             clearPendingRepliesOnGlasses()
-            scheduleDisplayDone(if (pages.size > 1) 6_000L else 3_500L)
+            scheduleDisplayDone(if (pages.size > 1) 8_000L else 6_000L)
         }
 
         appendSessionLog(r, isMine, lang, now)
@@ -578,11 +660,13 @@ object TranslatorRuntime {
     }
 
     private fun buildReplyMessage(r: TranslationResult, now: Long): ReplyMessage? {
+        // v1.2 #6: 실명 대신 `[이름]` 자리표시 — 상대 프로필 이름을 마스킹
+        val name = prefs.partnerName
         val opts = r.replySuggestions.take(2).map {
             ReplyOption(
-                text = it.text.trim(),
-                pronunciation = HangulPronunciation.normalize(it.pronunciationHangul),
-                meaningKo = it.meaningKo.trim()
+                text = HudLayoutEngine.maskName(it.text.trim(), name),
+                pronunciation = HangulPronunciation.normalize(HudLayoutEngine.maskName(it.pronunciationHangul, name)),
+                meaningKo = HudLayoutEngine.maskName(it.meaningKo.trim(), name)
             )
         }.filter { it.text.isNotBlank() || it.pronunciation.isNotBlank() }
         if (opts.isEmpty()) return null
@@ -633,6 +717,7 @@ object TranslatorRuntime {
         prefs.lastEngine = r.engine
         prefs.lastAt = now
         prefs.lastTurn = turnMachine.turn
+        prefs.lastDirection = r.direction.key
         val session = SessionCodec.applyResult(prefs.currentSession(active = true), r, now)
         prefs.sessionJson = SessionCodec.encode(session)
     }
@@ -677,6 +762,7 @@ object TranslatorRuntime {
         val now = System.currentTimeMillis()
         cancelLockTimeout()
         cancelDisplayDone()
+        cancelAutoContinue()
         pendingReplies = null
         glassesLink?.broadcast(TranslatorCodec.encodeClearReply())
         echoGuard.releaseReadingLock(now)
@@ -768,7 +854,20 @@ object TranslatorRuntime {
                 }
                 sendStatus(); notifyListeners()
             }
+            Protocol.MessageType.BATTERY -> {
+                val pct = TranslatorCodec.decodeBattery(line) ?: return
+                glassesBatteryPercent = pct
+                glassesBatteryAt = System.currentTimeMillis()
+                sendStatus(); notifyListeners()
+            }
         }
+    }
+
+    /** v1.2: 폰 메인 상태줄용 — 5분 이상 오래된 보고는 `-1` */
+    fun glassesBatteryFresh(now: Long = System.currentTimeMillis()): Int {
+        if (glassesBatteryPercent !in 0..100) return -1
+        if (now - glassesBatteryAt > GLASSES_BATTERY_STALE_MS) return -1
+        return glassesBatteryPercent
     }
 
     private fun replaySessionToGlasses() {
@@ -810,6 +909,7 @@ object TranslatorRuntime {
 
     fun handleTap(kind: String, index: Int = -1) {
         val now = System.currentTimeMillis()
+        cancelAutoContinue()
         when (kind) {
             TapMessage.KIND_PICK -> {
                 pickReply(if (index >= 0) index else 0)
@@ -930,12 +1030,14 @@ object TranslatorRuntime {
             count = 0,
             message = "",
             connected = linkConnected(),
-            batteryPercent = -1,
+            batteryPercent = glassesBatteryFresh(),
             micOn = micOpen,
             turn = turnMachine.turn,
             locked = echoGuard.isReadingLocked(now) || turnMachine.state == TurnState.SHOW_MINE || turnMachine.state == TurnState.LOCKED,
             tone = TonePolicy.label(prefs.toneMode),
-            night = prefs.nightMode
+            night = prefs.nightMode,
+            autoContinue = autoContinueArmed,
+            earbudTts = prefs.ttsOn && TranslatorService.earbudReady
         )
     }
 
@@ -1000,4 +1102,11 @@ object TranslatorRuntime {
 
     /** AI 모델 비용 추정용 — 마지막 요청 모델 */
     fun currentModel(): String = GeminiModelPolicy.normalize(prefs.modelId)
+
+    /** v1.2: 결과 카드 `다시 듣기` — 마지막 문장을 0.75배속으로 다시 읽는다 */
+    fun replayLastSpeech() {
+        val r = lastResult ?: return
+        val text = if (r.direction == Direction.KO_TO_TARGET) r.pronunciationHangul.ifBlank { r.targetText } else r.translationKo
+        if (text.isNotBlank()) TranslatorService.speak(appContext, text, rate = 0.75f)
+    }
 }

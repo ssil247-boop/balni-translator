@@ -22,10 +22,16 @@ data class DailyUsage(
     val requests: Int = 0,
     val inputTokens: Long = 0L,
     val outputTokens: Long = 0L,
-    val lastModel: String = GeminiModelPolicy.DEFAULT_MODEL
+    val lastModel: String = GeminiModelPolicy.DEFAULT_MODEL,
+    /** v1.2: 이번 달 누적 (같은 달의 날짜가 바뀌어도 유지) */
+    val monthKey: String = "",
+    val monthRequests: Int = 0,
+    val monthInputTokens: Long = 0L,
+    val monthOutputTokens: Long = 0L
 ) {
     val estimatedCostUsd: Double get() = UsageMeter.estimateCostUsd(inputTokens, outputTokens, lastModel)
     val estimatedCostKrw: Double get() = estimatedCostUsd * UsageMeter.KRW_PER_USD
+    val monthEstimatedCostKrw: Double get() = UsageMeter.estimateCostKrw(monthInputTokens, monthOutputTokens, lastModel)
 }
 
 object UsageMeter {
@@ -84,8 +90,11 @@ object UsageMeter {
         else -> "약 ${krw.roundToInt()}원"
     }
 
-    /** 안내 문구 — 태평양 자정 = 한국 시간 16~17시 */
-    fun resetNote(): String = "무료 한도는 태평양 자정(한국 시간 16~17시)에 초기화됩니다."
+    /** PT 기준 날짜의 달 키(yyyy-MM) */
+    fun pacificMonthKey(dayKey: String): String = dayKey.take(7)
+
+    /** v1.2 무료 사용 안내 (60대 평문) */
+    fun resetNote(): String = "무료 사용은 오후 4~5시에 다시 채워져요."
 }
 
 /** 하루 사용량 추적기 — 메모리(또는 SharedPreferences 스냅샷)로 날짜별 횟수·토큰만 센다 */
@@ -101,8 +110,19 @@ class UsageTracker(initial: DailyUsage = DailyUsage()) {
 
     private fun rollover(nowMs: Long) {
         val key = UsageMeter.pacificDayKey(nowMs)
+        val mKey = UsageMeter.pacificMonthKey(key)
         if (usage.dayKey != key) {
-            usage = DailyUsage(dayKey = key)
+            val sameMonth = usage.monthKey == mKey
+            usage = if (sameMonth) {
+                usage.copy(dayKey = key, requests = 0, inputTokens = 0L, outputTokens = 0L)
+            } else {
+                usage.copy(
+                    dayKey = key, requests = 0, inputTokens = 0L, outputTokens = 0L,
+                    monthKey = mKey, monthRequests = 0, monthInputTokens = 0L, monthOutputTokens = 0L
+                )
+            }
+        } else if (usage.monthKey != mKey) {
+            usage = usage.copy(monthKey = mKey, monthRequests = 0, monthInputTokens = 0L, monthOutputTokens = 0L)
         }
     }
 
@@ -117,7 +137,10 @@ class UsageTracker(initial: DailyUsage = DailyUsage()) {
             requests = usage.requests + 1,
             inputTokens = usage.inputTokens + inputTokens.coerceAtLeast(0L),
             outputTokens = usage.outputTokens + outputTokens.coerceAtLeast(0L),
-            lastModel = GeminiModelPolicy.normalize(modelId)
+            lastModel = GeminiModelPolicy.normalize(modelId),
+            monthRequests = usage.monthRequests + 1,
+            monthInputTokens = usage.monthInputTokens + inputTokens.coerceAtLeast(0L),
+            monthOutputTokens = usage.monthOutputTokens + outputTokens.coerceAtLeast(0L)
         )
         return usage
     }
@@ -139,12 +162,23 @@ class UsageTracker(initial: DailyUsage = DailyUsage()) {
         return current(nowMs).requests >= (lim * UsageMeter.WARN_RATIO).toInt()
     }
 
-    /** 메인·설정 배지 — `오늘 42/500 · 약 34원` */
+    /** 메인 배지 — `오늘 42번 사용 (500번까지)` (비용은 설정 사용량 화면에만) */
     fun badgeText(nowMs: Long, modelId: String?): String {
         val u = current(nowMs)
         val lim = limit(modelId)
-        val cost = UsageMeter.estimateCostKrw(u.inputTokens, u.outputTokens, u.lastModel)
-        return "오늘 ${u.requests}/$lim · ${UsageMeter.formatKrw(cost)}"
+        return "오늘 ${u.requests}번 사용 (${lim}번까지)"
+    }
+
+    /** 설정 사용량 카드 — 이번 달 호출·토큰·예상 비용(추정치)·오늘 무료 한도 대비 */
+    fun usageReportText(nowMs: Long, modelId: String?): String {
+        val u = current(nowMs)
+        val lim = limit(modelId).coerceAtLeast(1)
+        val pct = (u.requests * 100.0 / lim).toInt().coerceIn(0, 100)
+        val cost = UsageMeter.formatKrw(u.monthEstimatedCostKrw)
+        return "이번 달 호출 ${u.monthRequests}회 · 입력 ${u.monthInputTokens} 토큰 · 출력 ${u.monthOutputTokens} 토큰\n" +
+            "예상 비용 $cost (추정치 — 실제 청구액과 다를 수 있음)\n" +
+            "오늘 ${u.requests}번 / 무료 한도 ${lim}번 (${pct}%) · 남은 ${remaining(nowMs, modelId)}번" +
+            if (shouldWarn(nowMs, modelId)) " · 무료 한도에 가까워요" else ""
     }
 
     /** 80% 경고 줄 — 경고 전이면 빈 문자열 */

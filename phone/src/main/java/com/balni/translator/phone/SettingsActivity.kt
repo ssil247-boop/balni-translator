@@ -94,6 +94,10 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swNightMode: Switch
     private lateinit var swSessionLog: Switch
     private lateinit var tvLogSummary: TextView
+    // v1.2: 3초 자동 이어듣기 · 이어폰 전용 TTS · 사용량 보고서
+    private lateinit var swAutoContinue: Switch
+    private lateinit var swEarbudOnly: Switch
+    private lateinit var tvUsageReport: TextView
 
     // ── 🔑 API 입력 ─────────────────────────────────────────────────
     private lateinit var tvKeyMask: TextView
@@ -138,6 +142,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(buildShell())
         onBackPressedDispatcher.addCallback(this, backCallback)
         bindViews()
+        restoreUnsavedInputs(savedInstanceState)
         // API 키 보기/복사 버튼은 bindViews() 완료 후에만 연결한다 (v6.0 etOpinetKey 순서 크래시 재발 금지)
         wireApiKeyRevealAndCopy()
         wireEvents()
@@ -155,6 +160,23 @@ class SettingsActivity : AppCompatActivity() {
         // 화면을 벗어나면 API 키를 다시 가린다 (다른 앱·최근 앱 화면에 평문 노출 방지)
         setApiKeyVisible(false)
         super.onPause()
+    }
+
+    // v1.2 P2-16: 회전 등으로 화면이 다시 만들어질 때 저장 전 입력을 잃지 않는다(API 키는 저장소에서 다시 읽는다)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::etModelId.isInitialized) outState.putString("unsaved_model", etModelId.text?.toString())
+        if (::etPartnerName.isInitialized) outState.putString("unsaved_partner_name", etPartnerName.text?.toString())
+        if (::etPartnerRelation.isInitialized) outState.putString("unsaved_partner_relation", etPartnerRelation.text?.toString())
+        if (::etGlossary.isInitialized) outState.putString("unsaved_glossary", etGlossary.text?.toString())
+    }
+
+    private fun restoreUnsavedInputs(state: Bundle?) {
+        if (state == null) return
+        state.getString("unsaved_model")?.let { if (::etModelId.isInitialized && it.isNotBlank()) etModelId.setText(it) }
+        state.getString("unsaved_partner_name")?.let { if (::etPartnerName.isInitialized) etPartnerName.setText(it) }
+        state.getString("unsaved_partner_relation")?.let { if (::etPartnerRelation.isInitialized) etPartnerRelation.setText(it) }
+        state.getString("unsaved_glossary")?.let { if (::etGlossary.isInitialized) etGlossary.setText(it) }
     }
 
     // ── 공통 UI 도우미 ───────────────────────────────────────────────
@@ -175,11 +197,11 @@ class SettingsActivity : AppCompatActivity() {
         setPadding(0, dp(4), 0, dp(6))
     }
 
-    private fun label(text: String): TextView = textView(text, 13f, R.color.dim).apply {
+    private fun label(text: String): TextView = textView(text, 14f, R.color.dim, true).apply {
         setPadding(0, dp(10), 0, dp(2))
     }
 
-    private fun note(text: String): TextView = textView(text, 12f, R.color.dim).apply {
+    private fun note(text: String): TextView = textView(text, 13.5f, R.color.dim).apply {
         setPadding(0, dp(6), 0, 0)
     }
 
@@ -203,8 +225,8 @@ class SettingsActivity : AppCompatActivity() {
             stateListAnimator = null
             minHeight = 0
             minimumHeight = 0
-            textSize = if (small) 12.5f else 14f
-            setPadding(dp(10), dp(if (small) 8 else 12), dp(10), dp(if (small) 8 else 12))
+            textSize = if (small) 13.5f else 15f
+            setPadding(dp(10), dp(if (small) 10 else 13), dp(10), dp(if (small) 10 else 13))
             styleButton(this, primary, danger)
         }
 
@@ -222,7 +244,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun makeChip(text: String): Button = newButton(text, primary = false, small = true).apply {
-        textSize = 13f
+        textSize = 14f
+        minHeight = dp(48)
         setPadding(dp(6), dp(10), dp(6), dp(10))
     }
 
@@ -255,7 +278,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun newEditText(hint: String, singleLine: Boolean = true): EditText = EditText(this).apply {
         this.hint = hint
-        textSize = 14f
+        textSize = 15f
         setTextColor(col(R.color.text))
         setHintTextColor(col(R.color.dim))
         background = GradientDrawable().apply {
@@ -264,8 +287,17 @@ class SettingsActivity : AppCompatActivity() {
             setStroke(dp(1), col(R.color.divider))
         }
         setPadding(dp(12), dp(10), dp(12), dp(10))
-        inputType = InputType.TYPE_CLASS_TEXT
-        if (singleLine) setSingleLine(true) else maxLines = 2
+        if (singleLine) {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        } else {
+            // v1.2 P2-11: 여러 줄 입력(용어집) — 줄바꿈을 입력할 수 있다
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setSingleLine(false)
+            maxLines = 4
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+        }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.topMargin = dp(4)
         layoutParams = lp
@@ -293,7 +325,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { returnToMenu() }
         }
-        header.addView(back, LinearLayout.LayoutParams(dp(40), dp(40)))
+        header.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
         tvTitle = textView("", 19f, R.color.text, true).apply {
             id = R.id.settingsTitle
             setPadding(dp(10), 0, 0, 0)
@@ -364,17 +396,22 @@ class SettingsActivity : AppCompatActivity() {
         fontButtons["medium"]!!.id = R.id.fontChipMedium
         displayCard.addView(label("글자 크기 (긴급·장문은 자동으로 24px 3줄)"))
         displayCard.addView(chipRow(fontButtons.values.toList()))
-        swTts = newSwitch(R.id.swTts).apply { text = "TTS 켜기 (기본 OFF)" }
-        displayCard.addView(switchRow(textView("TTS (한국어 번역 읽어 주기)", 14f, R.color.text), swTts))
-        displayCard.addView(note("TTS 는 기본 OFF 입니다. 켜면 재생 중 마이크를 잠그고, 끝난 뒤 300ms 쿨다운을 둡니다. 통화 중에는 TTS·마이크 모두 차단됩니다."))
+        swTts = newSwitch(R.id.swTts)
+        displayCard.addView(switchRow(textView("번역 읽어 주기 (소리로 듣기)", 15f, R.color.text), swTts))
+        swAutoContinue = newSwitch(R.id.swAutoContinue)
+        displayCard.addView(switchRow(textView("3초 자동 이어듣기 (기본 ON)", 15f, R.color.text), swAutoContinue))
+        swEarbudOnly = newSwitch(R.id.swEarbudOnly)
+        displayCard.addView(switchRow(textView("이어폰 전용 (블루투스 이어폰 없으면 읽지 않음)", 15f, R.color.text), swEarbudOnly))
+        displayCard.addView(note("읽어 주기는 기본 OFF 입니다. 켜면 재생 중 마이크를 잠그고, 끝난 뒤 300ms 쿨다운을 둡니다. 통화 중에는 읽어 주기·마이크 모두 차단됩니다. 블루투스 이어폰이 연결되어 있으면 이어폰으로 바로 들립니다."))
+        displayCard.addView(note("3초 자동 이어듣기는 상대 말이 끝난 뒤 3초 동안 상대가 이어 말하면 다시 누르지 않아도 자동으로 받아쓰게 합니다. 3초가 지나면 내 차례로 넘어갑니다."))
         displayCard.addView(note(UiPolicy.hudNote()))
         content.addView(displayCard)
 
         // ③ 언어 · 모델
         val modelCard = newCard()
         modelCard.addView(sectionTitle("언어 · 모델"))
-        swAutoDetect = newSwitch(R.id.swAutoDetect).apply { text = "자동 감지 (참고용)" }
-        modelCard.addView(switchRow(textView("상대 언어 자동 감지", 14f, R.color.text), swAutoDetect))
+        swAutoDetect = newSwitch(R.id.swAutoDetect)
+        modelCard.addView(switchRow(textView("상대 언어 자동 감지", 15f, R.color.text), swAutoDetect))
         modelCard.addView(note("방향은 자동 감지가 아니라 턴(나/상대)으로만 정합니다 — 외국인이 한국어로 짧게 답해도 방향이 뒤집히지 않습니다. 자동 감지는 뱃지 참고용입니다."))
         modelCard.addView(label("Gemini 모델 ID"))
         etModelId = newEditText("gemini-3.5-flash-lite").apply { id = R.id.etModelId }
@@ -399,10 +436,10 @@ class SettingsActivity : AppCompatActivity() {
         // ④ 안경 연결 · 자동 펌업
         val linkCard = newCard()
         linkCard.addView(sectionTitle("안경 연결 · 펌업"))
-        swGlassesLink = newSwitch(R.id.swGlassesLink).apply { text = "안경 연결" }
-        linkCard.addView(switchRow(textView("안경 연결 (블루투스 SPP)", 14f, R.color.text), swGlassesLink))
-        swAutoPush = newSwitch(R.id.swAutoPush).apply { text = "자동 펌업" }
-        linkCard.addView(switchRow(textView("자동 펌업 ON/OFF", 14f, R.color.text), swAutoPush))
+        swGlassesLink = newSwitch(R.id.swGlassesLink)
+        linkCard.addView(switchRow(textView("안경 연결", 15f, R.color.text), swGlassesLink))
+        swAutoPush = newSwitch(R.id.swAutoPush)
+        linkCard.addView(switchRow(textView("자동 펌업 ON/OFF", 15f, R.color.text), swAutoPush))
         tvAutoPushState = note("")
         tvAutoPushState.id = R.id.tvAutoPushState
         linkCard.addView(tvAutoPushState)
@@ -462,7 +499,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         toneCard.addView(label("용어집 — 원어=번역 (여러 개는 줄바꿈)"))
-        etGlossary = newEditText("예: 정산서=settlement\n=메뉴판").apply { id = R.id.etGlossary; maxLines = 3 }
+        etGlossary = newEditText("예: 정산서=settlement\n=메뉴판", singleLine = false).apply { id = R.id.etGlossary }
         toneCard.addView(etGlossary)
         toneCard.addView(newButton("용어집 저장", small = true).apply {
             id = R.id.btnSaveGlossary
@@ -472,7 +509,19 @@ class SettingsActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         toneCard.addView(note("이 프로필·용어집은 번역 요청의 톤·용어 지시에만 쓰이며 이 휴대폰에만 저장됩니다."))
+        toneCard.addView(note("이 프로필·용어집은 번역 요청의 톤·용어 지시에만 쓰이며 이 휴대폰에만 저장됩니다."))
         content.addView(toneCard)
+
+        // v1.2 5-③ 사용량 확인 (로컬 누적 — 반드시 추정치로 표기)
+        val usageCard = newCard()
+        usageCard.addView(sectionTitle("사용량 (추정치)"))
+        tvUsageReport = note("")
+        tvUsageReport.id = R.id.tvUsageReport
+        tvUsageReport.textSize = 15f
+        tvUsageReport.setTextColor(col(R.color.text))
+        usageCard.addView(tvUsageReport)
+        usageCard.addView(note("호출 횟수와 토큰은 이 휴대폰에만 합계로 남습니다(대화 원문 저장 없음). Gemini 무료 한도와 비용은 실제 상태를 조회할 수 없어 추정치입니다."))
+        content.addView(usageCard)
 
         // ⑦ 프라이버시 · 세션 기록 (v1.1) — 온디바이스 전용 · FLAG_SECURE · 야간 · SRT/VTT/CSV
         val privacyCard = newCard()
@@ -484,14 +533,14 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(this@SettingsActivity, "최근 번역과 문맥을 지웠습니다", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        swOnDeviceOnly = newSwitch(R.id.swOnDeviceOnly).apply { text = "온디바이스 전용" }
-        privacyCard.addView(switchRow(textView("온디바이스 전용 (ML Kit — Gemini 로 안 보냄)", 14f, R.color.text), swOnDeviceOnly))
-        swSecureFlag = newSwitch(R.id.swSecureFlag).apply { text = "화면 가리기" }
-        privacyCard.addView(switchRow(textView("화면 캡처·최근 앱 미리보기 가리기 (FLAG_SECURE)", 14f, R.color.text), swSecureFlag))
-        swNightMode = newSwitch(R.id.swNightMode).apply { text = "야간 저휘도" }
-        privacyCard.addView(switchRow(textView("안경 야간 · 클럽 저휘도 모드", 14f, R.color.text), swNightMode))
-        swSessionLog = newSwitch(R.id.swSessionLog).apply { text = "세션 기록" }
-        privacyCard.addView(switchRow(textView("세션 대화 기록 (옵트인 · 타임코드 · SRT/VTT/CSV)", 14f, R.color.text), swSessionLog))
+        swOnDeviceOnly = newSwitch(R.id.swOnDeviceOnly)
+        privacyCard.addView(switchRow(textView("인터넷 없이 폰 안에서만 번역", 15f, R.color.text), swOnDeviceOnly))
+        swSecureFlag = newSwitch(R.id.swSecureFlag)
+        privacyCard.addView(switchRow(textView("화면 캡처 가리기", 15f, R.color.text), swSecureFlag))
+        swNightMode = newSwitch(R.id.swNightMode)
+        privacyCard.addView(switchRow(textView("안경 야간 · 클럽 저휘도 모드", 15f, R.color.text), swNightMode))
+        swSessionLog = newSwitch(R.id.swSessionLog)
+        privacyCard.addView(switchRow(textView("대화 기록 저장 (기본 꺼둠)", 15f, R.color.text), swSessionLog))
         tvLogSummary = note("")
         tvLogSummary.id = R.id.tvLogSummary
         privacyCard.addView(tvLogSummary)
@@ -609,8 +658,8 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(6))
         }
         card.addView(tvVersion)
-        swUpdateAutoPush = newSwitch(R.id.swUpdateAutoPush).apply { text = "자동 펌업" }
-        card.addView(switchRow(textView("자동 펌업 ON/OFF (기본 ON)", 14f, R.color.text), swUpdateAutoPush))
+        swUpdateAutoPush = newSwitch(R.id.swUpdateAutoPush)
+        card.addView(switchRow(textView("자동 펌업 ON/OFF (기본 ON)", 15f, R.color.text), swUpdateAutoPush))
         tvUpdateStatus = note("")
         tvUpdateStatus.id = R.id.tvUpdateStatus
         card.addView(tvUpdateStatus)
@@ -729,6 +778,13 @@ class SettingsActivity : AppCompatActivity() {
                 swTts.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.prefs.ttsOn = checked
                     if (!checked) TranslatorService.instance?.stopServiceTts()
+                    TranslatorRuntime.sendStatus()
+                }
+                swAutoContinue.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.autoContinue3s = checked
+                }
+                swEarbudOnly.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.earbudOnly = checked
                 }
                 swAutoDetect.setOnCheckedChangeListener { _, checked -> TranslatorRuntime.prefs.autoDetect = checked }
                 swGlassesLink.setOnCheckedChangeListener { _, checked ->
@@ -792,6 +848,9 @@ class SettingsActivity : AppCompatActivity() {
         tvMicNote.setTextColor(col(if (prefs.micPath == MicPath.HFP) R.color.warn_text else R.color.dim))
         for ((key, b) in fontButtons) styleChip(b, key == prefs.fontSizeKey)
         swTts.isChecked = prefs.ttsOn
+        swAutoContinue.isChecked = prefs.autoContinue3s
+        swEarbudOnly.isChecked = prefs.earbudOnly
+        tvUsageReport.text = TranslatorRuntime.usageTracker.usageReportText(System.currentTimeMillis(), prefs.modelId) + "\n(모델: ${prefs.modelId})"
         swAutoDetect.isChecked = prefs.autoDetect
         if (etModelId.text.isNullOrBlank()) etModelId.setText(prefs.modelId)
         refreshModelNote()

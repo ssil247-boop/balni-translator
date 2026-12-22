@@ -41,6 +41,8 @@ enum class TurnEvent {
     /** 안경 1탭으로 답장 제안 선택 — SHOW_OTHER/REPLY_WAIT → SHOW_MINE */
     REPLY_PICK,
     DISPLAY_DONE,
+    /** v1.2: 3초 자동 이어듣기 대기 시간이 끝나 내 차례로 */
+    AUTO_CONTINUE_TIMEOUT,
     GLASSES_TAP,
     LOCK_TIMEOUT,
     TTS_START,
@@ -63,6 +65,13 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
         private set
 
     private var resumeState: TurnState = TurnState.LISTEN_OTHER
+    /** v1.2: 3초 자동 이어듣기 대기 중인가 — 대기 중 타임아웃에만 내 차례로 넘긴다 */
+    private var autoContinueArmed: Boolean = false
+
+    /** 3초 자동 이어듣기 대기 시작 — 지금 상대 말을 듣는 상태에서만 유효 */
+    fun armAutoContinue() {
+        autoContinueArmed = state == TurnState.LISTEN_OTHER && turn == TURN_OTHER
+    }
 
     fun snapshot(): TurnStep = TurnStep(state, turn, micShouldBeOpen(), reason = "")
 
@@ -76,6 +85,8 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
 
     fun handle(event: TurnEvent): TurnStep {
         val before = state
+        val armed = autoContinueArmed
+        if (event != TurnEvent.AUTO_CONTINUE_TIMEOUT) autoContinueArmed = false
         when (event) {
             TurnEvent.START -> if (state == TurnState.IDLE) {
                 state = TurnState.LISTEN_OTHER
@@ -138,6 +149,12 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 TurnState.SHOW_OTHER, TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
                 else -> {}
+            }
+
+            // v1.2: 3초 이어듣기 대기 중에 이어 말이 없으면 내 차례로
+            TurnEvent.AUTO_CONTINUE_TIMEOUT -> if (armed && state == TurnState.LISTEN_OTHER && turn == TURN_OTHER) {
+                state = TurnState.LISTEN_ME
+                turn = TURN_ME
             }
 
             // SHOW_OTHER 에서의 안경 1탭은 상대 말 듣기가 아니라 내 말 듣기(LISTEN_ME)
@@ -356,7 +373,8 @@ class HudSendThrottle(private val minIntervalMs: Long = MIN_PARTIAL_INTERVAL_MS)
 
 /** 40초 무음이면 안경 자막을 자동으로 지운다 — 키 스트립은 확인 전까지 유지 */
 object SilenceClearPolicy {
-    const val AUTO_CLEAR_MS = 40_000L
+    /** v1.2: 40초 -> 90초 (가게에서 잠깐 기다려도 결과가 남는다) */
+    const val AUTO_CLEAR_MS = 90_000L
 
     fun shouldClear(lastSpeechAtMs: Long, nowMs: Long, hasPending: Boolean = false): Boolean {
         if (lastSpeechAtMs <= 0L || hasPending) return false

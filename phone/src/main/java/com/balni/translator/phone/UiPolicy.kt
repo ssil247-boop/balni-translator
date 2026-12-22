@@ -109,18 +109,19 @@ object UiPolicy {
 
     fun turnEmoji(turn: String): String = if (turn == "me") "🙋" else "👂"
 
-    fun meButtonText(active: Boolean): String = if (active) "● 나 말하기 (듣는 중)" else "🎤 나 말하기"
+    fun meButtonText(active: Boolean): String = if (active) "● 우리말 말하기 (듣는 중)" else "🎤 우리말 말하기"
 
-    fun otherButtonText(active: Boolean): String = if (active) "● 상대 말하기 (듣는 중)" else "👂 상대 말하기"
+    fun otherButtonText(active: Boolean): String = if (active) "● 외국어 듣기 (듣는 중)" else "👂 외국어 듣기"
 
-    const val TURN_HINT = "1탭 = 나 말하기 · 길게 누르기 = 상대 말하기 · 버튼으로 직접 전환"
+    const val TURN_HINT = "한 번 누르면 우리말 · 꾹 누르면 외국어 · 버튼으로 직접 전환"
 
     // ── 헤더 · 메인 상태 ────────────────────────────────────────────
 
-    fun headerStatus(sessionActive: Boolean, linkOn: Boolean, connected: Int, turn: String): String {
-        val state = if (sessionActive) "● 통역 중 · 🔴 REC" else "● 대기 중"
+    fun headerStatus(sessionActive: Boolean, linkOn: Boolean, connected: Int, turn: String, glassesBattery: Int = -1): String {
+        val state = if (sessionActive) "● 통역 중 (녹음 중)" else "● 대기 중"
+        val battery = if (glassesBattery in 0..100) " · 배터리 ${glassesBattery}%" else if (connected > 0) " · 배터리 --%" else ""
         val link = when {
-            linkOn && connected > 0 -> "안경 연결됨"
+            linkOn && connected > 0 -> "안경 연결됨$battery"
             linkOn -> "안경 연결 대기"
             else -> "안경 미연결"
         }
@@ -140,6 +141,12 @@ object UiPolicy {
 
     /** 첫 실행 고지 3종 (다이얼로그 본문) */
     val ONBOARDING_TITLE = "시작하기 전에 꼭 확인하세요"
+    /** v1.2 P1-07: 첫 실행은 3줄 요약으로 — 자세한 고지는 ‘자세히 보기’ */
+    val ONBOARDING_SUMMARY: String = listOf(
+        "① 말한 내용은 번역을 위해 Google 서버(미국)로 보내요.",
+        "② 무료 API 키는 대화가 학습에 쓰일 수 있어요. 사적인 대화는 유료 키를 권해요.",
+        "③ 통역 전에 상대에게 녹음·번역한다고 알려 주세요."
+    ).joinToString("\n")
     val ONBOARDING_NOTICES: List<String> = listOf(
         "① 해외 서버 전송 — 음성(녹음)과 번역할 문장은 번역을 위해 Google 서버(미국)로 전송됩니다. 오프라인일 때만 기기 안의 ML Kit 번역을 씁니다.",
         "② 무료 API 키 주의 — 본인이 발급한 Gemini 무료 API 키는 입력·출력이 Google 제품 개선(학습)에 사용될 수 있습니다. 사적인 대화는 유료 키를 권합니다. 키는 이 휴대폰 Keystore 에만 암호화 저장됩니다.",
@@ -153,7 +160,7 @@ object UiPolicy {
         "대화 원문·음성은 저장하지 않습니다. 최근 번역 1건과 사용량 합계(횟수·토큰)만 이 기기에 남고, 통역을 끝내면 최근 번역과 문맥을 바로 지웁니다. 세션 대화 기록은 직접 켰을 때만 저장되며 로그에 원문·키를 남기지 않습니다."
 
     fun hudNote(): String =
-        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 상대 말 아래 2지선다 답장 제안 25px 2행(한글 발음), 아래 스트립에 숫자·금액·시간·게이트와 상태·톤·배터리."
+        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 상대 말 아래 추천 답변 2건(외국어 원문→한글 발음→해석), 상단 우측 배터리 %, 아래 스트립에 숫자·금액·시간·게이트와 상태."
 
     /** 🔄 펌업 화면의 자동 펌업 스위치 안내 */
     fun autoPushNote(on: Boolean): String = if (on) {

@@ -79,15 +79,19 @@ class UsageAndFallbackTest {
         assertEquals(0.026, UsageMeter.estimateCostUsd(86_667, 0, "gemini-3.5-flash-lite"), 0.0005)
     }
 
-    @Test fun `배지 문구 - 오늘 횟수와 원화 비용`() {
+    @Test fun `배지 문구 - 오늘 횟수 · 설정 사용량(추정치)`() {
         val t = UsageTracker(DailyUsage(dayKey = "2026-12-21"))
         val now = kst(2026, 12, 21, 12)
         val badge = t.badgeText(now, "gemini-3.5-flash-lite")
-        assertEquals("오늘 0/500 · 0원", badge)
+        assertEquals("오늘 0번 사용 (500번까지)", badge)
         repeat(42) { t.record(now, "gemini-3.5-flash-lite", 1360, 70) }
         val b2 = t.badgeText(now, "gemini-3.5-flash-lite")
-        assertTrue(b2.startsWith("오늘 42/500 · 약 "))
-        assertTrue(b2.endsWith("원"))
+        assertEquals("오늘 42번 사용 (500번까지)", b2)
+        val report = t.usageReportText(now, "gemini-3.5-flash-lite")
+        assertTrue(report.contains("이번 달 호출 42회"))
+        assertTrue(report.contains("입력 ${1360L * 42} 토큰"))
+        assertTrue(report.contains("추정치"))
+        assertTrue(report.contains("오늘 42번 / 무료 한도 500번"))
     }
 
     @Test fun `폴백 - 키 공란·오프라인·한도·429·503·키 오류 모두 ML Kit`() {

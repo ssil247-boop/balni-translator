@@ -55,6 +55,8 @@ object Protocol {
     const val REPLY_SELECTED = "sel"
     const val TONE = "tone"
     const val NIGHT = "night"
+    const val AUTO_CONTINUE = "ac"
+    const val EARBUD_TTS = "et"
     const val MIC_ON_ARG = "on"
     const val MIC_SEQ = "seq"
     const val MIC_RATE = "sr"
@@ -93,6 +95,8 @@ object Protocol {
         const val MIC_START = "mic_start"
         const val MIC_CHUNK = "mic_chunk"
         const val MIC_STOP = "mic_stop"
+        /** 안경 → 폰: 안경 자체 배터리 보고 (v1.2) */
+        const val BATTERY = "battery"
     }
 }
 
@@ -144,7 +148,11 @@ data class StatusMessage(
     /** 현재 톤 모드 표시 — 예: `자동` / `격식` / `반말` / `친밀` */
     val tone: String = "",
     /** 안경 야간 저휘도 모드 */
-    val night: Boolean = false
+    val night: Boolean = false,
+    /** v1.2: 3초 자동 이어듣기 대기 중 */
+    val autoContinue: Boolean = false,
+    /** v1.2: 이어폰 TTS 켬 */
+    val earbudTts: Boolean = false
 )
 
 /** 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) / `pick`(답장 제안 선택) */
@@ -265,7 +273,9 @@ object TranslatorCodec {
         sb.append(q(Protocol.TURN)).append(':').append(q(s.turn)).append(',')
         sb.append(q(Protocol.LOCKED)).append(':').append(s.locked).append(',')
         sb.append(q(Protocol.TONE)).append(':').append(q(s.tone)).append(',')
-        sb.append(q(Protocol.NIGHT)).append(':').append(s.night)
+        sb.append(q(Protocol.NIGHT)).append(':').append(s.night).append(',')
+        sb.append(q(Protocol.AUTO_CONTINUE)).append(':').append(s.autoContinue).append(',')
+        sb.append(q(Protocol.EARBUD_TTS)).append(':').append(s.earbudTts)
         sb.append('}')
         return sb.toString()
     }
@@ -283,8 +293,22 @@ object TranslatorCodec {
             turn = map.str(Protocol.TURN).ifBlank { "other" },
             locked = map.bool(Protocol.LOCKED),
             tone = map.str(Protocol.TONE),
-            night = map.bool(Protocol.NIGHT)
+            night = map.bool(Protocol.NIGHT),
+            autoContinue = map.bool(Protocol.AUTO_CONTINUE),
+            earbudTts = map.bool(Protocol.EARBUD_TTS)
         )
+    }
+
+    /** 안경 → 폰: 안경 배터리 잔량(%) */
+    fun encodeBattery(percent: Int): String =
+        "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.BATTERY) + "," + q(Protocol.BATTERY) + ":" + percent.coerceIn(0, 100) + "}"
+
+    fun decodeBattery(line: String): Int? {
+        val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
+        if (map.str(Protocol.TYPE) != Protocol.MessageType.BATTERY) return null
+        if (!map.containsKey(Protocol.BATTERY)) return null
+        val pct = map.num(Protocol.BATTERY).toInt()
+        return pct.takeIf { it in 0..100 }
     }
 
     fun encodeClear(): String = "{" + q(Protocol.TYPE) + ":" + q(Protocol.MessageType.CLEAR) + "}"

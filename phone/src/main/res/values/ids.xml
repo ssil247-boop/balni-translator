@@ -89,4 +89,11 @@
     <item name="btnDonate" type="id" />
     <item name="btnDonateLink" type="id" />
     <item name="tvDonateLink" type="id" />
+    <!-- v1.2 -->
+    <item name="btnRetry" type="id" />
+    <item name="btnOpenSettings" type="id" />
+    <item name="btnReplay" type="id" />
+    <item name="swAutoContinue" type="id" />
+    <item name="swEarbudOnly" type="id" />
+    <item name="tvUsageReport" type="id" />
 </resources>

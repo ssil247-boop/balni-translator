@@ -1,6 +1,7 @@
 package com.balni.translator.shared
 
 import com.balni.translator.shared.turn.EchoGuard
+import com.balni.translator.shared.text.HangulPronunciation
 import com.balni.translator.shared.turn.HudSendThrottle
 import com.balni.translator.shared.turn.PartialUpdateFilter
 import com.balni.translator.shared.turn.SilenceClearPolicy
@@ -94,15 +95,17 @@ class TurnAndEchoTest {
         assertEquals(TurnState.IDLE, m.handle(TurnEvent.STOP).state)
     }
 
-    @Test fun `에코 가드 - 읽는 동안 3~4초 마이크 잠금 후 자동 해제`() {
+    @Test fun `에코 가드 - 읽는 동안 v1_2 글자수 비례 잠금 후 자동 해제`() {
         val g = EchoGuard()
         assertTrue(g.canOpenMic(0L))
-        g.onPronunciationShown(1_000L, "웨어 이즈 더 게이트?")
+        val pron = "웨어 이즈 더 게이트?"
+        val lockMs = HangulPronunciation.readingLockMs(pron)
+        g.onPronunciationShown(1_000L, pron)
         assertFalse(g.canOpenMic(1_000L))
-        assertFalse(g.canOpenMic(3_999L))
-        assertTrue(g.isReadingLocked(3_999L))
-        assertTrue(g.canOpenMic(4_000L))
-        assertNull(g.micBlockReason(5_100L))
+        assertFalse(g.canOpenMic(1_000L + lockMs - 1))
+        assertTrue(g.isReadingLocked(1_000L + lockMs - 1))
+        assertTrue(g.canOpenMic(1_000L + lockMs))
+        assertNull(g.micBlockReason(1_000L + lockMs + 100))
         assertTrue(g.micBlockReason(1_100L)!!.contains("읽는 동안"))
     }
 
@@ -180,10 +183,10 @@ class TurnAndEchoTest {
         assertFalse(t.shouldSend("final", 700L))
     }
 
-    @Test fun `40초 무음이면 자동으로 지운다`() {
-        assertFalse(SilenceClearPolicy.shouldClear(0L, 50_000L))
-        assertFalse(SilenceClearPolicy.shouldClear(1_000L, 40_999L))
-        assertTrue(SilenceClearPolicy.shouldClear(1_000L, 41_000L))
+    @Test fun `90초 무음이면 자동으로 지운다 (v1_2)`() {
+        assertFalse(SilenceClearPolicy.shouldClear(0L, 100_000L))
+        assertFalse(SilenceClearPolicy.shouldClear(1_000L, 90_999L))
+        assertTrue(SilenceClearPolicy.shouldClear(1_000L, 91_000L))
         assertFalse("번역 대기 중이면 지우지 않는다", SilenceClearPolicy.shouldClear(1_000L, 99_000L, hasPending = true))
     }
 }

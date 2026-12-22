@@ -75,6 +75,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvUsage: TextView
     private lateinit var tvUsageWarn: TextView
     private lateinit var btnPartnerCard: Button
+    private lateinit var btnRetry: Button
+    private lateinit var btnOpenSettings: Button
+    private lateinit var btnReplay: Button
 
     private var popup: PopupWindow? = null
     private var partnerDialog: AlertDialog? = null
@@ -89,8 +92,8 @@ class MainActivity : AppCompatActivity() {
         val action = pendingPermissionAction
         pendingPermissionAction = null
         if (micOk) {
-            // 권한 허용 후 안경 연결이 꺼져 있으면 다시 시작
-            if (TranslatorRuntime.prefs.glassesLinkOn && !TranslatorRuntime.linkServiceActive) TranslatorRuntime.startLink()
+            // v1.2 P0-05: 권한 허용 후 안경 연결(SPP 서버)이 안 떠 있으면 반드시 다시 기동한다
+            TranslatorRuntime.ensureLinkRunning()
             action?.invoke()
         } else {
             TranslatorRuntime.abortSessionForPermission("마이크 권한이 필요합니다 — 설정 → 앱 → 권한에서 마이크를 허용해 주세요")
@@ -176,7 +179,8 @@ class MainActivity : AppCompatActivity() {
         applyEdgeInsets()
         refreshUi()
         if (!TranslatorRuntime.prefs.onboardingAccepted) showOnboardingDialog()
-        if (TranslatorRuntime.prefs.glassesLinkOn) TranslatorRuntime.startLink()
+        // v1.2 P0-05: 첫 설치에는 권한 허용 뒤에 SPP 서버를 기동한다(권한 없이 먼저 띄우면 SecurityException 으로 영구 실패)
+        if (TranslatorRuntime.prefs.glassesLinkOn && missingRuntimePermissions().isEmpty()) TranslatorRuntime.startLink()
         root.post { requestStartupPermissions() }
     }
 
@@ -184,6 +188,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         TranslatorRuntime.addListener(runtimeListener)
         applySecureFlag()
+        // v1.2 P2-13: 링크 서비스가 시스템에 의해 종료됐으면 돌아올 때 다시 기동
+        if (TranslatorRuntime.prefs.glassesLinkOn) TranslatorRuntime.ensureLinkRunning()
         refreshUi()
     }
 
@@ -244,10 +250,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setOnClickListener { showSettingsPopup() }
         }
-        header.addView(btnSettings, LinearLayout.LayoutParams(dp(44), dp(44)))
+        header.addView(btnSettings, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(header)
 
-        tvStatus = textView("", 13f, R.color.dim).apply {
+        tvStatus = textView("", 14f, R.color.dim).apply {
             id = R.id.tvStatus
             setPadding(0, dp(4), 0, dp(8))
         }
@@ -262,13 +268,13 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // ③ 언어 쌍 (한↔영/일/중)
+        // ③ 언어 쌍 — v1.2 #1: 자주 쓰는 한↔영/일/중 + 🌐 더 4개만 1행 유지
         content.addView(sectionLabel("언어 쌍"))
         val langRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        for ((i, code) in UiPolicy.LANG_CHIPS.withIndex()) {
+        for ((i, code) in UiPolicy.QUICK_LANGS.withIndex()) {
             val b = chipButton(UiPolicy.langChipText(code))
             b.id = when (code) {
                 "en" -> R.id.btnLangEn
@@ -292,7 +298,7 @@ class MainActivity : AppCompatActivity() {
             marginStart = dp(6)
         })
         content.addView(langRow)
-        tvAutoDetect = textView("", 12f, R.color.dim).apply {
+        tvAutoDetect = textView("", 13f, R.color.dim).apply {
             id = R.id.tvAutoDetect
             setPadding(0, dp(6), 0, 0)
         }
@@ -303,8 +309,9 @@ class MainActivity : AppCompatActivity() {
             id = R.id.btnMain
             isAllCaps = false
             stateListAnimator = null
-            textSize = 17f
+            textSize = 18f
             setTextColor(col(R.color.on_primary))
+            minHeight = dp(56)
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(col(R.color.primary))
@@ -318,7 +325,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        content.addView(btnMain, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply {
+        content.addView(btnMain, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(14)
         })
 
@@ -335,12 +342,12 @@ class MainActivity : AppCompatActivity() {
         btnOther.id = R.id.btnOther
         btnOther.setOnClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseOther(); refreshUi() } }
         btnOther.setOnLongClickListener { ensureRuntimePermissions { TranslatorRuntime.chooseOther(); refreshUi() }; true }
-        turnRow.addView(btnMe, LinearLayout.LayoutParams(0, dp(58), 1f).apply { marginEnd = dp(4) })
-        turnRow.addView(btnOther, LinearLayout.LayoutParams(0, dp(58), 1f).apply { marginStart = dp(4) })
+        turnRow.addView(btnMe, LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(4) })
+        turnRow.addView(btnOther, LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginStart = dp(4) })
         content.addView(turnRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(10)
         })
-        tvTurnHint = textView(UiPolicy.TURN_HINT, 12f, R.color.dim).apply {
+        tvTurnHint = textView(UiPolicy.TURN_HINT, 13f, R.color.dim).apply {
             id = R.id.tvTurnHint
             setPadding(0, dp(6), 0, 0)
         }
@@ -357,28 +364,29 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), col(R.color.divider))
             }
         }
-        tvBadge = textView("", 12f, R.color.primary, bold = true).apply {
+        tvBadge = textView("", 13.5f, R.color.primary, bold = true).apply {
             id = R.id.tvBadge
         }
         card.addView(tvBadge)
         tvMainResult = textView("", 24f, R.color.text, bold = true).apply {
             id = R.id.tvMainResult
             setPadding(0, dp(6), 0, 0)
-            setLineSpacing(0f, 1.12f)
+            setLineSpacing(0f, 1.15f)
         }
         card.addView(tvMainResult)
-        tvOriginal = textView("", 15f, R.color.dim).apply {
+        tvOriginal = textView("", 16f, R.color.dim).apply {
             id = R.id.tvOriginal
             setPadding(0, dp(6), 0, 0)
+            setLineSpacing(0f, 1.2f)
         }
         card.addView(tvOriginal)
-        tvMeaning = textView("", 13f, R.color.warn_text).apply {
+        tvMeaning = textView("", 14f, R.color.warn_text).apply {
             id = R.id.tvMeaning
             setPadding(0, dp(4), 0, 0)
             visibility = View.GONE
         }
         card.addView(tvMeaning)
-        tvHandles = textView("", 12.5f, R.color.primary).apply {
+        tvHandles = textView("", 13.5f, R.color.primary).apply {
             id = R.id.tvHandles
             setPadding(0, dp(4), 0, 0)
             visibility = View.GONE
@@ -394,17 +402,39 @@ class MainActivity : AppCompatActivity() {
             }
         }
         card.addView(tvHandles)
-        tvPron = textView("", 16f, R.color.primary).apply {
+        tvPron = textView("", 17f, R.color.primary, bold = true).apply {
             id = R.id.tvPron
             setPadding(0, dp(4), 0, 0)
         }
         card.addView(tvPron)
-        tvStrip = textView("", 15f, R.color.hud_green, bold = true).apply {
+        btnReplay = Button(this).apply {
+            id = R.id.btnReplay
+            text = "🔊 다시 듣기 (느리게)"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minimumHeight = 0
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener { TranslatorRuntime.replayLastSpeech() }
+        }
+        card.addView(btnReplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        tvStrip = textView("", 16f, R.color.hud_green, bold = true).apply {
             id = R.id.tvStrip
             setPadding(0, dp(8), 0, 0)
         }
         card.addView(tvStrip)
-        tvReplies = textView("", 12.5f, R.color.primary, bold = true).apply {
+        tvReplies = textView("", 14f, R.color.primary, bold = true).apply {
             id = R.id.tvReplies
             setPadding(0, dp(8), 0, 0)
             visibility = View.GONE
@@ -422,11 +452,61 @@ class MainActivity : AppCompatActivity() {
         card.addView(btnReply2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
         })
-        tvNotice = textView("", 12f, R.color.warn_text).apply {
+        tvNotice = textView("", 14f, R.color.warn_text).apply {
             id = R.id.tvNotice
             setPadding(0, dp(6), 0, 0)
         }
         card.addView(tvNotice)
+        // v1.2 P0-11: 오류 원터치 복구 — 다시 말하기 / 권한 설정 열기
+        btnRetry = Button(this).apply {
+            id = R.id.btnRetry
+            text = "🔄 다시 말하기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.primary))
+            }
+            setTextColor(col(R.color.on_primary))
+            visibility = View.GONE
+            setOnClickListener {
+                TranslatorRuntime.clearLastError()
+                ensureRuntimePermissions {
+                    if (TranslatorRuntime.turnMachine.turn == "me") TranslatorRuntime.chooseMe() else TranslatorRuntime.chooseOther()
+                    refreshUi()
+                }
+            }
+        }
+        card.addView(btnRetry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        btnOpenSettings = Button(this).apply {
+            id = R.id.btnOpenSettings
+            text = "⚙️ 앱 설정 열기 (권한)"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener {
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                } catch (_: Exception) {}
+            }
+        }
+        card.addView(btnOpenSettings, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
 
         // 직접 입력(텍스트 모드 — 오프라인/조용한 곳에서도)
         val inputRow = LinearLayout(this).apply {
@@ -436,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         etDirectInput = EditText(this).apply {
             id = R.id.etDirectInput
             hint = "직접 입력 (텍스트 통역)"
-            textSize = 14f
+            textSize = 15f
             setTextColor(col(R.color.text))
             setHintTextColor(col(R.color.dim))
             setSingleLine(true)
@@ -446,14 +526,15 @@ class MainActivity : AppCompatActivity() {
                 setColor(col(R.color.input_bg))
                 setStroke(dp(1), col(R.color.divider))
             }
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         inputRow.addView(etDirectInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         btnSendText = Button(this).apply {
             id = R.id.btnSendText
             text = "보내기"
             isAllCaps = false
-            textSize = 13f
+            textSize = 14f
+            minHeight = dp(48)
             setTextColor(col(R.color.on_primary))
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
@@ -470,7 +551,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        inputRow.addView(btnSendText, LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) })
+        inputRow.addView(btnSendText, LinearLayout.LayoutParams(dp(80), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) })
         card.addView(inputRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(12)
         })
@@ -483,7 +564,7 @@ class MainActivity : AppCompatActivity() {
             id = R.id.btnPartnerCard
             text = UiPolicy.PARTNER_CARD_BUTTON
             isAllCaps = false
-            textSize = 14f
+            textSize = 15f
             setTextColor(col(R.color.primary))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
@@ -492,30 +573,26 @@ class MainActivity : AppCompatActivity() {
             }
             setOnClickListener { showPartnerCard() }
         }
-        content.addView(btnPartnerCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+        content.addView(btnPartnerCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply {
             topMargin = dp(10)
         })
 
-        // ⑧ 무료 한도 · 원화 비용 미터
-        tvUsage = textView("", 13f, R.color.text, bold = true).apply {
+        // ⑧ 무료 한도 사용 미터 (비용·토큰은 설정 사용량 화면에만)
+        tvUsage = textView("", 15f, R.color.text, bold = true).apply {
             id = R.id.tvUsage
             setPadding(0, dp(12), 0, 0)
         }
         content.addView(tvUsage)
-        tvUsageWarn = textView("", 12f, R.color.warn_text).apply {
+        tvUsageWarn = textView("", 13.5f, R.color.warn_text).apply {
             id = R.id.tvUsageWarn
             setPadding(0, dp(4), 0, 0)
         }
         content.addView(tvUsageWarn)
 
-        content.addView(textView(UiPolicy.hudNote(), 11.5f, R.color.dim).apply {
-            setPadding(0, dp(10), 0, 0)
-        })
-
         return root
     }
 
-    private fun sectionLabel(text: String): TextView = textView(text, 13f, R.color.dim).apply {
+    private fun sectionLabel(text: String): TextView = textView(text, 14f, R.color.dim, bold = true).apply {
         setPadding(0, dp(2), 0, dp(4))
     }
 
@@ -523,29 +600,34 @@ class MainActivity : AppCompatActivity() {
         text = label
         isAllCaps = false
         stateListAnimator = null
-        textSize = 14f
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        maxLines = 1
+        ellipsize = null
+        isSingleLine = true
         minimumHeight = 0
-        minHeight = 0
-        setPadding(dp(6), dp(10), dp(6), dp(10))
+        minHeight = dp(48)
+        setPadding(dp(4), dp(10), dp(4), dp(10))
     }
 
     private fun turnButton(): Button = Button(this).apply {
         isAllCaps = false
         stateListAnimator = null
-        textSize = 15f
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
         minimumHeight = 0
         minHeight = 0
-        setPadding(dp(6), dp(8), dp(6), dp(8))
+        setPadding(dp(4), dp(8), dp(4), dp(8))
     }
 
     private fun replyButton(): Button = Button(this).apply {
         isAllCaps = false
         stateListAnimator = null
-        textSize = 13f
+        textSize = 15f
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
         minimumHeight = 0
-        minHeight = 0
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        minHeight = dp(48)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
         background = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
             setColor(col(R.color.surface_2))
@@ -607,7 +689,7 @@ class MainActivity : AppCompatActivity() {
         val now = System.currentTimeMillis()
         val targetLang = prefs.targetLang
 
-        tvStatus.text = UiPolicy.headerStatus(rt.sessionActive, prefs.glassesLinkOn, rt.linkClientCount(), rt.turnMachine.turn)
+        tvStatus.text = UiPolicy.headerStatus(rt.sessionActive, prefs.glassesLinkOn, rt.linkClientCount(), rt.turnMachine.turn, rt.glassesBatteryFresh(now))
         tvStatus.setTextColor(col(if (rt.sessionActive) R.color.primary else R.color.dim))
 
         for ((code, b) in langButtons) styleChip(b, code == targetLang)
@@ -647,12 +729,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             val mine = r.direction == Direction.KO_TO_TARGET
             val engineLabel = when (r.engine) {
-                TranslationResult.ENGINE_MLKIT -> "오프라인 ML Kit"
-                "gemini" -> GeminiModelLabel.of(r.model)
+                TranslationResult.ENGINE_MLKIT -> "인터넷 없이 번역"
+                "gemini" -> "온라인 번역"
                 else -> r.engine
             }
             tvBadge.text = (if (mine) "내 말 → ${UiPolicy.langLabel(targetLang)}" else "상대 말 → 한국어") + " · $engineLabel" +
-                if (r.engine == TranslationResult.ENGINE_MLKIT) " · 문맥 없음" else ""
+                if (r.engine == TranslationResult.ENGINE_MLKIT) " · 앞 대화를 참고하지 못했어요" else ""
             tvMainResult.setTextColor(col(R.color.text))
             tvMainResult.text = if (mine) {
                 if (r.pronunciationHangul.isNotBlank()) r.pronunciationHangul else r.targetText
@@ -703,38 +785,78 @@ class MainActivity : AppCompatActivity() {
         } else {
             "직접 입력 — 상대 말 (${UiPolicy.langLabel(targetLang)} → 한국어)"
         }
-        tvStrip.text = rt.stripText.takeIf { it.isNotBlank() }?.let { "핵심: $it" } ?: ""
+        tvStrip.text = rt.stripText.takeIf { it.isNotBlank() }?.let { "꼭 기억할 숫자: $it" } ?: ""
         tvNotice.text = when {
             rt.lastError.isNotBlank() -> "⚠ ${rt.lastError}"
             rt.notice.isNotBlank() -> "ℹ ${rt.notice}"
-            rt.pendingReplies != null -> "💬 답장 제안 2개 — 안경 1탭 또는 위 버튼으로 골라 바로 읽어 보세요"
-            rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼습니다 — 안경 1탭 또는 '상대 말하기'로 재개"
+            rt.pendingReplies != null -> "💬 답장 제안 ${replyOpts.size}개 — 안경 또는 위 버튼으로 골라 바로 읽어 보세요"
+            rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼습니다 — 안경 1탭 또는 '외국어 듣기'로 재개"
             else -> ""
         }
         tvNotice.visibility = if (tvNotice.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        // v1.2 P0-11: 오류 원터치 복구 버튼
+        btnRetry.visibility = if (rt.lastError.isNotBlank() && !rt.lastError.contains("권한")) View.VISIBLE else View.GONE
+        btnOpenSettings.visibility = if (rt.lastError.contains("권한")) View.VISIBLE else View.GONE
+        btnReplay.visibility = if (r != null && prefs.ttsOn) View.VISIBLE else View.GONE
 
-        tvUsage.text = rt.usageTracker.badgeText(now, prefs.modelId) + " · ${GeminiModelLabel.of(prefs.modelId)}"
+        tvUsage.text = rt.usageTracker.badgeText(now, prefs.modelId)
         val warn = rt.usageTracker.warningText(now, prefs.modelId)
         tvUsageWarn.text = warn.ifBlank { UsageMeter.resetNote() }
+        // v1.2 P1-04: 통역 중·보여주기 카드 동안 화면 꺼짐 방지
+        if (rt.sessionActive || partnerDialog?.isShowing == true) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     // ── ⚙️ 설정 드롭다운 ─────────────────────────────────────────────
 
-    /** 🌐 더보기 — v1.1 여행 언어 전체 목록에서 고른다 */
+    /** 🌐 더보기 — v1.2 #1: 14개 언어를 2열 그리드(각 56dp)로 고른다 */
     private fun showLanguageDialog() {
         val codes = Prefs.SUPPORTED_TARGET_LANGS
-        val labels = codes.map { UiPolicy.langLabel(it) + " (" + UiPolicy.langChipText(it) + ")" }.toTypedArray()
-        val current = codes.indexOf(TranslatorRuntime.prefs.targetLang)
-        AlertDialog.Builder(this)
+        val current = TranslatorRuntime.prefs.targetLang
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
             .setTitle("언어 선택")
-            .setSingleChoiceItems(labels, current) { dialog, which ->
-                TranslatorRuntime.prefs.targetLang = codes[which]
-                TranslatorRuntime.onTargetLangChanged()
-                dialog.dismiss()
-                refreshUi()
+            .setView(container)
+            .setNegativeButton("닫기", null)
+            .create()
+        var row: LinearLayout? = null
+        codes.forEachIndexed { i, code ->
+            if (i % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                container.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
             }
-            .setNegativeButton("취소", null)
-            .show()
+            val b = Button(this).apply {
+                text = "${UiPolicy.langChipText(code)} ${UiPolicy.langLabel(code)}"
+                isAllCaps = false
+                stateListAnimator = null
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 2
+                minimumHeight = 0
+                minHeight = dp(56)
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                styleChip(this, code == current)
+                setOnClickListener {
+                    TranslatorRuntime.prefs.targetLang = code
+                    TranslatorRuntime.onTargetLangChanged()
+                    dialog.dismiss()
+                    refreshUi()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            if (i % 2 == 0) lp.marginEnd = dp(4) else lp.marginStart = dp(4)
+            row?.addView(b, lp)
+        }
+        dialog.show()
     }
 
     private fun showSettingsPopup() {
@@ -765,14 +887,23 @@ class MainActivity : AppCompatActivity() {
     // ── 첫 실행 3고지 다이얼로그 ─────────────────────────────────────
 
     private fun showOnboardingDialog() {
-        val message = UiPolicy.ONBOARDING_NOTICES.joinToString("\n\n")
         AlertDialog.Builder(this)
             .setTitle(UiPolicy.ONBOARDING_TITLE)
-            .setMessage(message + "\n\n" + UiPolicy.benchmarkNote())
+            .setMessage(UiPolicy.ONBOARDING_SUMMARY)
             .setPositiveButton(UiPolicy.ONBOARDING_ACCEPT) { _, _ ->
                 TranslatorRuntime.prefs.onboardingAccepted = true
             }
+            .setNeutralButton("자세히 보기") { _, _ -> showFullNoticesDialog() }
             .setNegativeButton(UiPolicy.ONBOARDING_LATER, null)
+            .show()
+    }
+
+    private fun showFullNoticesDialog() {
+        val message = UiPolicy.ONBOARDING_NOTICES.joinToString("\n\n")
+        AlertDialog.Builder(this)
+            .setTitle(UiPolicy.ONBOARDING_TITLE)
+            .setMessage(message)
+            .setPositiveButton("확인", null)
             .show()
     }
 
@@ -797,7 +928,7 @@ class MainActivity : AppCompatActivity() {
             setLineSpacing(0f, 1.15f)
         }
         container.addView(tvForeign, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.2f))
-        val tvPartnerKo = textView(korean, 20f, R.color.dim).apply {
+        val tvPartnerKo = textView(korean, 24f, R.color.text, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
         }
@@ -839,8 +970,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         TranslatorRuntime.addListener(liveListener)
-        dialog.setOnDismissListener { TranslatorRuntime.removeListener(liveListener) }
+        dialog.setOnDismissListener { TranslatorRuntime.removeListener(liveListener); refreshUi() }
         dialog.show()
+        // v1.2 P1-04: 보여주기 카드 동안 화면 꺼짐 방지
+        try { dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } catch (_: Exception) {}
     }
 }
 

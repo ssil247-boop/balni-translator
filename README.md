@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 14개 언어 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 2 / versionName 1.1)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 2 / versionName 1.1)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 3 / versionName 1.2)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 3 / versionName 1.2)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29` · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.2 (versionCode 3)**: 상단 우측 배터리 % 상시 · 추천 답변 3단×2건 레이아웃 · HUD 터치 복구(P0-04) · 첫 설치 연결 복구(P0-05) · 언어칩 4개+14개 그리드 · 가독성 상향 · 3초 자동 이어듣기 · 블루투스 이어폰 TTS · 사용량(추정치) · 읽기 잠금 최대 12초. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.1 (versionCode 2)**: 2지선다 답장 제안(안경 25px×2행 한글 발음 · 1탭 pick) · 톤·관계 프로필/용어집 · 적응형 VAD · 통화/단위 파서 · SAFETY 차단 · 프라이버시 초기화 · 세션 기록 SRT/VTT/CSV · HUD 겹침 0px. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 
 ---
@@ -34,8 +35,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.1.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 2 · versionName 1.1 |
-| `BalniTranslator-Glasses-v1.1.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 2 · versionName 1.1 |
+| `BalniTranslator-Phone-v1.2.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 3 · versionName 1.2 |
+| `BalniTranslator-Glasses-v1.2.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 3 · versionName 1.2 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 

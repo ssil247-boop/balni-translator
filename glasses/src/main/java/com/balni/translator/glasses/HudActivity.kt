@@ -48,6 +48,7 @@ class HudActivity : AppCompatActivity() {
         private const val CLOSING_MS = 1_500L
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val STATUS_SHOW_MS = 8_000L
+        private const val BATTERY_STALE_MS = 300_000L
     }
 
     private lateinit var hudView: HudView
@@ -61,6 +62,18 @@ class HudActivity : AppCompatActivity() {
     private var lastLongPressAt = 0L
     private var exitConfirmAt = 0L
     private var lowBatteryWarned = false
+    private var batteryAtElapsed = 0L
+    private var lastSentBattery = -1
+    private val batteryStaleCheck = object : Runnable {
+        override fun run() {
+            // v1.2: 5분 넘게 배터리 보고가 없으면 `--%` 로 표시한다
+            if (batteryAtElapsed > 0L && SystemClock.elapsedRealtime() - batteryAtElapsed > BATTERY_STALE_MS) {
+                batteryAtElapsed = 0L
+                hudView.state = hudView.state.withBattery(-1)
+            }
+            handler.postDelayed(this, 30_000L)
+        }
+    }
     private val exitConfirmReset = Runnable {
         if (SystemClock.elapsedRealtime() - exitConfirmAt >= 2_400L) {
             hudView.state = hudView.state.copy(notice = "")
@@ -88,7 +101,9 @@ class HudActivity : AppCompatActivity() {
                 val scale = intent.getIntExtra("scale", 100)
                 if (level >= 0 && scale > 0) {
                     val pct = (level * 100 / scale).coerceIn(0, 100)
+                    batteryAtElapsed = SystemClock.elapsedRealtime()
                     hudView.state = hudView.state.withBattery(pct)
+                    sendBatteryThrottled(pct)
                     // v1.1: 저전력(≤15%) 경고 + 자동 절전(낮은 밝기)
                     if (pct <= 15) {
                         if (!lowBatteryWarned) {
@@ -100,6 +115,10 @@ class HudActivity : AppCompatActivity() {
                         } catch (_: Exception) {}
                     } else {
                         lowBatteryWarned = false
+                        // v1.2 P2-12: 배터리 회복 시 화면 밝기를 원래대로 돌린다
+                        try {
+                            window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+                        } catch (_: Exception) {}
                     }
                 }
             }
@@ -164,7 +183,12 @@ class HudActivity : AppCompatActivity() {
             onConnection = { connected ->
                 runOnUiThread {
                     hudView.state = hudView.state.copy(btConnected = connected)
-                    if (!connected) micRecorder.stop()
+                    if (!connected) {
+                        micRecorder.stop()
+                    } else {
+                        val pct = hudView.state.batteryPercent
+                        if (pct in 0..100) sendBatteryThrottled(pct, force = true)
+                    }
                 }
             },
             onClear = {
@@ -209,8 +233,19 @@ class HudActivity : AppCompatActivity() {
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }
         sendStickyBattery()
+        handler.postDelayed(batteryStaleCheck, 30_000L)
         requestPermissions()
         btClient.start()
+    }
+
+    /** v1.2: 안경 배터리 % 를 폰 상태줄에도 보이게 보고한다 */
+    private fun sendBatteryThrottled(pct: Int, force: Boolean = false) {
+        if (pct !in 0..100) return
+        if (!force && pct == lastSentBattery) return
+        lastSentBattery = pct
+        try {
+            if (btClient.isConnected()) btClient.sendBattery(pct)
+        } catch (_: Exception) {}
     }
 
     private fun sendStickyBattery() {
@@ -218,7 +253,11 @@ class HudActivity : AppCompatActivity() {
             val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level = intent?.getIntExtra("level", -1) ?: -1
             val scale = intent?.getIntExtra("scale", 100) ?: 100
-            if (level >= 0 && scale > 0) hudView.state = hudView.state.withBattery((level * 100 / scale).coerceIn(0, 100))
+            if (level >= 0 && scale > 0) {
+                val pct = (level * 100 / scale).coerceIn(0, 100)
+                batteryAtElapsed = SystemClock.elapsedRealtime()
+                hudView.state = hudView.state.withBattery(pct)
+            }
         } catch (_: Exception) {
         }
     }

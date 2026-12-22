@@ -116,7 +116,10 @@ class V11PhoneAuditTest {
 
     @Test fun `재연결 replay 중복 제거 · 톤 · 2지선다 · 세션 기록 내보내기 · FLAG_SECURE`() {
         val link = phoneSrc("GlassesLink.kt")
-        assertTrue(link.contains("replayJson?.let { sendTo(writer, it); replayJson = null }"))
+        // v1.2 P1-09: 접속 직후 replayJson 을 보내지 않고 hello 한 경로로만 다시 보낸다
+        assertFalse(link.contains("replayJson?.let { sendTo(writer, it); replayJson = null }"))
+        assertTrue(link.contains("readLoop(session)"))
+        assertTrue(link.contains("var replayJson: String? = null"))
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("link.replayJson = null"))
         assertTrue(rt.contains("TurnEvent.REPLY_WAIT_OPEN"))
