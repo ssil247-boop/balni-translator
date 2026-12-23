@@ -138,26 +138,23 @@ class HudActivity : AppCompatActivity() {
                 hudView.state = state.withNotice("🔒 터치 잠금 — 길게 두 번으로 해제")
             } else {
                 val replyCount = state.replyOptions().size
-                if (replyCount > 0) {
-                    // 2지선다 답장 제안 — 1탭=선택(pick), 다음 탭은 다음 번호로 순환
+                if (replyCount > 0 && state.replyPicked() < 0) {
+                    // 추천 답변/[직접 말하기] — 1탭 = 선택(pick), 다음 탭은 다음 번호로 순환
                     val pick = state.replySelected.coerceIn(0, replyCount - 1)
                     btClient.sendTap(TapMessage.KIND_PICK, pick)
                     hudView.state = state.withReplySelected((pick + 1) % replyCount)
                 } else {
-                    // 여러 페이지면 다음 페이지 우선(잠긴 2페이지 내 말 포함), 그 다음 잠금 재개·스트립 확인 — 폰이 최종 판단
                     val sub = state.subtitle
-                    val kind = when {
-                        sub != null && sub.pages > 1 && sub.page < sub.pages -> TapMessage.KIND_NEXT
-                        sub?.mode == HudMode.MY_PRON && state.status?.locked == true -> TapMessage.KIND_RESUME
-                        state.stripForHud().isNotBlank() -> TapMessage.KIND_CONFIRM
-                        else -> TapMessage.KIND_RESUME
+                    if (sub != null && sub.pages > 1 && sub.page < sub.pages) {
+                        // 여러 페이지면 다음 페이지 우선
+                        btClient.sendTap(TapMessage.KIND_NEXT)
+                    } else if (state.status?.locked == true) {
+                        // 읽기 잠금·TTS 잠금 — 1탭 = 재개(잠금 해제)
+                        btClient.sendTap(TapMessage.KIND_RESUME)
+                    } else {
+                        // v1.3 #4: 일반 번역 중 안경테 1탭 = 나 ↔ 상대 즉시 수동 전환
+                        btClient.sendTap(TapMessage.KIND_TOGGLE)
                     }
-                    if (kind == TapMessage.KIND_CONFIRM) {
-                        hudView.state = hudView.state.confirmStrip()
-                        handler.removeCallbacks(clearStatusRunnable)
-                        handler.postDelayed(clearSubtitleRunnable, 4_000L)
-                    }
-                    btClient.sendTap(kind)
                 }
             }
         }
@@ -171,7 +168,14 @@ class HudActivity : AppCompatActivity() {
                 if (locked) hudView.state = hudView.state.withNotice("🔒 터치 잠금 켜짐 — 길게 두 번으로 해제")
             } else {
                 lastLongPressAt = now
-                if (!hudView.state.touchLocked) btClient.sendLongPress()
+                if (!hudView.state.touchLocked) {
+                    if (hudView.state.replyOptions().isNotEmpty() && hudView.state.replyPicked() < 0) {
+                        // v1.3 #4: 답장 표시 중 길게 누르기 = 내 턴(직접 말하기)으로 즉시 전환
+                        btClient.sendTap(TapMessage.KIND_ME)
+                    } else {
+                        btClient.sendLongPress()
+                    }
+                }
             }
         }
         hudView.onDoubleTap = { requestExit() }

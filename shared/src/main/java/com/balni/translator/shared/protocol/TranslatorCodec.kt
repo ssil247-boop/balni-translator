@@ -53,6 +53,10 @@ object Protocol {
     const val REPLY_PRON = "pron"
     const val REPLY_MEANING = "meaning"
     const val REPLY_SELECTED = "sel"
+    /** v1.3: 항목 종류 — `reply`(추천 답변) / `custom`([직접 말하기]) */
+    const val REPLY_KIND = "kind"
+    /** v1.3: 선택 완료 표시 인덱스 (-1 = 없음) — 안경 `✓ 선택 완료`/`✓ 완료` 강조 */
+    const val REPLY_PICKED = "picked"
     const val TONE = "tone"
     const val NIGHT = "night"
     const val AUTO_CONTINUE = "ac"
@@ -118,7 +122,8 @@ data class SubtitleMessage(
     val original: String = "",
     val pronunciation: String = "",
     val badge: String = "",
-    val fontSize: String = "medium",
+    /** v1.3: `auto`(탄력 기본) / `small` 24px·4줄 / `medium` 30px·3줄 / `large` 36px·2줄 */
+    val fontSize: String = "auto",
     val maxLines: Int = 3,
     val durationMs: Long = 8000L,
     /** 하단 고정 스트립 — 숫자·금액·시간·게이트 (확인 전까지 사라지지 않는다) */
@@ -155,13 +160,19 @@ data class StatusMessage(
     val earbudTts: Boolean = false
 )
 
-/** 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) / `pick`(답장 제안 선택) */
+/**
+ * 안경 → 폰: 안경 터치 동작 — `resume`(읽기 잠금 해제·재개) / `next`(다음 페이지) / `confirm`(키 스트립 확인) /
+ * `pick`(답장 제안 선택) / `toggle`(v1.3: 일반 번역 중 1탭 = 나 ↔ 상대 즉시 전환) / `me`(v1.3: 답장 표시 중 길게 = 내 턴 직접 말하기)
+ */
 data class TapMessage(val kind: String = TapMessage.KIND_RESUME, val index: Int = -1) {
     companion object {
         const val KIND_RESUME = "resume"
         const val KIND_NEXT = "next"
         const val KIND_CONFIRM = "confirm"
         const val KIND_PICK = "pick"
+        const val KIND_TOGGLE = "toggle"
+        const val KIND_ME = "me"
+        const val KIND_OTHER = "other"
     }
 }
 
@@ -169,17 +180,31 @@ data class TapMessage(val kind: String = TapMessage.KIND_RESUME, val index: Int 
 data class ReplyOption(
     val text: String = "",
     val pronunciation: String = "",
-    val meaningKo: String = ""
-)
+    val meaningKo: String = "",
+    /** v1.3: `reply`(추천 답변) / `custom`([직접 말하기]) */
+    val kind: String = KIND_REPLY
+) {
+    val isCustom: Boolean get() = kind == KIND_CUSTOM
+    companion object {
+        const val KIND_REPLY = "reply"
+        const val KIND_CUSTOM = "custom"
+    }
+}
 
-/** 폰 → 안경: 2지선다 답장 제안 메시지 (`{"t":"reply"}`) — 최대 2개 */
+/** 폰 → 안경: 답장 제안 메시지 (`{"t":"reply"}`) — 추천 답변 최대 2개 + v1.3 `[직접 말하기]` 1개 */
 data class ReplyMessage(
     val id: String = "",
     val options: List<ReplyOption> = emptyList(),
     val selected: Int = 0,
     val turn: String = "other",
-    val sentAtMillis: Long = 0L
-)
+    val sentAtMillis: Long = 0L,
+    /** v1.3: 선택 완료된 항목 인덱스 (-1 = 없음). 안경에서 `✓ 선택 완료`/`✓ 완료` 로 강조 */
+    val picked: Int = -1
+) {
+    val maxOptions: Int get() = 3
+    val customOption: ReplyOption? get() = options.firstOrNull { it.isCustom }
+    val recommendedOptions: List<ReplyOption> get() = options.filter { !it.isCustom }.take(2)
+}
 
 data class GlassesVersion(val versionCode: Int = 0, val versionName: String = "")
 
@@ -246,7 +271,7 @@ object TranslatorCodec {
             original = map.str(Protocol.ORIG),
             pronunciation = map.str(Protocol.PRON),
             badge = map.str(Protocol.BADGE),
-            fontSize = map.str(Protocol.FONT_SIZE).ifBlank { "medium" },
+            fontSize = map.str(Protocol.FONT_SIZE).ifBlank { "auto" },
             maxLines = map.num(Protocol.MAX_LINES).toInt().takeIf { it in 1..4 } ?: 3,
             durationMs = map.num(Protocol.DURATION).toLong().takeIf { it > 0 } ?: 8000L,
             strip = map.str(Protocol.STRIP),
@@ -341,18 +366,21 @@ object TranslatorCodec {
     // ── 2지선다 답장 제안 ────────────────────────────────────────────
 
     fun encodeReply(m: ReplyMessage): String {
-        val sb = StringBuilder(512)
+        val sb = StringBuilder(768)
         sb.append('{').append(q(Protocol.TYPE)).append(':').append(q(Protocol.MessageType.REPLY)).append(',')
         sb.append(q(Protocol.ID)).append(':').append(q(m.id)).append(',')
         sb.append(q(Protocol.REPLY_SELECTED)).append(':').append(m.selected).append(',')
+        if (m.picked >= 0) sb.append(q(Protocol.REPLY_PICKED)).append(':').append(m.picked).append(',')
         sb.append(q(Protocol.TURN)).append(':').append(q(m.turn)).append(',')
         sb.append(q(Protocol.SENT_AT)).append(':').append(m.sentAtMillis).append(',')
         sb.append(q(Protocol.REPLY_OPTIONS)).append(":[")
-        for ((i, o) in m.options.take(2).withIndex()) {
+        for ((i, o) in m.options.take(3).withIndex()) {
             if (i > 0) sb.append(',')
             sb.append('{').append(q(Protocol.REPLY_TEXT)).append(':').append(q(o.text)).append(',')
             sb.append(q(Protocol.REPLY_PRON)).append(':').append(q(o.pronunciation)).append(',')
-            sb.append(q(Protocol.REPLY_MEANING)).append(':').append(q(o.meaningKo)).append('}')
+            sb.append(q(Protocol.REPLY_MEANING)).append(':').append(q(o.meaningKo))
+            if (o.isCustom) sb.append(',').append(q(Protocol.REPLY_KIND)).append(':').append(q(ReplyOption.KIND_CUSTOM))
+            sb.append('}')
         }
         sb.append("]}")
         return sb.toString()
@@ -368,8 +396,9 @@ object TranslatorCodec {
             val pron = (m[Protocol.REPLY_PRON] as? String).orEmpty().trim()
             val meaning = (m[Protocol.REPLY_MEANING] as? String).orEmpty().trim()
             if (text.isBlank() && pron.isBlank()) continue
-            opts.add(ReplyOption(text, pron, meaning))
-            if (opts.size == 2) break
+            val kind = ((m[Protocol.REPLY_KIND] as? String).orEmpty()).ifBlank { ReplyOption.KIND_REPLY }
+            opts.add(ReplyOption(text, pron, meaning, kind))
+            if (opts.size == 3) break
         }
         if (opts.isEmpty()) return null
         return ReplyMessage(
@@ -377,7 +406,8 @@ object TranslatorCodec {
             options = opts,
             selected = map.num(Protocol.REPLY_SELECTED).toInt().coerceIn(0, opts.size - 1),
             turn = map.str(Protocol.TURN).ifBlank { "other" },
-            sentAtMillis = map.num(Protocol.SENT_AT).toLong()
+            sentAtMillis = map.num(Protocol.SENT_AT).toLong(),
+            picked = if (map.containsKey(Protocol.REPLY_PICKED)) map.num(Protocol.REPLY_PICKED).toInt().coerceIn(0, opts.size - 1) else -1
         )
     }
 

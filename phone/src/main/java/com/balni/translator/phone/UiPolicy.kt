@@ -14,6 +14,7 @@ import com.balni.translator.shared.engine.TonePolicy
 object UiPolicy {
 
     const val PANEL_CAPTION = "caption"
+    const val PANEL_PHRASES = "phrases"
     const val PANEL_API = "api"
     const val PANEL_UPDATE = "update"
     const val PANEL_SUPPORT = "support"
@@ -27,13 +28,14 @@ object UiPolicy {
 
     val MENU: List<MenuRow> = listOf(
         MenuRow(PANEL_CAPTION, "⚙️", "통역 설정"),
+        MenuRow(PANEL_PHRASES, "⭐", "자주 쓰는 문장"),
         MenuRow(PANEL_API, "🔑", "API 입력"),
         MenuRow(PANEL_UPDATE, "🔄", "펌업 (업데이트)"),
         MenuRow(PANEL_SUPPORT, "☕", "후원하기")
     )
 
     val MENU_ORDER: List<String> = MENU.map { it.panel }
-    val POPUP_ROW_IDS: List<String> = listOf("menuCaption", "menuApi", "menuUpdate", "menuSupport")
+    val POPUP_ROW_IDS: List<String> = listOf("menuCaption", "menuPhrases", "menuApi", "menuUpdate", "menuSupport")
 
     const val POPUP_WIDTH_DP = 240
     const val POPUP_ROW_HEIGHT_DP = 50
@@ -155,12 +157,24 @@ object UiPolicy {
     const val ONBOARDING_LATER = "나중에 (⚙️ 안내에서 다시 보기)"
     const val ONBOARDING_ACCEPT = "확인 — 동의하고 시작"
 
+    /** v1.3: 안경 글자 크기 설정 칩 라벨 — 자동(탄력) · 작게 24px·4줄 · 보통 30px·3줄 · 크게 36px·2줄 */
+    fun fontChipLabel(key: String): String = when (key) {
+        "small" -> "작게 24px·4줄"
+        "medium" -> "보통 30px·3줄"
+        "large" -> "크게 36px·2줄"
+        else -> "자동"
+    }
+
+    /** v1.3: 답장 음성 선택 안내 */
+    fun voiceReplyNote(): String =
+        "답장이 뜨면 안경의 한글 발음이나 1번·2번을 소리내어 말해 골라도 됩니다. 원하는 답이 없으면 그냥 한국어로 답을 말해 보세요 — 세 번째 [직접 말하기] 칸에 번역이 떠오르고, 그 한글 발음을 읽으면 완료됩니다."
+
     /** 설정 화면 안내 문구 */
     fun privacyNote(): String =
         "대화 원문·음성은 저장하지 않습니다. 최근 번역 1건과 사용량 합계(횟수·토큰)만 이 기기에 남고, 통역을 끝내면 최근 번역과 문맥을 바로 지웁니다. 세션 대화 기록은 직접 켰을 때만 저장되며 로그에 원문·키를 남기지 않습니다."
 
     fun hudNote(): String =
-        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음 30px 3줄(긴급 24px 3줄), 상대 말 아래 추천 답변 2건(외국어 원문→한글 발음→해석), 상단 우측 배터리 %, 아래 스트립에 숫자·금액·시간·게이트와 상태."
+        "안경 480×640 · #00FF66 녹색: 위쪽에 한국어 번역/한글 발음(자동 30px 3줄 · 작게 24px 4줄 · 보통 30px 3줄 · 크게 36px 2줄), 상대 말 아래 추천 답변 2건(외국어 원문→한글 발음→해석)과 [직접 말하기] 칸, 상단 우측 배터리 %, 아래 스트립에 숫자·금액·시간·게이트와 상태."
 
     /** 🔄 펌업 화면의 자동 펌업 스위치 안내 */
     fun autoPushNote(on: Boolean): String = if (on) {

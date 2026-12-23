@@ -51,9 +51,19 @@ class PhonePolicyTest {
         assertEquals("vi", Prefs.normalizeTargetLang("VI"))
         assertEquals("en", Prefs.normalizeTargetLang("xx"))
         assertEquals("en", Prefs.normalizeTargetLang(null))
+        // v1.3 ⑧: 자동(기본) · 작게 · 보통 · 크게
         assertEquals("small", Prefs.normalizeFontSizeKey("small"))
-        assertEquals("medium", Prefs.normalizeFontSizeKey("huge"))
-        assertEquals("medium", Prefs.normalizeFontSizeKey(null))
+        assertEquals("medium", Prefs.normalizeFontSizeKey("medium"))
+        assertEquals("large", Prefs.normalizeFontSizeKey("large"))
+        assertEquals("auto", Prefs.normalizeFontSizeKey("auto"))
+        assertEquals("auto", Prefs.normalizeFontSizeKey("huge"))
+        assertEquals("auto", Prefs.normalizeFontSizeKey(null))
+        assertEquals(4, Prefs.linesForFontKey("small"))
+        assertEquals(3, Prefs.linesForFontKey("medium"))
+        assertEquals(2, Prefs.linesForFontKey("large"))
+        assertEquals(3, Prefs.linesForFontKey("auto"))
+        assertEquals(24f, Prefs.wrapFontPx("small", false), 0.001f)
+        assertEquals(36f, Prefs.wrapFontPx("large", false), 0.001f)
     }
 
     @Test fun `Prefs 소스 - 복원 대상 필드가 모두 SharedPreferences 에 저장된다`() {
@@ -175,14 +185,21 @@ class PhonePolicyTest {
         assertTrue(DonationPolicy.confirmMessage(1000).contains("1,000원"))
     }
 
-    @Test fun `UI 정책 - ⚙ 드롭다운 4줄과 심플 메인 문구`() {
-        assertEquals(4, UiPolicy.MENU.size)
-        assertEquals(listOf(UiPolicy.PANEL_CAPTION, UiPolicy.PANEL_API, UiPolicy.PANEL_UPDATE, UiPolicy.PANEL_SUPPORT), UiPolicy.MENU_ORDER)
-        assertEquals(4, UiPolicy.POPUP_ROW_IDS.size)
+    @Test fun `UI 정책 - ⚙ 드롭다운 5줄과 심플 메인 문구`() {
+        // v1.3 ⑥: ⭐ 자주 쓰는 문장 패널 추가
+        assertEquals(5, UiPolicy.MENU.size)
+        assertEquals(listOf(UiPolicy.PANEL_CAPTION, UiPolicy.PANEL_PHRASES, UiPolicy.PANEL_API, UiPolicy.PANEL_UPDATE, UiPolicy.PANEL_SUPPORT), UiPolicy.MENU_ORDER)
+        assertEquals(5, UiPolicy.POPUP_ROW_IDS.size)
         assertEquals("⚙️ 통역 설정", UiPolicy.menuRow(UiPolicy.PANEL_CAPTION)!!.text)
+        assertEquals("⭐ 자주 쓰는 문장", UiPolicy.menuRow(UiPolicy.PANEL_PHRASES)!!.text)
         assertEquals("🔑 API 입력", UiPolicy.menuRow(UiPolicy.PANEL_API)!!.text)
         assertEquals("🔄 펌업 (업데이트)", UiPolicy.menuRow(UiPolicy.PANEL_UPDATE)!!.text)
         assertEquals("☕ 후원하기", UiPolicy.menuRow(UiPolicy.PANEL_SUPPORT)!!.text)
+        assertEquals("자동", UiPolicy.fontChipLabel("auto"))
+        assertEquals("작게 24px·4줄", UiPolicy.fontChipLabel("small"))
+        assertEquals("보통 30px·3줄", UiPolicy.fontChipLabel("medium"))
+        assertEquals("크게 36px·2줄", UiPolicy.fontChipLabel("large"))
+        assertTrue(UiPolicy.voiceReplyNote().contains("직접 말하기"))
         assertEquals(3, UiPolicy.ONBOARDING_NOTICES.size)
         assertTrue(UiPolicy.ONBOARDING_NOTICES[0].contains("Google") && UiPolicy.ONBOARDING_NOTICES[0].contains("미국"))
         assertTrue(UiPolicy.ONBOARDING_NOTICES[1].contains("학습"))
@@ -203,7 +220,7 @@ class PhonePolicyTest {
         assertTrue(UiPolicy.partnerCardNote().contains("180°"))
         assertEquals(240, UiPolicy.POPUP_WIDTH_DP)
         assertEquals(-100, UiPolicy.popupXOffset(40, 140))
-        assertEquals(4, UiPolicy.POPUP_ROW_COUNT)
+        assertEquals(5, UiPolicy.POPUP_ROW_COUNT)
     }
 
     @Test fun `EdgeInsetPolicy - 상태바·내비바·키보드 중 큰 쪽`() {

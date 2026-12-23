@@ -33,6 +33,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.balni.translator.shared.engine.Direction
+import com.balni.translator.shared.protocol.ReplyOption
 import com.balni.translator.shared.engine.TranslationResult
 import com.balni.translator.shared.usage.UsageMeter
 import java.util.Locale
@@ -78,6 +79,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRetry: Button
     private lateinit var btnOpenSettings: Button
     private lateinit var btnReplay: Button
+    private lateinit var btnSaveFav: Button
+    private lateinit var scrollView: ScrollView
+    private lateinit var cardSummary: LinearLayout
+    private lateinit var tvSummary: TextView
+    private lateinit var btnSummaryAgain: Button
+    private lateinit var btnSummaryClear: Button
+    private lateinit var tvFavTitle: TextView
+    private lateinit var favRow: LinearLayout
+    private var lastFavSig: String = ""
 
     private var popup: PopupWindow? = null
     private var partnerDialog: AlertDialog? = null
@@ -261,6 +271,7 @@ class MainActivity : AppCompatActivity() {
 
         // ② 내용 스크롤
         val scroll = ScrollView(this).apply { isFillViewport = true }
+        scrollView = scroll
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(16))
@@ -429,6 +440,32 @@ class MainActivity : AppCompatActivity() {
         card.addView(btnReplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
+        // v1.3 ⑥: 지금 결과를 자주 쓰는 문장으로 원탭 저장(로컬 · 0원)
+        btnSaveFav = Button(this).apply {
+            id = R.id.btnSaveFav
+            text = "★ 자주 쓰는 문장에 저장"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minimumHeight = 0
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener {
+                if (TranslatorRuntime.addFavoriteFromLast()) Toast.makeText(this@MainActivity, "자주 쓰는 문장에 저장했어요", Toast.LENGTH_SHORT).show()
+                refreshUi()
+            }
+        }
+        card.addView(btnSaveFav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
         tvStrip = textView("", 16f, R.color.hud_green, bold = true).apply {
             id = R.id.tvStrip
             setPadding(0, dp(8), 0, 0)
@@ -438,6 +475,14 @@ class MainActivity : AppCompatActivity() {
             id = R.id.tvReplies
             setPadding(0, dp(8), 0, 0)
             visibility = View.GONE
+            // v1.3: [직접 말하기] 카드일 때 이 줄을 탭하면 완료 처리(음성·안경 1탭과 같은 동작)
+            setOnClickListener {
+                val idx = TranslatorRuntime.pendingReplies?.options?.indexOfFirst { it.isCustom } ?: -1
+                if (idx >= 0) {
+                    TranslatorRuntime.pickReply(idx)
+                    refreshUi()
+                }
+            }
         }
         card.addView(tvReplies)
         btnReply1 = replyButton()
@@ -529,6 +574,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         inputRow.addView(etDirectInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // v1.3: 키보드가 올라오면 입력칸이 가려지지 않게 부드럽게 내려 준다
+        etDirectInput.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) root.postDelayed({ try { scrollView.smoothScrollTo(0, card.bottom) } catch (_: Exception) {} }, 220L)
+        }
         btnSendText = Button(this).apply {
             id = R.id.btnSendText
             text = "보내기"
@@ -558,6 +607,81 @@ class MainActivity : AppCompatActivity() {
         content.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(12)
         })
+
+        // v1.3 ⑦: 세션 대화 요약 카드 (요약을 만들었을 때만 보인다)
+        cardSummary = LinearLayout(this).apply {
+            id = R.id.cardSummary
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(col(R.color.surface))
+                setStroke(dp(1), col(R.color.divider))
+            }
+            visibility = View.GONE
+        }
+        cardSummary.addView(textView("📝 세션 요약", 16f, R.color.primary, bold = true))
+        tvSummary = textView("", 14.5f, R.color.text).apply {
+            id = R.id.tvSummary
+            setPadding(0, dp(8), 0, 0)
+            setLineSpacing(0f, 1.2f)
+        }
+        cardSummary.addView(tvSummary)
+        val summaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        btnSummaryAgain = Button(this).apply {
+            id = R.id.btnSummaryAgain
+            text = "다시 요약"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { TranslatorRuntime.generateSessionSummary(); refreshUi() }
+        }
+        btnSummaryClear = Button(this).apply {
+            id = R.id.btnSummaryClear
+            text = "요약 지우기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.divider))
+            }
+            setTextColor(col(R.color.dim))
+            setOnClickListener { TranslatorRuntime.clearSessionSummary(); refreshUi() }
+        }
+        summaryRow.addView(btnSummaryAgain, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        summaryRow.addView(btnSummaryClear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        cardSummary.addView(summaryRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        content.addView(cardSummary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+
+        // v1.3 ⑥: 자주 쓰는 문장 원탭 칸 (저장한 문장이 있을 때만, 최근 3건)
+        tvFavTitle = textView("⭐ 자주 쓰는 문장 — 탭 한 번으로 꺼내 쓰기", 14f, R.color.dim, bold = true).apply {
+            id = R.id.tvFavTitle
+            setPadding(0, dp(14), 0, dp(6))
+            visibility = View.GONE
+        }
+        content.addView(tvFavTitle)
+        favRow = LinearLayout(this).apply {
+            id = R.id.favRow
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
+        content.addView(favRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // ⑦ 상대에게 보여주기 카드
         btnPartnerCard = Button(this).apply {
@@ -757,25 +881,48 @@ class MainActivity : AppCompatActivity() {
             } else ""
             tvPron.visibility = if (tvPron.text.isNullOrBlank()) View.GONE else View.VISIBLE
         }
-        // 2지선다 답장 제안 — 상대 말 번역 뒤 2개(안경 1탭 = 선택, 폰 버튼 = 같은 동작)
-        val replyOpts = r?.takeIf { it.direction == Direction.TARGET_TO_KO }?.replySuggestions.orEmpty().take(2)
+        // 2지선다 답장 제안 — 상대 말 번역 뒤 2개(안경 1탭·발음 = 선택, 폰 버튼 = 같은 동작)
+        // v1.3: [직접 말하기] 가 붙으면 그것도 함께 보여 준다
+        val pendingOpts = rt.pendingReplies?.options.orEmpty()
+        val replyOpts: List<Any> = if (pendingOpts.isNotEmpty()) pendingOpts else r?.takeIf { it.direction == Direction.TARGET_TO_KO }?.replySuggestions.orEmpty().take(2)
         val replyButtons = listOf(btnReply1, btnReply2)
         if (replyOpts.isEmpty()) {
             tvReplies.visibility = View.GONE
             replyButtons.forEach { it.visibility = View.GONE }
         } else {
-            tvReplies.text = if (rt.pendingReplies != null) "💬 답장 제안 ${replyOpts.size}개 — 안경 1탭 또는 아래 선택" else "💬 답장 제안"
+            tvReplies.text = when {
+                rt.pendingReplies != null && rt.replyStage == ReplyVoiceStage.CUSTOM_READ -> "💬 직접 말한 답변 — 한글 발음을 읽거나 이 줄을 탭해 완료"
+                rt.pendingReplies != null -> "💬 답장 제안 ${replyOpts.size}개 — 1탭 또는 발음으로 고르세요"
+                else -> "💬 답장 제안"
+            }
             tvReplies.visibility = View.VISIBLE
             replyButtons.forEachIndexed { i, b ->
                 val opt = replyOpts.getOrNull(i)
                 if (opt == null) {
                     b.visibility = View.GONE
                 } else {
+                    val text = when (opt) {
+                        is ReplyOption -> opt.text.ifBlank { opt.pronunciation }
+                        is com.balni.translator.shared.engine.ReplySuggestion -> opt.text.ifBlank { opt.pronunciationHangul }
+                        else -> ""
+                    }
+                    val pron = when (opt) {
+                        is ReplyOption -> opt.pronunciation
+                        is com.balni.translator.shared.engine.ReplySuggestion -> opt.pronunciationHangul
+                        else -> ""
+                    }
+                    val meaning = when (opt) {
+                        is ReplyOption -> opt.meaningKo
+                        is com.balni.translator.shared.engine.ReplySuggestion -> opt.meaningKo
+                        else -> ""
+                    }
                     b.visibility = View.VISIBLE
+                    val picked = rt.pendingReplies?.picked == i
                     b.text = buildString {
-                        append("${i + 1}. ").append(opt.text.ifBlank { opt.pronunciationHangul })
-                        if (opt.pronunciationHangul.isNotBlank()) append("\n🔊 ").append(opt.pronunciationHangul)
-                        if (opt.meaningKo.isNotBlank()) append("  (").append(opt.meaningKo).append(")")
+                        if (picked) append("✓ ") else append("${i + 1}. ")
+                        append(text)
+                        if (pron.isNotBlank()) append("\n🔊 ").append(pron)
+                        if (meaning.isNotBlank()) append("  (").append(meaning).append(")")
                     }
                 }
             }
@@ -789,8 +936,9 @@ class MainActivity : AppCompatActivity() {
         tvNotice.text = when {
             rt.lastError.isNotBlank() -> "⚠ ${rt.lastError}"
             rt.notice.isNotBlank() -> "ℹ ${rt.notice}"
-            rt.pendingReplies != null -> "💬 답장 제안 ${replyOpts.size}개 — 안경 또는 위 버튼으로 골라 바로 읽어 보세요"
-            rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼습니다 — 안경 1탭 또는 '외국어 듣기'로 재개"
+            rt.pendingReplies != null && rt.replyStage == ReplyVoiceStage.CUSTOM_READ -> "💬 안경의 한글 발음을 소리내어 읽으면 완료돼요"
+            rt.pendingReplies != null -> "💬 답장을 발음해 고르거나, 없으면 한국어로 바로 답하세요"
+            rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼어요 — 1탭 또는 '우리말/외국어' 버튼으로 계속"
             else -> ""
         }
         tvNotice.visibility = if (tvNotice.text.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -798,6 +946,50 @@ class MainActivity : AppCompatActivity() {
         btnRetry.visibility = if (rt.lastError.isNotBlank() && !rt.lastError.contains("권한")) View.VISIBLE else View.GONE
         btnOpenSettings.visibility = if (rt.lastError.contains("권한")) View.VISIBLE else View.GONE
         btnReplay.visibility = if (r != null && prefs.ttsOn) View.VISIBLE else View.GONE
+        btnSaveFav.visibility = if (r != null) View.VISIBLE else View.GONE
+
+        // v1.3 ⑦: 세션 요약 카드
+        val summary = rt.sessionSummary
+        if (summary != null) {
+            cardSummary.visibility = View.VISIBLE
+            tvSummary.text = com.balni.translator.shared.session.SessionSummarizer.formatCard(summary)
+            btnSummaryAgain.text = if (rt.summaryBusy) "요약 중…" else "다시 요약"
+        } else {
+            cardSummary.visibility = View.GONE
+        }
+
+        // v1.3 ⑥: 자주 쓰는 문장 최근 3건 칸 — 목록이 바뀔 때만 다시 그린다
+        val favs = rt.favorites
+        val favSig = favs.joinToString("|") { it.id }
+        if (favSig != lastFavSig) {
+            lastFavSig = favSig
+            favRow.removeAllViews()
+            favs.take(3).forEachIndexed { i, phrase ->
+                val b = Button(this).apply {
+                    val label = phrase.koText.ifBlank { phrase.foreignText }
+                    text = if (label.length > 12) label.take(11) + "…" else label
+                    isAllCaps = false
+                    stateListAnimator = null
+                    textSize = 13.5f
+                    maxLines = 2
+                    minHeight = dp(48)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(col(R.color.surface_2))
+                        setStroke(dp(1), col(R.color.primary_dark))
+                    }
+                    setTextColor(col(R.color.primary))
+                    setOnClickListener { TranslatorRuntime.sendFavorite(phrase.id); refreshUi() }
+                }
+                favRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = if (i == 0) 0 else dp(6)
+                })
+            }
+        }
+        val hasFav = favs.isNotEmpty()
+        tvFavTitle.visibility = if (hasFav) View.VISIBLE else View.GONE
+        favRow.visibility = if (hasFav) View.VISIBLE else View.GONE
 
         tvUsage.text = rt.usageTracker.badgeText(now, prefs.modelId)
         val warn = rt.usageTracker.warningText(now, prefs.modelId)
@@ -867,7 +1059,7 @@ class MainActivity : AppCompatActivity() {
             elevation = dp(8).toFloat()
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         }
-        val ids = listOf(R.id.menuCaption, R.id.menuApi, R.id.menuUpdate, R.id.menuSupport)
+        val ids = listOf(R.id.menuCaption, R.id.menuPhrases, R.id.menuApi, R.id.menuUpdate, R.id.menuSupport)
         ids.forEachIndexed { i, id ->
             val row = view.findViewById<TextView>(id)
             val panel = UiPolicy.MENU_ORDER.getOrNull(i) ?: return@forEachIndexed

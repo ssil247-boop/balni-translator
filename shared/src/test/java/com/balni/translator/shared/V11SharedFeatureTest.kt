@@ -232,7 +232,8 @@ class V11SharedFeatureTest {
         m2.handle(TurnEvent.VAD_END)
         m2.handle(TurnEvent.RESULT_OTHER)
         assertEquals(TurnState.REPLY_WAIT, m2.handle(TurnEvent.REPLY_WAIT_OPEN).state)
-        assertFalse("답장 대기 중에는 마이크 닫힘", m2.micShouldBeOpen())
+        // v1.3 ①: 답장 대기 중에는 마이크를 열어 발음 매칭·한국어 직접 답변을 받는다
+        assertTrue("v1.3: REPLY_WAIT 에서도 마이크 열림", m2.micShouldBeOpen())
         val pick = m2.handle(TurnEvent.REPLY_PICK)
         assertEquals(TurnState.SHOW_MINE, pick.state)
         assertFalse(pick.micOpen)

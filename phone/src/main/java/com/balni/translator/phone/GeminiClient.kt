@@ -129,13 +129,56 @@ class GeminiClient(
         return CallResult(null, lastKind, GeminiSecurity.maskSecrets(lastMessage, key), lastCode)
     }
 
-    private fun post(url: String, body: ByteArray, headers: Map<String, String>): Pair<Int, String> {
+    /** v1.3 텍스트 1콜(세션 요약 등) — 같은 헤더·키 규칙·타임아웃으로 보내고 원문 텍스트를 돌려준다 */
+    data class RawResult(val ok: Boolean, val text: String = "", val errorKind: String? = null, val message: String = "", val httpCode: Int = 0)
+
+    fun callRaw(bodyJson: String, readTimeoutMs: Int = 15_000): RawResult {
+        val key = apiKey.trim()
+        if (key.isBlank()) return RawResult(false, errorKind = FallbackPolicy.KIND_NO_KEY, message = "API 키가 없습니다")
+        val model = GeminiModelPolicy.normalize(modelId)
+        val url = GeminiModelPolicy.endpoint(model)
+        try {
+            GeminiSecurity.assertSafeUrl(url, key)
+        } catch (e: Exception) {
+            return RawResult(false, errorKind = FallbackPolicy.KIND_BAD_REQUEST, message = e.message ?: "잘못된 엔드포인트")
+        }
+        var attempt = 0
+        var lastKind: String? = null
+        var lastMessage = ""
+        var lastCode = 0
+        while (attempt < BackoffPolicy.MAX_ATTEMPTS) {
+            try {
+                val (code, text) = post(url, bodyJson.toByteArray(Charsets.UTF_8), GeminiSecurity.headers(key), readTimeoutMs)
+                if (code in 200..299) return RawResult(true, text, httpCode = code)
+                lastCode = code
+                lastKind = when (code) {
+                    401, 403 -> FallbackPolicy.KIND_AUTH
+                    429 -> FallbackPolicy.KIND_RATE_LIMIT
+                    in 500..599 -> FallbackPolicy.KIND_SERVER
+                    else -> FallbackPolicy.KIND_BAD_REQUEST
+                }
+                lastMessage = GeminiSecurity.maskSecrets("HTTP $code", key)
+            } catch (e: SocketTimeoutException) {
+                lastKind = FallbackPolicy.KIND_TIMEOUT; lastMessage = "응답 시간 초과"
+            } catch (e: IOException) {
+                lastKind = FallbackPolicy.KIND_NETWORK; lastMessage = e.message ?: "네트워크 오류"
+            } catch (e: Exception) {
+                lastKind = FallbackPolicy.KIND_SERVER; lastMessage = e.message ?: "요청 실패"
+            }
+            if (!BackoffPolicy.shouldRetry(attempt, lastCode)) break
+            try { Thread.sleep(BackoffPolicy.delayMs(attempt)) } catch (_: InterruptedException) { break }
+            attempt++
+        }
+        return RawResult(false, errorKind = lastKind, message = GeminiSecurity.maskSecrets(lastMessage, key), httpCode = lastCode)
+    }
+
+    private fun post(url: String, body: ByteArray, headers: Map<String, String>, readTimeoutMs: Int = READ_TIMEOUT_MS): Pair<Int, String> {
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
+                readTimeout = readTimeoutMs
                 doOutput = true
                 instanceFollowRedirects = false
                 for ((k, v) in headers) setRequestProperty(k, v)

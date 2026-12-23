@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 메인 우측 상단 ⚙ 버튼을 누르면 그 아래에 뜨는 둥근 흰색 드롭다운 팝업 메뉴 (4줄) -->
+<!-- 메인 우측 상단 ⚙ 버튼을 누르면 그 아래에 뜨는 둥근 흰색 드롭다운 팝업 메뉴 (5줄 · v1.3 ⭐ 자주 쓰는 문장 추가) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -12,6 +12,11 @@
         android:id="@+id/menuCaption"
         style="@style/PopupMenuItem"
         android:text="@string/menu_caption" />
+
+    <TextView
+        android:id="@+id/menuPhrases"
+        style="@style/PopupMenuItem"
+        android:text="@string/menu_phrases" />
 
     <TextView
         android:id="@+id/menuApi"

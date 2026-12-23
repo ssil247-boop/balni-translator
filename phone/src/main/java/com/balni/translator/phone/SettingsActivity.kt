@@ -58,6 +58,7 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_PANEL = "panel"
         const val PANEL_CAPTION = UiPolicy.PANEL_CAPTION
+        const val PANEL_PHRASES = UiPolicy.PANEL_PHRASES
         const val PANEL_API = UiPolicy.PANEL_API
         const val PANEL_UPDATE = UiPolicy.PANEL_UPDATE
         const val PANEL_SUPPORT = UiPolicy.PANEL_SUPPORT
@@ -98,6 +99,13 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swAutoContinue: Switch
     private lateinit var swEarbudOnly: Switch
     private lateinit var tvUsageReport: TextView
+    // v1.3: 세션 요약 · 자주 쓰는 문장
+    private lateinit var tvSummarySetting: TextView
+    private lateinit var btnSummarize: Button
+    private lateinit var etFavSearch: EditText
+    private lateinit var favList: LinearLayout
+    private lateinit var tvFavCount: TextView
+    private var favQuery: String = ""
 
     // ── 🔑 API 입력 ─────────────────────────────────────────────────
     private lateinit var tvKeyMask: TextView
@@ -360,6 +368,7 @@ class SettingsActivity : AppCompatActivity() {
         content.removeAllViews()
         when (panel) {
             PANEL_CAPTION -> bindCaptionPanel()
+            PANEL_PHRASES -> bindPhrasesPanel()
             PANEL_API -> bindApiPanel()
             PANEL_UPDATE -> bindUpdatePanel()
             PANEL_SUPPORT -> bindSupportPanel()
@@ -390,20 +399,37 @@ class SettingsActivity : AppCompatActivity() {
         // ② 화면 표시 · 소리
         val displayCard = newCard()
         displayCard.addView(sectionTitle("안경 화면 · 소리"))
-        fontButtons["small"] = makeChip("작게 24px")
-        fontButtons["small"]!!.id = R.id.fontChipSmall
-        fontButtons["medium"] = makeChip("기본 30px")
-        fontButtons["medium"]!!.id = R.id.fontChipMedium
-        displayCard.addView(label("글자 크기 (긴급·장문은 자동으로 24px 3줄)"))
-        displayCard.addView(chipRow(fontButtons.values.toList()))
+        // v1.3 ⑧: 글자 크기·줄 수 3단계 + 자동(탄력) — 수동을 고르면 그 값이 우선
+        for (key in listOf("auto", "small", "medium", "large")) {
+            val b = makeChip(UiPolicy.fontChipLabel(key))
+            b.id = when (key) {
+                "small" -> R.id.fontChipSmall
+                "medium" -> R.id.fontChipMedium
+                "large" -> R.id.fontChipLarge
+                else -> R.id.fontChipAuto
+            }
+            fontButtons[key] = b
+        }
+        displayCard.addView(label("안경 글자 크기 · 줄 수 (수동 선택이 우선 · 자동은 화면에 맞춰 탄력 조정)"))
+        val fontRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val fontList = fontButtons.values.toList()
+        fontList.take(2).forEachIndexed { i, b ->
+            fontRow1.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i == 0) 0 else dp(6) })
+        }
+        displayCard.addView(fontRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        val fontRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fontList.drop(2).forEachIndexed { i, b ->
+            fontRow2.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i == 0) 0 else dp(6) })
+        }
+        displayCard.addView(fontRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         swTts = newSwitch(R.id.swTts)
         displayCard.addView(switchRow(textView("번역 읽어 주기 (소리로 듣기)", 15f, R.color.text), swTts))
         swAutoContinue = newSwitch(R.id.swAutoContinue)
-        displayCard.addView(switchRow(textView("3초 자동 이어듣기 (기본 ON)", 15f, R.color.text), swAutoContinue))
+        displayCard.addView(switchRow(textView("3초 자동 이어듣기 · 자동 턴 전환 (기본 OFF)", 15f, R.color.text), swAutoContinue))
         swEarbudOnly = newSwitch(R.id.swEarbudOnly)
         displayCard.addView(switchRow(textView("이어폰 전용 (블루투스 이어폰 없으면 읽지 않음)", 15f, R.color.text), swEarbudOnly))
         displayCard.addView(note("읽어 주기는 기본 OFF 입니다. 켜면 재생 중 마이크를 잠그고, 끝난 뒤 300ms 쿨다운을 둡니다. 통화 중에는 읽어 주기·마이크 모두 차단됩니다. 블루투스 이어폰이 연결되어 있으면 이어폰으로 바로 들립니다."))
-        displayCard.addView(note("3초 자동 이어듣기는 상대 말이 끝난 뒤 3초 동안 상대가 이어 말하면 다시 누르지 않아도 자동으로 받아쓰게 합니다. 3초가 지나면 내 차례로 넘어갑니다."))
+        displayCard.addView(note("3초 자동 이어듣기는 상대 말이 끝난 뒤 3초 동안 상대가 이어 말하면 다시 누르지 않아도 자동으로 받아쓰게 합니다. 기본은 OFF — 안경 1탭으로 나↔상대를 바로 바꾸고, 필요할 때만 켜세요."))
         displayCard.addView(note(UiPolicy.hudNote()))
         content.addView(displayCard)
 
@@ -570,6 +596,21 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(this@SettingsActivity, "세션 기록을 비웠습니다", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        // v1.3 ⑦: 세션 대화 요약 카드 — 옵트인 기록이 있을 때만 Gemini 텍스트 1콜
+        btnSummarize = newButton("📝 세션 대화 요약 만들기", primary = true, small = true).apply {
+            id = R.id.btnSummarize
+            setOnClickListener {
+                TranslatorRuntime.generateSessionSummary()
+                refreshCaption()
+            }
+        }
+        privacyCard.addView(btnSummarize, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        tvSummarySetting = note("")
+        tvSummarySetting.id = R.id.tvSummarySetting
+        tvSummarySetting.textSize = 14.5f
+        tvSummarySetting.setTextColor(col(R.color.text))
+        privacyCard.addView(tvSummarySetting)
+        privacyCard.addView(note("요약은 대화 기록을 켰을 때만 만들 수 있고, 핵심 3줄 · 정한 것 · 할 일 · 숫자·약속만 이 기기에 저장합니다. API 키가 없거나 인터넷이 없으면 기록을 건드리지 않고 건너뜹니다."))
         privacyCard.addView(newButton("⬇️ ML Kit 오프라인 모델 미리 받기 (한↔영/일/중)", small = true).apply {
             id = R.id.btnMlkitDownload
             setOnClickListener {
@@ -588,6 +629,84 @@ class SettingsActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         privacyCard.addView(note("세션 기록은 직접 켰을 때만 이 기기 메모리에 쌓고(최대 500건), 종료하면 문맥·최근 번역은 자동으로 지웁니다. ML Kit 폴백은 문맥 없음·발음 없음으로 표시됩니다."))
         content.addView(privacyCard)
+    }
+
+    /** v1.3 ⑥ 자주 쓰는 문장(즐겨찾기) 목록 — 검색 · 보내기 · 삭제 · 순서 변경 */
+    private fun bindPhrasesPanel() {
+        val card = newCard()
+        card.addView(sectionTitle("자주 쓰는 문장"))
+        card.addView(note("결과 카드의 `★ 자주 쓰는 문장에 저장`으로 모은 문장입니다. 이 휴대폰에만 저장되고 비용(0원)이 없습니다. 같은 언어쌍이면 저장된 번역을 그대로(API 0회) 안경·소리로 보내고, 다른 언어쌍이면 지금 언어로 다시 번역합니다."))
+        etFavSearch = newEditText("검색 — 한국어 · 외국어 · 발음").apply { id = R.id.etFavSearch }
+        card.addView(etFavSearch)
+        tvFavCount = note("")
+        tvFavCount.id = R.id.tvFavCount
+        card.addView(tvFavCount)
+        favList = LinearLayout(this).apply {
+            id = R.id.favList
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        card.addView(favList)
+        content.addView(card)
+    }
+
+    private fun refreshPhrases() {
+        if (!::favList.isInitialized) return
+        val rt = TranslatorRuntime
+        val all = rt.favorites
+        val shown = com.balni.translator.shared.reply.FavoritePhraseStore.search(all, favQuery)
+        tvFavCount.text = "전체 ${all.size}건 · 지금 언어(${UiPolicy.langLabel(rt.prefs.targetLang)}) 문장 ${com.balni.translator.shared.reply.FavoritePhraseStore.forLang(all, rt.prefs.targetLang).size}건" +
+            if (favQuery.isBlank()) "" else " · 검색 ${shown.size}건"
+        favList.removeAllViews()
+        if (shown.isEmpty()) {
+            favList.addView(note(if (all.isEmpty()) "아직 저장한 문장이 없어요 — 통역 결과 카드에서 ★ 저장을 누르세요" else "검색 결과가 없습니다"))
+            return
+        }
+        shown.forEachIndexed { idx, phrase ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(col(R.color.surface_2))
+                    setStroke(dp(1), col(R.color.divider))
+                }
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+            }
+            row.addView(textView(phrase.koText.ifBlank { phrase.foreignText }, 15f, R.color.text, true))
+            if (phrase.foreignText.isNotBlank() && phrase.foreignText != phrase.koText) {
+                row.addView(textView("→ ${phrase.foreignText}", 14f, R.color.dim).apply { setPadding(0, dp(2), 0, 0) })
+            }
+            if (phrase.pronunciation.isNotBlank()) {
+                row.addView(textView("🔊 ${phrase.pronunciation}", 13.5f, R.color.primary).apply { setPadding(0, dp(2), 0, 0) })
+            }
+            row.addView(textView("${UiPolicy.langChipText(phrase.targetLang)} · ${UiPolicy.langLabel(phrase.targetLang)}" + if (phrase.useCount > 0) " · ${phrase.useCount}번 사용" else "", 12.5f, R.color.dim).apply { setPadding(0, dp(2), 0, 0) })
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+            val bSend = newButton("이 문장 보내기", primary = true, small = true).apply {
+                setOnClickListener {
+                    TranslatorRuntime.sendFavorite(phrase.id)
+                    Toast.makeText(this@SettingsActivity, "자주 쓰는 문장을 보냈습니다 — 안경·소리를 확인하세요", Toast.LENGTH_SHORT).show()
+                    refreshPhrases()
+                }
+            }
+            val bUp = newButton("▲", small = true).apply {
+                setOnClickListener { TranslatorRuntime.moveFavorite(idx, -1); refreshPhrases() }
+            }
+            val bDown = newButton("▼", small = true).apply {
+                setOnClickListener { TranslatorRuntime.moveFavorite(idx, +1); refreshPhrases() }
+            }
+            val bDel = newButton("삭제", danger = true, small = true).apply {
+                setOnClickListener { TranslatorRuntime.removeFavorite(phrase.id); refreshPhrases() }
+            }
+            btnRow.addView(bSend, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f).apply { marginEnd = dp(4) })
+            btnRow.addView(bUp, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f).apply { marginStart = dp(2); marginEnd = dp(2) })
+            btnRow.addView(bDown, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f).apply { marginStart = dp(2); marginEnd = dp(2) })
+            btnRow.addView(bDel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+            row.addView(btnRow)
+            favList.addView(row)
+        }
     }
 
     private fun bindApiPanel() {
@@ -772,6 +891,8 @@ class SettingsActivity : AppCompatActivity() {
                 for ((key, b) in fontButtons) {
                     b.setOnClickListener {
                         TranslatorRuntime.prefs.fontSizeKey = key
+                        // v1.3 ⑧: 지금 보이는 안경 자막도 새 크기·줄 수로 다시 보낸다
+                        TranslatorRuntime.onFontSettingChanged()
                         refreshCaption()
                     }
                 }
@@ -816,6 +937,18 @@ class SettingsActivity : AppCompatActivity() {
                     refreshCaption()
                 }
             }
+            PANEL_PHRASES -> {
+                if (::etFavSearch.isInitialized) {
+                    etFavSearch.addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: android.text.Editable?) {
+                            favQuery = s?.toString().orEmpty()
+                            refreshPhrases()
+                        }
+                    })
+                }
+            }
             PANEL_UPDATE -> {
                 swUpdateAutoPush.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.prefs.autoPushGlasses = checked
@@ -835,6 +968,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshAll() {
         when (panel) {
             PANEL_CAPTION -> refreshCaption()
+            PANEL_PHRASES -> refreshPhrases()
             PANEL_API -> refreshApi()
             PANEL_UPDATE -> refreshUpdate()
             PANEL_SUPPORT -> refreshSupport()
@@ -868,6 +1002,20 @@ class SettingsActivity : AppCompatActivity() {
         swSessionLog.isChecked = prefs.sessionLogOn
         val logCount = TranslatorRuntime.sessionLogEntries().size
         tvLogSummary.text = "세션 기록: ${logCount}건 · ${if (prefs.sessionLogOn) "기록 켜짐" else "기록 꺼짐(옵트인)"}"
+        // v1.3 ⑦: 세션 요약 버튼 상태 · 저장된 요약 카드
+        if (::btnSummarize.isInitialized) {
+            val canSummarize = prefs.sessionLogOn && logCount > 0 && !TranslatorRuntime.summaryBusy
+            btnSummarize.isEnabled = canSummarize
+            btnSummarize.alpha = if (canSummarize || TranslatorRuntime.summaryBusy) 1f else 0.45f
+            val summary = TranslatorRuntime.sessionSummary
+            tvSummarySetting.text = when {
+                TranslatorRuntime.summaryBusy -> "요약을 만드는 중이에요…"
+                summary != null -> com.balni.translator.shared.session.SessionSummarizer.formatCard(summary)
+                !prefs.sessionLogOn -> "세션 기록을 먼저 켜야 요약할 수 있어요"
+                logCount == 0 -> "기록이 쌓이면 세션 대화 요약을 만들 수 있어요"
+                else -> "기록 ${logCount}건 — [📝 세션 대화 요약 만들기]를 누르세요"
+            }
+        }
         refreshCrashSummary()
     }
 

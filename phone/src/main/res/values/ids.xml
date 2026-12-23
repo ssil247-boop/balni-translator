@@ -89,6 +89,21 @@
     <item name="btnDonate" type="id" />
     <item name="btnDonateLink" type="id" />
     <item name="tvDonateLink" type="id" />
+    <!-- v1.3 -->
+    <item name="btnSaveFav" type="id" />
+    <item name="cardSummary" type="id" />
+    <item name="tvSummary" type="id" />
+    <item name="btnSummaryAgain" type="id" />
+    <item name="btnSummaryClear" type="id" />
+    <item name="tvFavTitle" type="id" />
+    <item name="favRow" type="id" />
+    <item name="fontChipAuto" type="id" />
+    <item name="fontChipLarge" type="id" />
+    <item name="btnSummarize" type="id" />
+    <item name="tvSummarySetting" type="id" />
+    <item name="etFavSearch" type="id" />
+    <item name="favList" type="id" />
+    <item name="tvFavCount" type="id" />
     <!-- v1.2 -->
     <item name="btnRetry" type="id" />
     <item name="btnOpenSettings" type="id" />

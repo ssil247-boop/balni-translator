@@ -23,7 +23,8 @@ class Prefs(context: Context) {
         const val DEFAULT_AUTO_PUSH_GLASSES: Boolean = true
         const val DEFAULT_TARGET_LANG = "en"
         val DEFAULT_MIC_PATH: String = MicPath.PHONE.key
-        const val DEFAULT_FONT_SIZE_KEY = "medium"
+        /** v1.3: 안경 글자 크기 기본 = 자동(탄력) — 작게 24px·4줄 / 보통 30px·3줄 / 크게 36px·2줄 */
+        const val DEFAULT_FONT_SIZE_KEY = "auto"
         const val DEFAULT_MAX_LINES = 3
         const val DEFAULT_TTS_ON = false
         const val DEFAULT_AUTO_DETECT = false
@@ -38,8 +39,8 @@ class Prefs(context: Context) {
         const val DEFAULT_SECURE_FLAG = false
         const val DEFAULT_NIGHT_MODE = false
         const val DEFAULT_SESSION_LOG_ON = false
-        /** v1.2: 3초 자동 이어듣기 (설정 ON/OFF) */
-        const val DEFAULT_AUTO_CONTINUE_3S = true
+        /** v1.3 #4: 3초 자동 이어듣기 — 자동 턴 전환 기본 OFF (수동 1탭 전환을 기본으로) */
+        const val DEFAULT_AUTO_CONTINUE_3S = false
         /** v1.2: 이어폰 전용 TTS (블루투스 이어폰 미연결 시 스피커 출력 금지) */
         const val DEFAULT_EARBUD_ONLY = false
 
@@ -55,8 +56,23 @@ class Prefs(context: Context) {
         }
 
         fun normalizeFontSizeKey(key: String?): String = when (key) {
-            "small", "medium", "large" -> key!!
+            "auto", "small", "medium", "large" -> key!!
             else -> DEFAULT_FONT_SIZE_KEY
+        }
+
+        /** 글자 크기 설정별 안경 본문 최대 줄 수 — 자동 3 · 작게 4 · 보통 3 · 크게 2 */
+        fun linesForFontKey(key: String?): Int = when (normalizeFontSizeKey(key)) {
+            "small" -> 4
+            "large" -> 2
+            else -> 3
+        }
+
+        /** 글자 크기 설정별 폰이 줄나눔할 때 쓰는 기준 글자 크기 */
+        fun wrapFontPx(key: String?, urgent: Boolean): Float = when (normalizeFontSizeKey(key)) {
+            "small" -> 24f
+            "large" -> 36f
+            "medium" -> 30f
+            else -> if (urgent) 24f else 30f
         }
     }
 
@@ -169,6 +185,22 @@ class Prefs(context: Context) {
     var lastDirection: String
         get() = sp.getString("last_direction", "") ?: ""
         set(value) { sp.edit().putString("last_direction", value).apply() }
+
+    // ── v1.3 자주 쓰는 문장 · 세션 요약 (로컬 저장) ─────────────────
+
+    /** 자주 쓰는 문장(즐겨찾기) JSON 목록 — 최대 100건, 이 휴대폰에만 저장 */
+    var favoritePhrasesJson: String
+        get() = sp.getString("favorite_phrases_json", "") ?: ""
+        set(value) { sp.edit().putString("favorite_phrases_json", value).apply() }
+
+    /** 세션 대화 요약 JSON — 세션 기록 비우기 때 함께 지운다 */
+    var sessionSummaryJson: String
+        get() = sp.getString("session_summary_json", "") ?: ""
+        set(value) { sp.edit().putString("session_summary_json", value).apply() }
+
+    fun clearSessionSummary() {
+        sp.edit().remove("session_summary_json").apply()
+    }
 
     /** 최근 번역·세션 JSON 지우기(프라이버시 초기화) */
     fun clearRecentTranslations() {

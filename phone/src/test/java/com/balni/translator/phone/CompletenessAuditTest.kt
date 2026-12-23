@@ -106,10 +106,10 @@ class CompletenessAuditTest {
     @Test fun `SettingsActivity bindViews - 패널 4종 뷰를 모두 초기화하고 switchRow 는 null 리스너로 만든다`() {
         val src = phoneSrc("SettingsActivity.kt")
         val bind = src.substring(indexOfOrFail(src, "private fun bindViews()", "bindViews"), indexOfOrFail(src, "private fun bindCaptionPanel", "bindCaptionPanel"))
-        for (p in listOf("PANEL_CAPTION -> bindCaptionPanel()", "PANEL_API -> bindApiPanel()", "PANEL_UPDATE -> bindUpdatePanel()", "PANEL_SUPPORT -> bindSupportPanel()")) {
+        for (p in listOf("PANEL_CAPTION -> bindCaptionPanel()", "PANEL_PHRASES -> bindPhrasesPanel()", "PANEL_API -> bindApiPanel()", "PANEL_UPDATE -> bindUpdatePanel()", "PANEL_SUPPORT -> bindSupportPanel()")) {
             assertTrue("패널 분기 누락: $p", bind.contains(p))
         }
-        for (fn in listOf("bindCaptionPanel", "bindApiPanel", "bindUpdatePanel", "bindSupportPanel")) {
+        for (fn in listOf("bindCaptionPanel", "bindPhrasesPanel", "bindApiPanel", "bindUpdatePanel", "bindSupportPanel")) {
             assertTrue("$fn 정의 누락", src.contains("private fun $fn()"))
         }
         // 새 Switch 는 리스너를 먼저 비워 둔 뒤 wireEvents 에서 붙인다(초기값 설정 시 저장 덮어쓰기 방지)
@@ -131,7 +131,7 @@ class CompletenessAuditTest {
         for (rowId in UiPolicy.POPUP_ROW_IDS) {
             assertTrue("팝업 레이아웃에 $rowId 누락", rowId in layoutIds)
         }
-        assertEquals(4, UiPolicy.POPUP_ROW_IDS.size)
+        assertEquals(5, UiPolicy.POPUP_ROW_IDS.size)
     }
 
     @Test fun `리소스 파일 타입 일치 - drawable string color style layout xml`() {
@@ -254,14 +254,14 @@ class CompletenessAuditTest {
         assertTrue(m.contains("REQUEST_INSTALL_PACKAGES"))
         assertTrue(m.contains("FileProvider"))
         val gb = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gb.contains("versionCode = 3"))
-        assertTrue(gb.contains("versionName = \"1.2\""))
+        assertTrue(gb.contains("versionCode = 4"))
+        assertTrue(gb.contains("versionName = \"1.3\""))
         assertTrue(gb.contains("targetSdk = 36"))
         assertTrue(gb.contains("applicationId = \"com.balni.translator.glasses\""))
         assertTrue(gb.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         val pb = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pb.contains("versionCode = 3"))
-        assertTrue(pb.contains("versionName = \"1.2\""))
+        assertTrue(pb.contains("versionCode = 4"))
+        assertTrue(pb.contains("versionName = \"1.3\""))
         assertTrue(pb.contains("targetSdk = 36"))
         assertTrue(pb.contains("applicationId = \"com.balni.translator.phone\""))
         assertTrue(pb.contains("androidx.security:security-crypto"))

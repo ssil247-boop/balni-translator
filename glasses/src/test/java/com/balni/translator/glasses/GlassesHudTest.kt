@@ -135,7 +135,8 @@ class GlassesHudTest {
     @Test fun `HudActivity - 탭 매핑 · 길게 상대 말 · 두 번 탭 또는 ENTER 종료 · 마이크 권한`() {
         val src = glassesSrc("HudActivity.kt")
         assertTrue(src.contains("TapMessage.KIND_NEXT"))
-        assertTrue(src.contains("TapMessage.KIND_CONFIRM"))
+        // v1.3: 키 스트립 확인은 1탭 전환(KIND_TOGGLE) 때 폰이 함께 처리 — 구버전 안경의 KIND_CONFIRM 은 폰이 계속 받는다
+        assertTrue(src.contains("TapMessage.KIND_TOGGLE"))
         assertTrue(src.contains("TapMessage.KIND_RESUME"))
         assertTrue(src.contains("hudView.onLongPress"))
         assertTrue(src.contains("sendLongPress()"))
@@ -155,11 +156,15 @@ class GlassesHudTest {
         assertTrue(src.contains("lastLongPressAt"))
         assertTrue(src.contains("lowBatteryWarned"))
         assertTrue(src.contains("pct <= 15"))
-        assertTrue(
-            "2페이지 next 가 잠금 재개보다 먼저 판정돼야 한다",
-            src.indexOf("sub.pages > 1 && sub.page < sub.pages -> TapMessage.KIND_NEXT") in 0 until
-                src.indexOf("sub?.mode == HudMode.MY_PRON && state.status?.locked == true -> TapMessage.KIND_RESUME")
-        )
+        // v1.3 ④: 2페이지 next → 잠금 재개 → 일반 1탭 나↔상대 전환(KIND_TOGGLE) 순서
+        val nextIdx = src.indexOf("sub != null && sub.pages > 1 && sub.page < sub.pages")
+        val resumeIdx = src.indexOf("state.status?.locked == true")
+        val toggleIdx = src.indexOf("TapMessage.KIND_TOGGLE")
+        assertTrue("2페이지 next 가 먼저", nextIdx in 0 until resumeIdx)
+        assertTrue("잠금 재개가 토글보다 먼저", resumeIdx in 0 until toggleIdx)
+        assertTrue("v1.3 안경 1탭 = 나↔상대 전환", src.contains("TapMessage.KIND_TOGGLE"))
+        assertTrue("v1.3 답장 표시 중 길게 = 직접 말하기", src.contains("TapMessage.KIND_ME"))
+        assertTrue("v1.3 답장 picked 강조용", src.contains("state.replyPicked()"))
         assertFalse("자막 원문을 로그에 남기지 않는다", src.contains("message.main.take"))
         assertTrue(src.contains("message.main.length}자"))
     }

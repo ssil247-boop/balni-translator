@@ -30,6 +30,8 @@ class HudView @JvmOverloads constructor(
 
     var state: HudState = HudState()
         set(value) {
+            // v1.3: 같은 상태가 다시 오면 다시 그리지 않는다(중복 invalidate 정리)
+            if (field == value) return
             field = value
             invalidate()
         }
@@ -100,6 +102,7 @@ class HudView @JvmOverloads constructor(
             closingMessage = state.closingMessage,
             replies = state.replyOptions(),
             replySelected = state.replySelected,
+            replyPicked = state.replyPicked(),
             nightMode = state.nightModeForHud(),
             toneLabel = state.status?.tone.orEmpty(),
             autoContinue = state.status?.autoContinue == true,

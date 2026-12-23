@@ -40,6 +40,8 @@ enum class TurnEvent {
     REPLY_WAIT_OPEN,
     /** 안경 1탭으로 답장 제안 선택 — SHOW_OTHER/REPLY_WAIT → SHOW_MINE */
     REPLY_PICK,
+    /** v1.3: `[직접 말하기]` 답변 카드 표시 — LISTEN_ME/TRANSLATING → REPLY_WAIT (발음 완료 대기) */
+    CUSTOM_REPLY_SHOW,
     DISPLAY_DONE,
     /** v1.2: 3초 자동 이어듣기 대기 시간이 끝나 내 차례로 */
     AUTO_CONTINUE_TIMEOUT,
@@ -80,8 +82,8 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
         turn = if (savedTurn == TURN_ME) TURN_ME else TURN_OTHER
     }
 
-    /** 이 상태에서 마이크가 열려 있어야 하는가(읽기 잠금·TTS·통화 중에는 닫힘) */
-    fun micShouldBeOpen(): Boolean = state == TurnState.LISTEN_OTHER || state == TurnState.LISTEN_ME
+    /** 이 상태에서 마이크가 열려 있어야 하는가(읽기 잠금·TTS·통화 중에는 닫힘) — v1.3: 답장 대기 중에는 음성 선택을 듣는다 */
+    fun micShouldBeOpen(): Boolean = state == TurnState.LISTEN_OTHER || state == TurnState.LISTEN_ME || state == TurnState.REPLY_WAIT
 
     fun handle(event: TurnEvent): TurnStep {
         val before = state
@@ -145,6 +147,15 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 turn = TURN_ME
             }
 
+            // v1.3: [직접 말하기] 번역 결과 카드를 REPLY_WAIT 로 — 표시된 한글 발음을 따라 읽으면 완료
+            TurnEvent.CUSTOM_REPLY_SHOW -> if (
+                state == TurnState.LISTEN_ME || state == TurnState.TRANSLATING ||
+                state == TurnState.SHOW_OTHER || state == TurnState.REPLY_WAIT
+            ) {
+                state = TurnState.REPLY_WAIT
+                turn = TURN_ME
+            }
+
             TurnEvent.DISPLAY_DONE -> when (state) {
                 TurnState.SHOW_OTHER, TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
@@ -158,9 +169,12 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
             }
 
             // SHOW_OTHER 에서의 안경 1탭은 상대 말 듣기가 아니라 내 말 듣기(LISTEN_ME)
+            // v1.3: 일반 듣기 중 1탭 = 나 ↔ 상대 즉시 전환
             TurnEvent.GLASSES_TAP -> when (state) {
                 TurnState.SHOW_MINE -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
                 TurnState.SHOW_OTHER, TurnState.REPLY_WAIT -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
+                TurnState.LISTEN_ME -> { state = TurnState.LISTEN_OTHER; turn = TURN_OTHER }
+                TurnState.LISTEN_OTHER -> { state = TurnState.LISTEN_ME; turn = TURN_ME }
                 TurnState.LOCKED -> { state = resumeState; turn = if (resumeState == TurnState.LISTEN_ME) TURN_ME else TURN_OTHER }
                 else -> {}
             }

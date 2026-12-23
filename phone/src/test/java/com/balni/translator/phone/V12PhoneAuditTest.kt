@@ -106,7 +106,8 @@ class V12PhoneAuditTest {
 
     @Test fun `v1_2 5-1 - 3초 자동 이어듣기 토글 · 대기 · 타임아웃`() {
         val prefs = phoneSrc("Prefs.kt")
-        assertTrue(prefs.contains("const val DEFAULT_AUTO_CONTINUE_3S = true"))
+        // v1.3 ④: 자동 턴 전환 기본 OFF (수동 1탭 전환 기본)
+        assertTrue(prefs.contains("const val DEFAULT_AUTO_CONTINUE_3S = false"))
         assertTrue(prefs.contains("var autoContinue3s"))
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("private const val AUTO_CONTINUE_MS = 3_000L"))

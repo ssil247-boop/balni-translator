@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Balni 양방향 통역</string>
     <string name="menu_caption">⚙️ 통역 설정</string>
+    <string name="menu_phrases">⭐ 자주 쓰는 문장</string>
     <string name="menu_api">🔑 API 입력</string>
     <string name="menu_update">🔄 펌업 (업데이트)</string>
     <string name="menu_support">☕ 후원하기</string>

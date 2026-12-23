@@ -180,9 +180,11 @@ object HudLayoutEngine {
     const val TOP_MARGIN_BASE = 14f
     const val PADDING_BASE = 16f
 
-    /** 30px 기본 한 줄 = 14자 × 3줄 = 42자 · 24px 긴급/장문 = 18자 × 3줄 = 54자 */
+    /** 30px 기본 한 줄 = 14자 × 3줄 = 42자 · 24px 긴급/장문 = 18자 × 3줄 = 54자 · v1.3 36px 크게 = 12자 × 2줄 */
     const val FONT_DEFAULT_BASE = 30f
     const val FONT_URGENT_BASE = 24f
+    const val FONT_SMALL_BASE = 24f
+    const val FONT_LARGE_BASE = 36f
     const val BADGE_SIZE_BASE = 18f
     const val ORIGINAL_SIZE_BASE = 20f
     const val NOTE_SIZE_BASE = 16f
@@ -202,8 +204,14 @@ object HudLayoutEngine {
     const val REPLY_ORIG_SIZE_BASE = 18f
     const val REPLY_MEANING_SIZE_BASE = 16f
     const val REPLY_HEADER_SIZE_BASE = 16f
-    const val REPLY_MAX_OPTIONS = 2
+    /** v1.3: `[직접 말하기]` 라벨 줄 */
+    const val REPLY_LABEL_SIZE_BASE = 14f
+    const val REPLY_MAX_OPTIONS = 3
     const val REPLY_ITEM_GAP = 8f
+    /** v1.3: 답장 블록이 차지할 수 있는 최대 높이 — 이보다 커지면 탄력적으로 줄인다(메인 자막 자리 보호) */
+    const val REPLY_BLOCK_BUDGET = 242f
+    /** v1.3: 글자 크기 최소 하한 — 이 밑으로는 줄이지 않고 말줄임으로 전환 */
+    const val REPLY_MIN_FONT = 12f
 
     const val MAIN_REGION_BOTTOM_BASE = 420f
     const val BOTTOM_RULE_Y_BASE = 446f
@@ -225,12 +233,36 @@ object HudLayoutEngine {
         return "…"
     }
 
-    /** 본문 글자 크기 선택 — 긴급/장문이거나 설정이 small 이면 24px, 기본 30px */
-    fun mainFontSize(subtitle: SubtitleMessage): Float = when {
-        subtitle.urgent -> FONT_URGENT_BASE
-        subtitle.fontSize == "small" -> FONT_URGENT_BASE
-        subtitle.fontSize == "large" -> 30f
-        else -> FONT_DEFAULT_BASE
+    /** 본문 글자 크기 선택 — v1.3: 자동(탄력) / 작게 24px·4줄 / 보통 30px·3줄 / 크게 36px·2줄 */
+    fun mainFontSize(subtitle: SubtitleMessage): Float = when (subtitle.fontSize) {
+        "small" -> FONT_SMALL_BASE
+        "medium" -> FONT_DEFAULT_BASE
+        "large" -> FONT_LARGE_BASE
+        else -> if (subtitle.urgent) FONT_URGENT_BASE else if (
+            HangulPronunciation.fitsDefaultLines(subtitle.main, 448f, FONT_DEFAULT_BASE, 3)
+        ) FONT_DEFAULT_BASE else FONT_URGENT_BASE
+    }
+
+    /** 설정별 최대 줄 수 — 자동 3줄 · 작게 4줄 · 보통 3줄 · 크게 2줄 */
+    fun maxLinesFor(subtitle: SubtitleMessage): Int = when (subtitle.fontSize) {
+        "small" -> subtitle.maxLines.coerceIn(1, 4)
+        "medium" -> subtitle.maxLines.coerceIn(1, 3)
+        "large" -> subtitle.maxLines.coerceIn(1, 2)
+        else -> subtitle.maxLines.coerceIn(1, 3)
+    }
+
+    /**
+     * v1.3 탄력 글자 크기 — 자동 모드에서만 주어진 세로 공간에 맞춰 30px ↔ 24px 를 고른다.
+     * 수동 선택(작게/보통/크게)은 사용자 선택을 그대로 우선한다.
+     */
+    fun adaptiveMainFont(subtitle: SubtitleMessage, maxWidth: Float, availableHeight: Float): Float {
+        if (subtitle.fontSize == "small" || subtitle.fontSize == "medium" || subtitle.fontSize == "large") {
+            return mainFontSize(subtitle)
+        }
+        if (subtitle.urgent) return FONT_URGENT_BASE
+        val need30 = FONT_DEFAULT_BASE * 1.25f * 3f
+        val fits30 = availableHeight >= need30 && HangulPronunciation.fitsDefaultLines(subtitle.main, maxWidth, FONT_DEFAULT_BASE, 3)
+        return if (fits30) FONT_DEFAULT_BASE else FONT_URGENT_BASE
     }
 
     /** 답장 제안 행에 보여 줄 글자 — 한글 발음 우선(읽기용), 없으면 현지어 문장 */
@@ -243,23 +275,95 @@ object HudLayoutEngine {
         }
     }
 
+    /** v1.3: 항목이 보여 줄 내용이 있는가 — `[직접 말하기]` 는 한국어 원문·현지어·발음 중 하나면 된다 */
+    fun replyHasContent(option: ReplyOption): Boolean =
+        if (option.isCustom) option.meaningKo.isNotBlank() || option.text.isNotBlank() || option.pronunciation.isNotBlank()
+        else replyRowText(option).isNotBlank()
+
+    /** v1.3 탄력 답장 블록 치수 — 항목 1~3건·`[직접 말하기]` 유무에 따라 글자 크기·간격을 자동 조정 */
+    data class ReplyMetrics(
+        val header: Float,
+        val label: Float,
+        val orig: Float,
+        val pron: Float,
+        val mean: Float,
+        val gap: Float,
+        val pad1: Float,
+        val pad2: Float,
+        val scale: Float
+    ) {
+        fun recItemHeight(): Float = orig * 1.06f + pad1 + pron * 1.06f + pad2 + mean * 1.06f
+        fun customItemHeight(): Float = label * 1.06f + 3f * scale + recItemHeight()
+    }
+
+    /**
+     * 답장 블록 치수 계산 — 기준(2건)은 v1.2 와 같고, 3건이거나 `[직접 말하기]` 가 붙으면
+     * [REPLY_BLOCK_BUDGET] 안에 들어오도록 글자 크기·간격을 비례 축소한다.
+     * 글자 크기 하한 [REPLY_MIN_FONT] 밑으로는 줄이지 않는다(그 아래는 말줄임으로 처리).
+     */
+    fun replyMetrics(replyCount: Int, hasCustom: Boolean): ReplyMetrics {
+        val base = ReplyMetrics(
+            header = REPLY_HEADER_SIZE_BASE, label = REPLY_LABEL_SIZE_BASE, orig = REPLY_ORIG_SIZE_BASE,
+            pron = REPLY_SIZE_BASE, mean = REPLY_MEANING_SIZE_BASE, gap = REPLY_ITEM_GAP, pad1 = 4f, pad2 = 2f, scale = 1f
+        )
+        val items = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
+        if (items == 0 || (!hasCustom && items <= 2)) return base
+        fun total(m: ReplyMetrics, k: Float): Float {
+            val recCount = if (hasCustom) (items - 1).coerceAtLeast(0) else items
+            var h = m.header * 1.25f * k
+            h += recCount * (m.orig * k * 1.06f + m.pad1 * k + m.pron * k * 1.06f + m.pad2 * k + m.mean * k * 1.06f)
+            if (hasCustom) h += (m.label * k * 1.06f + 3f * k) + (m.orig * k * 1.06f + m.pad1 * k + m.pron * k * 1.06f + m.pad2 * k + m.mean * k * 1.06f)
+            h += (items - 1) * m.gap * k
+            return h
+        }
+        val full = total(base, 1f)
+        if (full <= REPLY_BLOCK_BUDGET) return base
+        val kMin = REPLY_MIN_FONT / REPLY_LABEL_SIZE_BASE
+        val k = (REPLY_BLOCK_BUDGET / full).coerceIn(kMin, 1f)
+        fun r(v: Float): Float = Math.round(v * k * 10f) / 10f
+        return ReplyMetrics(
+            header = r(base.header).coerceAtLeast(REPLY_MIN_FONT),
+            label = r(base.label).coerceAtLeast(REPLY_MIN_FONT),
+            orig = r(base.orig).coerceAtLeast(REPLY_MIN_FONT),
+            pron = r(base.pron).coerceAtLeast(REPLY_MIN_FONT),
+            mean = r(base.mean).coerceAtLeast(REPLY_MIN_FONT),
+            gap = r(base.gap).coerceAtLeast(4f),
+            pad1 = r(base.pad1).coerceAtLeast(2f),
+            pad2 = r(base.pad2).coerceAtLeast(1f),
+            scale = k
+        )
+    }
+
     /** 답장 항목 1건 높이(3단: 원문 → 한글 발음 → 해석) */
     fun replyItemHeight(): Float =
         REPLY_ORIG_SIZE_BASE * 1.06f + 4f + REPLY_SIZE_BASE * 1.06f + 2f + REPLY_MEANING_SIZE_BASE * 1.06f
 
-    /** 답장 블록(헤더 포함) 높이 — 2건이면 구분선 간격 1개 포함 */
-    fun replyBlockHeight(replyCount: Int): Float {
+    /** 답장 블록(헤더 포함) 높이 — 구분선 간격 포함 */
+    fun replyBlockHeight(replyCount: Int): Float = replyBlockHeight(replyCount, hasCustom = false)
+
+    /** v1.3: 항목 수·`[직접 말하기]` 유무를 반영한 탄력 블록 높이 */
+    fun replyBlockHeight(replyCount: Int, hasCustom: Boolean): Float {
         val n = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
         if (n == 0) return 0f
-        val headerH = REPLY_HEADER_SIZE_BASE * 1.25f
-        return headerH + n * replyItemHeight() + (n - 1) * REPLY_ITEM_GAP
+        val m = replyMetrics(n, hasCustom)
+        val recCount = if (hasCustom) (n - 1).coerceAtLeast(0) else n
+        var h = m.header * 1.25f + recCount * m.recItemHeight()
+        if (hasCustom) h += m.customItemHeight()
+        h += (n - 1) * m.gap
+        return h
     }
 
-    /** 답장 제안 블록의 첫 행 top — 메인 영역 끝(420) 기준으로 2건×3단 + 구분선을 쌓는다 */
+    /** 답장 제안 블록의 첫 행 top — 메인 영역 끝(420) 기준으로 위로 쌓는다 */
     fun replyBlockTop(replyCount: Int): Float {
         val n = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
         if (n == 0) return MAIN_REGION_BOTTOM_BASE
         return MAIN_REGION_BOTTOM_BASE - replyBlockHeight(n)
+    }
+
+    fun replyBlockTop(replyCount: Int, hasCustom: Boolean): Float {
+        val n = replyCount.coerceIn(0, REPLY_MAX_OPTIONS)
+        if (n == 0) return MAIN_REGION_BOTTOM_BASE
+        return MAIN_REGION_BOTTOM_BASE - replyBlockHeight(n, hasCustom)
     }
 
     /** 실명 대신 `[이름]` 자리표시 — 상대 프로필 이름이 응답에 들어가면 가린다 */
@@ -312,6 +416,8 @@ object HudLayoutEngine {
         replies: List<ReplyOption> = emptyList(),
         /** 지금 강조된 답장 번호(0-based) */
         replySelected: Int = 0,
+        /** v1.3: 선택 완료된 항목 인덱스 (-1 = 없음) — `✓ 선택 완료`/`✓ 완료` 강조 */
+        replyPicked: Int = -1,
         /** 야간/클럽 저휘도 모드 */
         nightMode: Boolean = false,
         /** 톤 표시 — `자동`/`격식`/`반말`/`친밀` */
@@ -334,10 +440,12 @@ object HudLayoutEngine {
         val rules = ArrayList<HudRule>(2)
         val boxes = ArrayList<HudBox>(4)
 
-        val replyOpts = replies.take(REPLY_MAX_OPTIONS).filter { replyRowText(it).isNotBlank() }
+        val replyOpts = replies.take(REPLY_MAX_OPTIONS).filter { replyHasContent(it) }
         val replyCount = replyOpts.size
-        val replyTopBase = replyBlockTop(replyCount)
-        val headerSize = REPLY_HEADER_SIZE_BASE * scale
+        val replyHasCustom = replyOpts.any { it.isCustom }
+        val replyM = replyMetrics(replyCount, replyHasCustom)
+        val replyTopBase = replyBlockTop(replyCount, replyHasCustom)
+        val headerSize = replyM.header * scale
         val noticeSize = NOTE_SIZE_BASE * scale
         // 안내(notice)는 자막이 있어도 보여 준다(P1-08) — 답장 블록이 있으면 그 위, 없으면 메인 영역 끝에
         val replyTop: Float
@@ -463,9 +571,9 @@ object HudLayoutEngine {
                 cursorY += badgeSize * 1.06f + 8f
             }
 
-            val fontSize = mainFontSize(subtitle) * scale
+            val fontSize = adaptiveMainFont(subtitle, maxW, contentLimit - cursorY) * scale
             val lineHeight = fontSize * 1.25f
-            val maxLines = subtitle.maxLines.coerceIn(1, 3)
+            val maxLines = maxLinesFor(subtitle)
             val wrapped = TextCut.wrap(subtitle.main, maxW, fontSize, maxLines)
             var lines = wrapped.lines
             if (lines.isEmpty()) lines = listOf("")
@@ -510,36 +618,74 @@ object HudLayoutEngine {
             addMain(fitTextToWidth(notice, maxW, noticeSize), noticeBaseline, noticeSize, bold = true, shade = HudShade.NORMAL)
         }
 
-        // ── ② 2지선다 답장 제안 (외국어 원문 → 한글 발음 → 해석 3단 × 2건) ──
+        // ── ② 답장 블록 (추천 답변 3단 × 최대 2건 + v1.3 `[직접 말하기]` 1건) ──
         if (replyCount > 0) {
             val selected = replySelected.coerceIn(0, replyCount - 1)
-            val header = "[추천 답변] ${selected + 1}/$replyCount ↑ 질문 보기"
+            val picked = if (replyPicked in 0 until replyCount) replyPicked else -1
+            val header = if (picked >= 0) "[추천 답변] ✓ 선택 완료" else "[추천 답변] ${selected + 1}/$replyCount ↑ 질문 보기"
             addMain(fitTextToWidth(header, maxW, headerSize), replyTop + headerSize * 0.82f, headerSize, bold = true, shade = HudShade.NORMAL)
             var y = replyTop + headerSize * 1.25f
-            val origSize = REPLY_ORIG_SIZE_BASE * scale
-            val pronSize = REPLY_SIZE_BASE * scale
-            val meanSize = REPLY_MEANING_SIZE_BASE * scale
+            val origSize = replyM.orig * scale
+            val pronSize = replyM.pron * scale
+            val meanSize = replyM.mean * scale
+            val labelSize = replyM.label * scale
+            val pad1 = replyM.pad1 * scale
+            val pad2 = replyM.pad2 * scale
+            val gap = replyM.gap * scale
             for (i in 0 until replyCount) {
                 val row = replyOpts[i]
-                val sel = i == selected
-                val prefix = if (sel) "▶ ${i + 1}. " else "${i + 1}. "
-                val shadeMain = if (sel) HudShade.BRIGHT else HudShade.NORMAL
-                addMain(fitTextToWidth(prefix + row.text.trim(), maxW, origSize), y + origSize * 0.82f, origSize, bold = sel, shade = shadeMain)
-                y += origSize * 1.06f + 4f
-                val pron = HangulPronunciation.normalize(row.pronunciation)
-                if (pron.isNotBlank()) {
-                    addMain(fitTextToWidth(pron, maxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel, shade = shadeMain)
+                val isCustom = row.isCustom
+                val sel = i == selected && picked < 0
+                val isPicked = i == picked
+                val shadeMain = if (sel || isPicked) HudShade.BRIGHT else HudShade.NORMAL
+                if (isCustom) {
+                    val label = if (isPicked) "[직접 말하기] ✓ 완료" else "[직접 말하기]"
+                    addMain(fitTextToWidth(label, maxW, labelSize), y + labelSize * 0.82f, labelSize, bold = true, shade = if (isPicked) HudShade.BRIGHT else HudShade.NORMAL)
+                    y += labelSize * 1.06f + 3f * replyM.scale
                 }
-                y += pronSize * 1.06f + 2f
-                val meaning = row.meaningKo.trim()
-                if (meaning.isNotBlank()) {
-                    addMain(fitTextToWidth("→ $meaning", maxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel) HudShade.NORMAL else HudShade.DIM)
+                val prefix = when {
+                    isPicked && isCustom -> "✓ 완료 · ${i + 1}. "
+                    isPicked -> "✓ 선택 완료 · ${i + 1}. "
+                    sel -> "▶ ${i + 1}. "
+                    else -> "${i + 1}. "
                 }
-                y += meanSize * 1.06f
+                if (isCustom) {
+                    // [직접 말하기] 순서 — 한국어(인식 원문) → 현지어(번역) → 한글 발음
+                    val ko = row.meaningKo.trim().ifBlank { row.text.trim() }
+                    addMain(fitTextToWidth(prefix + ko, maxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain)
+                    y += origSize * 1.06f + pad1
+                    val foreign = row.text.trim()
+                    if (foreign.isNotBlank()) {
+                        addMain(fitTextToWidth(foreign, maxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel || isPicked, shade = shadeMain)
+                    }
+                    y += pronSize * 1.06f + pad2
+                    val pron = HangulPronunciation.normalize(row.pronunciation)
+                    if (pron.isNotBlank()) {
+                        addMain(fitTextToWidth(pron, maxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel || isPicked) HudShade.NORMAL else HudShade.DIM)
+                    }
+                    y += meanSize * 1.06f
+                } else {
+                    addMain(fitTextToWidth(prefix + row.text.trim(), maxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain)
+                    y += origSize * 1.06f + pad1
+                    val pron = HangulPronunciation.normalize(row.pronunciation)
+                    if (pron.isNotBlank()) {
+                        addMain(fitTextToWidth(pron, maxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel || isPicked, shade = shadeMain)
+                    }
+                    y += pronSize * 1.06f + pad2
+                    val meaning = row.meaningKo.trim()
+                    if (meaning.isNotBlank()) {
+                        addMain(fitTextToWidth("→ $meaning", maxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel || isPicked) HudShade.NORMAL else HudShade.DIM)
+                    }
+                    y += meanSize * 1.06f
+                }
                 if (i < replyCount - 1) {
-                    val divY = y + REPLY_ITEM_GAP / 2f
-                    rules.add(HudRule(pad, divY, width - pad, divY, HudShade.DIM, 1f))
-                    y += REPLY_ITEM_GAP
+                    // v1.3: 다음 칸이 [직접 말하기] 면 라벨 줄이 구분선 역할을 하므로 선을 긋지 않는다
+                    val nextIsCustom = replyOpts.getOrNull(i + 1)?.isCustom == true
+                    if (!nextIsCustom) {
+                        val divY = y + gap / 2f
+                        rules.add(HudRule(pad, divY, width - pad, divY, HudShade.DIM, 1f))
+                    }
+                    y += gap
                 }
             }
         }
@@ -574,8 +720,13 @@ object HudLayoutEngine {
         addBottom(fitTextToWidth(statusLine, statusMaxW, statusSize), stripCursor + statusSize * 0.82f, statusSize, bold = false, shade = HudShade.NORMAL, maxWidth = statusMaxW)
         stripCursor += statusSize * 1.24f + 4f
         val hintSize = HINT_SIZE_BASE * scale
-        val hint = if (replyCount > 0) "1탭: 답장 선택 · 길게: 상대 말 · 두 번 탭: 종료"
-        else "1탭: 재개·다음 · 길게: 상대 말 · 두 번 탭: 종료"
+        val replyPickedNow = replyPicked in 0 until replyCount
+        val hint = when {
+            replyCount > 0 && replyPickedNow -> "✓ 선택 완료"
+            replyCount > 0 && replyHasCustom -> "발음을 말하면 완료 · 1탭: 선택 · 길게: 직접 말하기"
+            replyCount > 0 -> "발음을 말하면 선택 · 1탭: 선택 · 길게: 직접 말하기"
+            else -> "1탭: 나↔상대 전환 · 두 번 탭: 종료"
+        }
         addBottom(fitTextToWidth(hint, maxW, hintSize), (stripCursor + hintSize * 0.82f).coerceAtMost(height - pad - hintSize * 0.2f), hintSize, bold = false, shade = HudShade.DIM)
 
         if (closingMessage.isNotBlank()) {

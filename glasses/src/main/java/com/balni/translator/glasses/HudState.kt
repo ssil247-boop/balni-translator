@@ -77,7 +77,16 @@ data class HudState(
     /** 화면에 넘길 하단 스트립 — 현재 자막의 스트립 우선, 없으면 유지 중인 스트립 */
     fun stripForHud(): String = subtitle?.strip?.takeIf { it.isNotBlank() } ?: retainedStrip
 
-    fun replyOptions(): List<ReplyOption> = replyMessage?.options.orEmpty().take(2)
+    fun replyOptions(): List<ReplyOption> = replyMessage?.options.orEmpty().take(3)
+
+    /** v1.3: 선택 완료된 항목 인덱스 (-1 = 없음) */
+    fun replyPicked(): Int = replyMessage?.picked ?: -1
+
+    /** v1.3: `[직접 말하기]` 항목이 붙어 있는가 */
+    fun hasCustomReply(): Boolean = replyOptions().any { it.isCustom }
+
+    /** v1.3: 답장 항목만 추천 답변 기준으로 센다(1탭 순환용) */
+    fun replyCount(): Int = replyOptions().size
 
     fun nightModeForHud(): Boolean = status?.night == true
 
