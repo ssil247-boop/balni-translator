@@ -323,7 +323,7 @@ def build_phone_preview():
 
     # 결과 카드 — 추천 2 + [직접 말하기] 3단 + ★ 저장
     card_top = y
-    round_rect(d, [cx - 6, y, cx + cw + 6, y + 402], 22, fill=SURFACE, outline=DIVIDER)
+    round_rect(d, [cx - 6, y, cx + cw + 6, y + 348], 22, fill=SURFACE, outline=DIVIDER)
     x2 = cx + 12
     y += 10
     draw_text(d, (x2, y), "내 말 → 영어 · 온라인 번역 · 직접 말하기", fk(16), PRIMARY, bold=True)
@@ -346,9 +346,9 @@ def build_phone_preview():
         draw_text(d, (x2 + 12, y + 41), f"({meaning})", fk(14), DIM)
         y += 64
     round_rect(d, [x2, y, x2 + cw - 24, y + 46], 12, fill=SURFACE2, outline=PRIMARY)
-    draw_text(d, (x2 + 12, y + 6), "자주 쓰는 문장에 저장 (별)", fk(15), PRIMARY, bold=True)
-    draw_text(d, (x2 + 12, y + 25), "★ 버튼 · 로컬 저장 · 0원 · 결과 카드에서 원탭", fk(13), DIM)
-    y = card_top + 408
+    draw_text(d, (x2 + 12, y + 6), "자주 쓰는 문장에 저장", fk(15), PRIMARY, bold=True)
+    draw_text(d, (x2 + 12, y + 25), "결과 카드 오른쪽 위 별 버튼 · 로컬 저장 · 0원", fk(13), DIM)
+    y = card_top + 356
 
     # 세션 요약 카드
     round_rect(d, [cx - 6, y, cx + cw + 6, y + 130], 22, fill=SURFACE, outline=DIVIDER)
