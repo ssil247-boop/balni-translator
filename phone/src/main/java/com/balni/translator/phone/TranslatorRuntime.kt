@@ -11,6 +11,7 @@ import com.balni.translator.shared.engine.ContextTurn
 import com.balni.translator.shared.engine.Direction
 import com.balni.translator.shared.engine.GeminiModelPolicy
 import com.balni.translator.shared.engine.GeminiProtocol
+import com.balni.translator.shared.engine.PrepNotes
 import com.balni.translator.shared.engine.IdempotencyStore
 import com.balni.translator.shared.engine.TonePolicy
 import com.balni.translator.shared.engine.TranslationResult
@@ -31,6 +32,11 @@ import com.balni.translator.shared.protocol.TranslatorCodec
 import com.balni.translator.shared.reply.FavoritePhrase
 import com.balni.translator.shared.reply.FavoritePhraseStore
 import com.balni.translator.shared.reply.ReplyVoiceMatcher
+import com.balni.translator.shared.rescue.RescuePhrase
+import com.balni.translator.shared.rescue.RescuePhrasePolicy
+import com.balni.translator.shared.rescue.RescueSet
+import com.balni.translator.shared.session.QuickGist
+import com.balni.translator.shared.session.QuickGistPolicy
 import com.balni.translator.shared.session.SessionCodec
 import com.balni.translator.shared.session.SessionLogEntry
 import com.balni.translator.shared.session.SessionState
@@ -39,6 +45,11 @@ import com.balni.translator.shared.session.SessionSummary
 import com.balni.translator.shared.text.HangulPronunciation
 import com.balni.translator.shared.text.SafetyPolicy
 import com.balni.translator.shared.text.TextCut
+import com.balni.translator.shared.text.TtsVoice
+import com.balni.translator.shared.engine.AutoLangDetect
+import com.balni.translator.shared.audio.ListenRangePolicy
+import com.balni.translator.shared.hud.EcoModePolicy
+import com.balni.translator.shared.turn.IdlePausePolicy
 import com.balni.translator.shared.turn.EchoGuard
 import com.balni.translator.shared.turn.SilenceClearPolicy
 import com.balni.translator.shared.turn.TurnEvent
@@ -156,6 +167,56 @@ object TranslatorRuntime {
     /** 펌업 전송 후 안경 `apk_result` 성공 확인 때까지 버전 코드를 보류한다(v1.1) */
     @Volatile var pendingPushedGlassesVersionCode: Int = 0
         internal set
+
+    // ── v1.4 상태 ─────────────────────────────────────────────────
+
+    /** v1.4 #14: 못 알아들었을 때 1탭 복구 문장 4종 */
+    @Volatile var rescuePhrases: List<RescuePhrase> = emptyList()
+        private set
+    @Volatile var rescueVisible: Boolean = false
+        private set
+    @Volatile var rescueBusy: Boolean = false
+        private set
+    @Volatile var rescueLang: String = ""
+        private set
+
+    /** v1.4 #15: 내가 답한 뒤 되묻기 질문 2개(내 말 결과 카드) */
+    @Volatile var followUps: List<ReplyOption> = emptyList()
+        private set
+
+    /** v1.4 #16: 최근 요점 — 저장 안 함(세션 종료 시 사라짐) */
+    @Volatile var quickGist: QuickGist? = null
+        private set
+    @Volatile var gistBusy: Boolean = false
+        private set
+
+    /** v1.4 #17: 준비 메모(세션 메모리 · 세션 종료 시 초기화. 저장 누른 것만 기기에 남음) */
+    @Volatile var prepNote: String = ""
+        private set
+
+    /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
+    @Volatile var idlePaused: Boolean = false
+        private set
+    private var lastActivityAtMs: Long = 0L
+
+    /** v1.4 #22: 20분 휴식 배지 1회 — sendStatus 할 때만 rest=true */
+    @Volatile private var restBadgeFlip: Boolean = false
+    private var restGen: Int = 0
+    private var restTask: Runnable? = null
+
+    /** v1.4 #20: 상대 안내 카드 1회 표시 대기 — UI 가 보여 주고 [dismissPartnerNotice] */
+    @Volatile var partnerNoticePending: Boolean = false
+        private set
+
+    /** v1.4 #18: 자동 감지 모드에서 마지막으로 감지한 지원 언어 */
+    @Volatile var autoDetectedLang: String = ""
+        private set
+
+    /** v1.4 #4: 폰 대화 기록 말풍선 — 메모리 전용 · 최대 20턴(세션 종료 시 삭제) */
+    data class TurnBubble(val speaker: String, val text: String, val translated: String, val atMs: Long)
+    @Volatile var historyBubbles: List<TurnBubble> = emptyList()
+        private set
+    private const val MAX_BUBBLES = 20
 
     private var retainedStrip: KeyStrip = KeyStrip()
     private var pendingPages: List<SubtitleMessage> = emptyList()
@@ -307,6 +368,14 @@ object TranslatorRuntime {
         }
     }
 
+    /** v1.4 #21: 5초마다 무음 시간 점검 — 대기 조건이면 일시정지 */
+    private val idleCheckRunnable = object : Runnable {
+        override fun run() {
+            try { checkIdlePause() } catch (_: Exception) {}
+            main.postDelayed(this, 5_000L)
+        }
+    }
+
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
@@ -317,6 +386,7 @@ object TranslatorRuntime {
             repository = TranslatorRepository(appContext, prefs, usageTracker, idempotency)
             favorites = FavoritePhraseStore.decode(prefs.favoritePhrasesJson)
             sessionSummary = SessionSummarizer.decode(prefs.sessionSummaryJson)
+            prepNote = if (prefs.prepNotePersist) prefs.prepNote else ""
             // sessionJson 을 실제로 읽어 턴을 복원한다(write-only 정리) — 없으면 lastTurn
             val savedSession = SessionCodec.decode(prefs.sessionJson)
             turnMachine.primeTurn(if (savedSession.turn.isNotBlank()) savedSession.turn else prefs.lastTurn)
@@ -338,6 +408,7 @@ object TranslatorRuntime {
             }
             initialized = true
             main.postDelayed(silenceCheckRunnable, 5_000L)
+            main.postDelayed(idleCheckRunnable, 5_000L)
         }
     }
 
@@ -424,6 +495,17 @@ object TranslatorRuntime {
         glassesSeqActive = false
         expectedGlassesSeq = 0
         echoGuard.releaseReadingLock(System.currentTimeMillis())
+        // v1.4: 세션 시작 시 초기화
+        rescueVisible = false
+        quickGist = null
+        followUps = emptyList()
+        autoDetectedLang = ""
+        historyBubbles = emptyList()
+        idlePaused = false
+        lastActivityAtMs = System.currentTimeMillis()
+        prepNote = if (prefs.prepNotePersist) prefs.prepNote else ""
+        partnerNoticePending = prefs.partnerNoticeOn
+        scheduleRestTimer()
         turnMachine.handle(TurnEvent.START)
         TranslatorService.startSession(appContext)
         updateGlassesMicRequest()
@@ -438,6 +520,7 @@ object TranslatorRuntime {
         cancelLockTimeout()
         cancelDisplayDone()
         cancelAutoContinue()
+        cancelRestTimer()
         TranslatorService.stopSession(appContext)
         turnMachine.handle(TurnEvent.STOP)
         echoGuard.releaseReadingLock(System.currentTimeMillis())
@@ -450,6 +533,13 @@ object TranslatorRuntime {
         glassesBuffer = null
         glassesVad.reset()
         glassesSeqActive = false
+        // v1.4 #17: 준비 메모는 세션 종료 시 초기화(명시적으로 저장한 것만 기기에 남는다)
+        prepNote = ""
+        rescueVisible = false
+        rescuePhrases = emptyList()
+        rescueLang = ""
+        idlePaused = false
+        partnerNoticePending = false
         updateGlassesMicRequest()
         glassesLink?.broadcast(TranslatorCodec.encodeClear())
         sendStatus()
@@ -469,6 +559,9 @@ object TranslatorRuntime {
         retainedStrip = KeyStrip()
         stripText = ""
         idempotency.clear()
+        quickGist = null
+        followUps = emptyList()
+        historyBubbles = emptyList()
         prefs.clearRecentTranslations()
         glassesLink?.replayJson = null
     }
@@ -530,6 +623,8 @@ object TranslatorRuntime {
     /** 폰 버튼 — 나 말하기. v1.3: 답장 표시 중이면 답장을 지우지 않고 `[직접 말하기]` 답변을 받는다 */
     fun chooseMe() {
         if (!sessionActive) startSession()
+        if (idlePaused) resumeFromIdle()
+        touchActivity()
         cancelLockTimeout()
         cancelAutoContinue()
         cancelReplyTimeout()
@@ -549,6 +644,8 @@ object TranslatorRuntime {
     /** 폰 버튼/안경 길게 누르기 — 상대 말하기 */
     fun chooseOther() {
         if (!sessionActive) startSession()
+        if (idlePaused) resumeFromIdle()
+        touchActivity()
         cancelLockTimeout()
         cancelAutoContinue()
         clearPendingRepliesOnGlasses()
@@ -560,6 +657,8 @@ object TranslatorRuntime {
 
     fun toggleTurn() {
         if (!sessionActive) startSession()
+        if (idlePaused) resumeFromIdle()
+        touchActivity()
         cancelLockTimeout()
         cancelAutoContinue()
         clearPendingRepliesOnGlasses()
@@ -575,10 +674,13 @@ object TranslatorRuntime {
     fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000) {
         if (!sessionActive || pendingRequest) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
+        // v1.4 #21: 대기 중 말이 들리면 즉시 재개
+        if (idlePaused) resumeFromIdle()
         // v1.2: 3초 이어듣기 대기 중에 말이 들어왔으면 그대로 번역한다
         cancelAutoContinue()
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
+        touchActivity()
         // v1.3 ①/②: 답장 대기 중(또는 `[내 차례]`로 열어 직접 답하는 중) 음성 → 발음 매칭·한국어 직접 답변
         if (pendingReplies != null && isReplyVoiceListening()) {
             handleReplyVoice(pcm, sampleRate)
@@ -599,7 +701,9 @@ object TranslatorRuntime {
             audioPcm = pcm,
             audioSec = audioSec,
             contextTurns = context,
-            nowMs = now
+            nowMs = now,
+            autoLang = prefs.autoLangMode,
+            prepNote = prepNote
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
     }
 
@@ -613,6 +717,7 @@ object TranslatorRuntime {
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
         lastRequestAtMs = now
+        touchActivity()
         pendingUtteranceMs = 0L
         pendingRequest = true
         turnMachine.handle(TurnEvent.VAD_END)
@@ -624,7 +729,9 @@ object TranslatorRuntime {
             directionKey = directionKey,
             textInput = clean,
             contextTurns = context,
-            nowMs = now
+            nowMs = now,
+            autoLang = prefs.autoLangMode,
+            prepNote = prepNote
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
     }
 
@@ -646,14 +753,32 @@ object TranslatorRuntime {
     }
 
     private fun applyResult(turn: String, outcome: TranslatorRepository.Outcome) {
-        val r = outcome.result ?: return
+        var r = outcome.result ?: return
         val now = System.currentTimeMillis()
+        touchActivity()
+        notice = outcome.notice
+        val isMine = r.direction == Direction.KO_TO_TARGET
+        var lang = prefs.targetLang
+        // v1.4 #18: 자동 언어 감지 모드 — 상대 턴 응답의 detected_lang·confidence 로 지원 언어면 그 언어로
+        if (prefs.autoLangMode && !isMine) {
+            val fromText = pendingUtteranceMs == 0L
+            when (val d = AutoLangDetect.decide(r.detectedLang, r.confidence, pendingUtteranceMs, fromText = fromText)) {
+                is AutoLangDetect.Decision.Switch -> {
+                    autoDetectedLang = d.targetLang
+                    lang = d.targetLang
+                }
+                is AutoLangDetect.Decision.Unsupported -> {
+                    notice = d.notice
+                    // 지원 밖 언어 — 원문만 보여 준다(번역·답장 제안 없음)
+                    r = r.copy(translationKo = "", replySuggestions = emptyList(), followUps = emptyList())
+                }
+                is AutoLangDetect.Decision.Keep -> { /* 직전 언어 유지 */ }
+            }
+        }
         pickFeedbackGen++
         lastResult = r
         lastResultAt = now
         lastError = ""
-        notice = outcome.notice
-        val isMine = r.direction == Direction.KO_TO_TARGET
 
         // 문맥용 최근 텍스트(음성 아님) — 최대 12개(800자 예산은 GeminiProtocol 이 줄 단위로 자른다)
         synchronized(recentTurns) {
@@ -663,6 +788,13 @@ object TranslatorRuntime {
             recentTurns.addLast(ContextTurn(speaker, text.take(600)))
             while (recentTurns.size > GeminiProtocol.MAX_CONTEXT_TURNS) recentTurns.removeFirst()
         }
+        // v1.4 #4: 폰 대화 기록 말풍선 — 메모리 전용 · 최대 20턴
+        addBubble(
+            speaker = if (isMine) "me" else "other",
+            text = if (isMine) r.translationKo else r.targetText,
+            translated = if (isMine) r.targetText else r.translationKo,
+            atMs = now
+        )
         // 키 스트립 (숫자·금액·시간·게이트) — 확인 전까지 유지
         val extracted = KeyInfoExtractor.extract(r.translationKo, r.targetText)
         retainedStrip = KeyStripPolicy.retain(retainedStrip, extracted)
@@ -671,13 +803,14 @@ object TranslatorRuntime {
         // 턴 상태 전이
         if (isMine) turnMachine.handle(TurnEvent.RESULT_MINE) else turnMachine.handle(TurnEvent.RESULT_OTHER)
 
-        val lang = prefs.targetLang
         val emergency = HangulPronunciation.isEmergency(r.translationKo) || HangulPronunciation.isEmergency(r.targetText)
         val urgent = HangulPronunciation.isUrgent(r.translationKo) || HangulPronunciation.isUrgent(r.targetText)
         val badge = buildBadge(isMine, lang, r, emergency)
         val mainRaw = (if (isMine) HangulPronunciation.forHud(r.targetText, r.pronunciationHangul) else r.translationKo)
             .ifBlank { r.translationKo.ifBlank { r.targetText } }
         val replies = if (!isMine) buildReplyMessage(r, now) else null
+        // v1.4 #15: 내 말 뒤 되묻기 질문 2개 — 같은 Gemini 응답(follow_ups), 추가 호출 0
+        followUps = if (isMine) buildFollowUps(r) else emptyList()
         val stateText = when {
             isMine -> "읽는 중 · 마이크 꺼짐 — 1탭으로 계속"
             replies != null -> "답장을 고르거나 발음해 보세요"
@@ -701,7 +834,8 @@ object TranslatorRuntime {
             clearPendingRepliesOnGlasses()
             echoGuard.onPronunciationShown(now, mainRaw)
             // 잠금 타임아웃은 세대 가드 — 새 자막이 오면 옛 타임아웃이 새 잠금을 풀지 않는다
-            scheduleLockTimeout(HangulPronunciation.readingLockMs(mainRaw))
+            // v1.4 #19: 읽기 잠금 상한 30초
+            scheduleLockTimeout(ListenRangePolicy.capReadingLockMs(HangulPronunciation.readingLockMs(mainRaw)))
         } else if (replies != null) {
             pendingReplies = replies
             replyStage = ReplyVoiceStage.CHOOSING
@@ -720,10 +854,30 @@ object TranslatorRuntime {
         saveRecentResult(r, badge, now)
 
         // TTS (기본 OFF — 켰을 때만, 통화 중에는 안 함)
-        // v1.1: 내 말 차례에 내 한국어 원문(translationKo)을 읽지 않는다 — 한글 발음만 읽는다
+        // v1.4 #5: 내 말은 >>상대 언어 TTS<<(현지어)로 읽어 들려준다 — 목소리·속도 설정 적용, 미지원 로케일은 한글 발음 폴백
         if (prefs.ttsOn) {
-            val ttsText = if (isMine) r.pronunciationHangul else r.translationKo
-            if (ttsText.isNotBlank()) TranslatorService.speak(appContext, ttsText)
+            if (isMine) {
+                val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+                if (ttsText.isNotBlank()) {
+                    TranslatorService.speak(
+                        appContext, ttsText,
+                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                        lang = lang,
+                        pitch = TtsVoice.pitch(prefs.ttsVoice),
+                        fallbackText = r.pronunciationHangul
+                    )
+                }
+            } else {
+                val ttsText = r.translationKo
+                if (ttsText.isNotBlank()) {
+                    TranslatorService.speak(
+                        appContext, ttsText,
+                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                        lang = "ko",
+                        pitch = TtsVoice.pitch(prefs.ttsVoice)
+                    )
+                }
+            }
         }
 
         updateGlassesMicRequest()
@@ -732,10 +886,31 @@ object TranslatorRuntime {
         notifyListeners()
     }
 
+    private fun addBubble(speaker: String, text: String, translated: String, atMs: Long) {
+        val t = text.trim()
+        val tr = translated.trim()
+        if (t.isBlank() && tr.isBlank()) return
+        val next = (historyBubbles + TurnBubble(speaker, t, tr, atMs)).takeLast(MAX_BUBBLES)
+        historyBubbles = next
+    }
+
+    /** v1.4 #15: 되묻기 질문 최대 2개 — 이름 마스킹 · 3요소(현지어·한글 발음·뜻) */
+    private fun buildFollowUps(r: TranslationResult): List<ReplyOption> {
+        val name = prefs.partnerName
+        return r.followUps.take(2).map {
+            ReplyOption(
+                text = HudLayoutEngine.maskName(it.text.trim(), name),
+                pronunciation = HangulPronunciation.normalize(HudLayoutEngine.maskName(it.pronunciationHangul, name)),
+                meaningKo = HudLayoutEngine.maskName(it.meaningKo.trim(), name)
+            )
+        }.filter { it.text.isNotBlank() || it.pronunciation.isNotBlank() }
+    }
+
     private fun buildBadge(isMine: Boolean, lang: String, r: TranslationResult, emergency: Boolean): String {
         var base = if (isMine) UiPolicy.myBadge(lang) else UiPolicy.otherBadge(lang)
         if (r.engine == TranslationResult.ENGINE_MLKIT) base += " · ${FallbackPolicy.MLKIT_NO_CONTEXT_BADGE}"
-        if (prefs.autoDetect && r.detectedLang.isNotBlank()) base += " · 감지 ${r.detectedLang}"
+        if (prefs.autoDetect && r.detectedLang.isNotBlank() && !prefs.autoLangMode) base += " · 감지 ${r.detectedLang}"
+        if (prefs.autoLangMode && !isMine && autoDetectedLang.isNotBlank()) base += " · 자동 감지 ${UiPolicy.langLabel(autoDetectedLang)}"
         base = SafetyPolicy.badge(base, r.translationKo + " " + r.targetText + " " + r.meaningNote, r.safetyFlag)
         if (emergency) base += " · 🚨 긴급"
         return base
@@ -770,6 +945,11 @@ object TranslatorRuntime {
         val sizeForWrap = Prefs.wrapFontPx(fontKey, urgent)
         val lineCount = Prefs.linesForFontKey(fontKey)
         val pagesLines = TextCut.paginate(mainRaw, 448f, sizeForWrap, lineCount)
+        // v1.4 #13: 발음 강약·억양 안내 — 설정 ON · 내 말 · 가이드 있을 때 첫 페이지에 싣는다(추가 API 호출 0)
+        val guide = r.pronunciationGuide
+        val guideWire = if (isMine && prefs.pronGuideOn && guide != null && guide.hasMarkers) {
+            guide.encode()
+        } else ""
         return pagesLines.mapIndexed { idx, lines ->
             SubtitleMessage(
                 id = "${r.requestId}-p${idx + 1}",
@@ -788,7 +968,8 @@ object TranslatorRuntime {
                 urgent = urgent,
                 page = idx + 1,
                 pages = pagesLines.size,
-                sentAtMillis = now
+                sentAtMillis = now,
+                pronGuide = if (idx == 0) guideWire else ""
             )
         }
     }
@@ -983,7 +1164,9 @@ object TranslatorRuntime {
             directionKey = Direction.KO_TO_TARGET.key,
             textInput = source,
             contextTurns = context,
-            nowMs = now
+            nowMs = now,
+            autoLang = prefs.autoLangMode,
+            prepNote = prepNote
         ) { outcome ->
             main.post {
                 pendingRequest = false
@@ -1001,21 +1184,24 @@ object TranslatorRuntime {
     }
 
     /** 저장된 문장(API 호출 0) 또는 다시 번역한 문장을 내 말 카드로 보여 준다 */
-    private fun deliverMineStored(r: TranslationResult, badgeSuffix: String, now: Long) {
+    private fun deliverMineStored(r: TranslationResult, badgeSuffix: String, now: Long, noticeText: String = "⭐ 자주 쓰는 문장을 보여 드려요 — 소리내어 읽어 보세요") {
         pickFeedbackGen++
+        touchActivity()
         lastResult = r
         lastResultAt = now
         lastError = ""
-        notice = "⭐ 자주 쓰는 문장을 보여 드려요 — 소리내어 읽어 보세요"
+        notice = noticeText
+        followUps = emptyList()
         synchronized(recentTurns) {
             recentTurns.addLast(ContextTurn("me", r.translationKo.take(200)))
             while (recentTurns.size > GeminiProtocol.MAX_CONTEXT_TURNS) recentTurns.removeFirst()
         }
+        addBubble("me", r.translationKo, r.targetText, now)
         if (turnMachine.state != TurnState.SHOW_MINE) {
             turnMachine.handle(TurnEvent.TAP_ME)
             turnMachine.handle(TurnEvent.RESULT_MINE)
         }
-        val lang = prefs.targetLang
+        val lang = if (prefs.autoLangMode && autoDetectedLang.isNotBlank()) autoDetectedLang else prefs.targetLang
         val mainRaw = HangulPronunciation.forHud(r.targetText, r.pronunciationHangul)
             .ifBlank { r.targetText.ifBlank { r.translationKo } }
         val badge = SafetyPolicy.badge(UiPolicy.myBadge(lang) + " · $badgeSuffix", r.translationKo + " " + r.targetText, "")
@@ -1029,16 +1215,323 @@ object TranslatorRuntime {
             glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(it))
         }
         echoGuard.onPronunciationShown(now, mainRaw)
-        scheduleLockTimeout(HangulPronunciation.readingLockMs(mainRaw))
+        scheduleLockTimeout(ListenRangePolicy.capReadingLockMs(HangulPronunciation.readingLockMs(mainRaw)))
         appendSessionLog(r, isMine = true, lang = lang, now = now)
         saveRecentResult(r, badge, now)
         if (prefs.ttsOn) {
-            val ttsText = r.pronunciationHangul.ifBlank { r.targetText }
-            if (ttsText.isNotBlank()) TranslatorService.speak(appContext, ttsText)
+            val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+            if (ttsText.isNotBlank()) {
+                TranslatorService.speak(
+                    appContext, ttsText,
+                    rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                    lang = lang,
+                    pitch = TtsVoice.pitch(prefs.ttsVoice),
+                    fallbackText = r.pronunciationHangul
+                )
+            }
         }
         updateGlassesMicRequest()
         sendStatus()
         notifyListeners()
+    }
+
+    // ── v1.4 #14 복구 문장 4종 (로컬 캐시 · 평소 API 0회) ────────────────
+
+    private fun activeTargetLang(): String =
+        if (prefs.autoLangMode && autoDetectedLang.isNotBlank()) autoDetectedLang else prefs.targetLang
+
+    fun requestRescue() {
+        if (pendingReplies != null || turnMachine.state == TurnState.REPLY_WAIT) {
+            notice = "답장을 고르는 중에는 복구 문장을 열 수 없어요"
+            notifyListeners(); return
+        }
+        val lang = activeTargetLang()
+        val cache = RescuePhrasePolicy.decodeCache(prefs.rescueCacheJson)
+        val found = RescuePhrasePolicy.lookup(lang, cache)
+        if (found != null) {
+            rescueLang = lang
+            rescuePhrases = found.phrases
+            rescueVisible = true
+            notice = ""
+            notifyListeners(); return
+        }
+        val apiKey = prefs.geminiApiKey
+        if (apiKey.isBlank()) {
+            notice = "이 언어의 복구 문장은 아직 준비되지 않았어요 — API 키를 입력하면 한 번만 만들어 둘게요"
+            notifyListeners(); return
+        }
+        if (!repository.isOnline()) {
+            notice = "인터넷이 없어 복구 문장을 준비하지 못했어요 — 잠시 뒤 다시 시도해 주세요"
+            notifyListeners(); return
+        }
+        if (rescueBusy) return
+        rescueBusy = true
+        notice = "복구 문장을 준비하는 중이에요…"
+        notifyListeners()
+        val model = prefs.modelId
+        Thread {
+            val call = runCatching {
+                GeminiClient(apiKey, model, idempotency).callRaw(RescuePhrasePolicy.buildBody(lang, model), readTimeoutMs = 15_000)
+            }.getOrElse { e ->
+                GeminiClient.RawResult(false, errorKind = FallbackPolicy.KIND_SERVER, message = e.message ?: "요청 실패")
+            }
+            main.post {
+                rescueBusy = false
+                val set = if (call.ok) RescuePhrasePolicy.parseResponse(call.text, lang) else null
+                if (set != null) {
+                    val merged = cache + (lang to set)
+                    prefs.rescueCacheJson = RescuePhrasePolicy.encodeCache(merged)
+                    rescueLang = lang
+                    rescuePhrases = set.phrases
+                    rescueVisible = true
+                    notice = ""
+                    usageTracker.record(System.currentTimeMillis(), model, UsageMeter.estimateInputTokens(0.0, 0, 0), UsageMeter.estimateOutputTokens(set.phrases.joinToString("") { it.text }))
+                    prefs.saveUsage(usageTracker.usage)
+                } else {
+                    notice = if (call.ok) "복구 문장을 해석하지 못했어요 — 잠시 뒤 다시 시도해 주세요"
+                    else "복구 문장을 만들지 못했어요 (${call.message.ifBlank { "네트워크 오류" }})"
+                }
+                notifyListeners()
+            }
+        }.start()
+    }
+
+    fun closeRescue() {
+        if (rescueVisible) { rescueVisible = false; notifyListeners() }
+    }
+
+    /** 복구 문장 1탭 전송 — 기존 내 말 보내기 경로(HUD·TTS·180° 카드) 재사용 */
+    fun sendRescuePhrase(index: Int) {
+        val phrase = rescuePhrases.getOrNull(index) ?: return
+        if (pendingReplies != null && turnMachine.state == TurnState.REPLY_WAIT) {
+            notice = "답장을 고르는 중에는 복구 문장을 보낼 수 없어요"
+            notifyListeners(); return
+        }
+        if (!sessionActive) startSession()
+        if (pendingRequest) return
+        val now = System.currentTimeMillis()
+        val lang = rescueLang.ifBlank { activeTargetLang() }
+        val r = TranslationResult(
+            requestId = "rescue-$now-$index",
+            direction = Direction.KO_TO_TARGET,
+            translationKo = phrase.ko,
+            targetText = phrase.text,
+            pronunciationHangul = phrase.pronunciation,
+            confidence = 1.0,
+            model = prefs.modelId,
+            engine = TranslationResult.ENGINE_GEMINI
+        )
+        cancelLockTimeout(); cancelDisplayDone(); cancelAutoContinue()
+        clearPendingRepliesOnGlasses()
+        echoGuard.releaseReadingLock(now)
+        rescueVisible = false
+        deliverMineStored(
+            r,
+            if (lang == prefs.targetLang) "복구 문장" else "복구 문장 · ${UiPolicy.langLabel(lang)}",
+            now,
+            "복구 문장을 보여 드려요 — 소리내어 읽어 보세요"
+        )
+    }
+
+    // ── v1.4 #15 되묻기 질문 보내기 ─────────────────────────────────
+
+    fun sendFollowUp(index: Int) {
+        val opt = followUps.getOrNull(index) ?: return
+        if (!sessionActive) startSession()
+        if (pendingRequest) return
+        val now = System.currentTimeMillis()
+        val lang = activeTargetLang()
+        val r = TranslationResult(
+            requestId = "follow-$now-$index",
+            direction = Direction.KO_TO_TARGET,
+            translationKo = opt.meaningKo.ifBlank { opt.text },
+            targetText = opt.text,
+            pronunciationHangul = opt.pronunciation,
+            confidence = 1.0,
+            model = prefs.modelId,
+            engine = lastResult?.engine ?: TranslationResult.ENGINE_GEMINI
+        )
+        cancelLockTimeout(); cancelDisplayDone(); cancelAutoContinue()
+        clearPendingRepliesOnGlasses()
+        echoGuard.releaseReadingLock(now)
+        deliverMineStored(
+            r,
+            if (lang == prefs.targetLang) "되묻기 질문" else "되묻기 질문 · ${UiPolicy.langLabel(lang)}",
+            now,
+            "되묻기 질문을 보여 드려요 — 소리내어 읽어 보세요"
+        )
+    }
+
+    // ── v1.4 #16 최근 요점 (메모리 최근 6턴 · 저장 안 함) ──────────────
+
+    fun generateQuickGist() {
+        if (gistBusy) return
+        if (pendingReplies != null || turnMachine.state == TurnState.REPLY_WAIT) {
+            notice = "답장을 고르는 중에는 최근 요점을 만들 수 없어요"
+            notifyListeners(); return
+        }
+        val turns = synchronized(recentTurns) { recentTurns.toList() }
+        val transcript = QuickGistPolicy.buildTranscript(turns)
+        if (transcript.isBlank()) {
+            notice = "요약할 대화가 아직 없어요"
+            notifyListeners(); return
+        }
+        val apiKey = prefs.geminiApiKey
+        if (apiKey.isBlank()) {
+            notice = "API 키를 입력해야 최근 요점을 만들 수 있어요"
+            notifyListeners(); return
+        }
+        if (!repository.isOnline()) {
+            notice = "인터넷이 없어 최근 요점을 건너뛰었어요"
+            notifyListeners(); return
+        }
+        val model = prefs.modelId
+        gistBusy = true
+        notice = "최근 요점을 정리하는 중이에요…"
+        notifyListeners()
+        Thread {
+            val call = runCatching {
+                GeminiClient(apiKey, model, idempotency).callRaw(QuickGistPolicy.buildBody(transcript, model), readTimeoutMs = 15_000)
+            }.getOrElse { e ->
+                GeminiClient.RawResult(false, errorKind = FallbackPolicy.KIND_SERVER, message = e.message ?: "요청 실패")
+            }
+            main.post {
+                gistBusy = false
+                val now = System.currentTimeMillis()
+                val gist = if (call.ok) QuickGistPolicy.parseResponse(call.text, now, model) else null
+                if (gist != null) {
+                    quickGist = gist
+                    val outText = gist.situation + gist.targetWants + gist.myReply
+                    usageTracker.record(
+                        now, model,
+                        UsageMeter.estimateInputTokens(0.0, QuickGistPolicy.SYSTEM_PROMPT.length + transcript.length, 0),
+                        UsageMeter.estimateOutputTokens(outText)
+                    )
+                    prefs.saveUsage(usageTracker.usage)
+                    notice = "최근 요점을 정리했어요 — 저장하지 않아요"
+                    lastError = ""
+                } else {
+                    notice = if (call.ok) "최근 요점을 해석하지 못했어요"
+                    else "최근 요점을 만들지 못했어요 (${call.message.ifBlank { "네트워크 오류" }})"
+                }
+                notifyListeners()
+            }
+        }.start()
+    }
+
+    fun clearQuickGist() {
+        quickGist = null
+        notifyListeners()
+    }
+
+    // ── v1.4 #17 준비 메모 ───────────────────────────────────────────
+
+    /** 준비 메모 설정 — `save=true` 일 때만 기기 로컬에 남긴다(기본 비저장 · 세션 종료 시 초기화) */
+    fun setPrepNote(text: String, save: Boolean) {
+        val clean = PrepNotes.normalize(text)
+        prepNote = clean
+        if (save) {
+            prefs.prepNote = clean
+            prefs.prepNotePersist = true
+        } else {
+            prefs.clearPrepNote()
+        }
+        notifyListeners()
+    }
+
+    fun clearPrepNote() {
+        prepNote = ""
+        prefs.clearPrepNote()
+        notifyListeners()
+    }
+
+    // ── v1.4 #20 상대 안내 카드 ────────────────────────────────────
+
+    fun dismissPartnerNotice() {
+        if (partnerNoticePending) {
+            partnerNoticePending = false
+            notifyListeners()
+        }
+    }
+
+    // ── v1.4 #22 배터리 절약 + 눈 피로 방지: 20분 휴식 배지 ────────
+
+    private fun cancelRestTimer() {
+        restGen++
+        restTask?.let { main.removeCallbacks(it) }
+        restTask = null
+    }
+
+    /** 20분마다 짧은 배지 1회 — 세션은 끊지 않는다 */
+    private fun scheduleRestTimer() {
+        cancelRestTimer()
+        if (!prefs.ecoMode) return
+        val gen = restGen
+        val task = Runnable {
+            if (gen != restGen) return@Runnable
+            if (!sessionActive) return@Runnable
+            if (prefs.ecoMode) {
+                restBadgeFlip = true
+                sendStatus()
+                restBadgeFlip = false
+                notifyListeners()
+            }
+            scheduleRestTimer()
+        }
+        restTask = task
+        main.postDelayed(task, EcoModePolicy.REST_INTERVAL_MS)
+    }
+
+    /** 설정에서 배터리 절약 + 눈 피로 방지 모드를 켜고 끌 때 */
+    fun onEcoSettingChanged() {
+        if (prefs.ecoMode && sessionActive) scheduleRestTimer() else cancelRestTimer()
+        sendStatus()
+        notifyListeners()
+    }
+
+    // ── v1.4 #21 무음 자동 일시정지 ─────────────────────────────────
+
+    private fun touchActivity() { lastActivityAtMs = System.currentTimeMillis() }
+
+    private fun enterIdlePause() {
+        if (idlePaused || !sessionActive) return
+        idlePaused = true
+        notice = IdlePausePolicy.PAUSED_LINE
+        updateGlassesMicRequest()
+        sendStatus()
+        TranslatorService.instance?.refreshNotification()
+        notifyListeners()
+    }
+
+    /** 안경 1탭 · 폰 버튼 · 소리 감지 → 즉시 재개 */
+    fun resumeFromIdle() {
+        if (!idlePaused) return
+        idlePaused = false
+        notice = ""
+        touchActivity()
+        updateGlassesMicRequest()
+        sendStatus()
+        TranslatorService.instance?.refreshNotification()
+        notifyListeners()
+    }
+
+    /** 5초 주기 점검 — 무음이 설정 시간(1분/3분)을 넘으면 대기로 들어간다 */
+    private fun checkIdlePause() {
+        if (!sessionActive || idlePaused || pendingRequest) return
+        val now = System.currentTimeMillis()
+        val idleMs = now - (if (lastActivityAtMs > 0L) lastActivityAtMs else now)
+        val should = IdlePausePolicy.shouldPause(
+            mode = prefs.idlePauseMode,
+            sessionActive = sessionActive,
+            idleMs = idleMs,
+            pendingRequest = pendingRequest,
+            ttsPlaying = echoGuard.ttsPlaying,
+            callActive = echoGuard.callActive,
+            readingLocked = echoGuard.isReadingLocked(now),
+            replyWaiting = pendingReplies != null || turnMachine.state == TurnState.REPLY_WAIT,
+            noticeShowing = false
+        )
+        if (should) enterIdlePause()
     }
 
     // ── v1.3 ⑧ 안경 글자 크기 설정 변경 ─────────────────────────────────
@@ -1131,7 +1624,9 @@ object TranslatorRuntime {
             directionKey = Direction.KO_TO_TARGET.key,
             textInput = text,
             contextTurns = context,
-            nowMs = now
+            nowMs = now,
+            autoLang = prefs.autoLangMode,
+            prepNote = prepNote
         ) { outcome -> main.post { handleCustomReplyOutcome(outcome) } }
         sendStatus(); notifyListeners()
     }
@@ -1148,7 +1643,9 @@ object TranslatorRuntime {
             audioPcm = pcm,
             audioSec = pcm.size / (sampleRate * 2.0),
             contextTurns = context,
-            nowMs = now
+            nowMs = now,
+            autoLang = prefs.autoLangMode,
+            prepNote = prepNote
         ) { outcome -> main.post { handleCustomReplyOutcome(outcome) } }
         sendStatus(); notifyListeners()
     }
@@ -1264,6 +1761,8 @@ object TranslatorRuntime {
             recentTurns.addLast(ContextTurn("me", r.translationKo.take(200)))
             while (recentTurns.size > GeminiProtocol.MAX_CONTEXT_TURNS) recentTurns.removeFirst()
         }
+        addBubble("me", r.translationKo, r.targetText, now)
+        followUps = emptyList()
         val mainRaw = HangulPronunciation.forHud(r.targetText, r.pronunciationHangul)
             .ifBlank { r.targetText.ifBlank { r.translationKo } }
         val badge = SafetyPolicy.badge(
@@ -1276,10 +1775,21 @@ object TranslatorRuntime {
         pendingPages = pages
         pageIndex = 0
         echoGuard.onPronunciationShown(now, mainRaw)
-        scheduleLockTimeout(HangulPronunciation.readingLockMs(mainRaw))
+        scheduleLockTimeout(ListenRangePolicy.capReadingLockMs(HangulPronunciation.readingLockMs(mainRaw)))
         appendSessionLog(r, isMine = true, lang = lang, now = now)
         saveRecentResult(r, badge, now)
-        if (prefs.ttsOn && r.pronunciationHangul.isNotBlank()) TranslatorService.speak(appContext, r.pronunciationHangul)
+        if (prefs.ttsOn) {
+            val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+            if (ttsText.isNotBlank()) {
+                TranslatorService.speak(
+                    appContext, ttsText,
+                    rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                    lang = lang,
+                    pitch = TtsVoice.pitch(prefs.ttsVoice),
+                    fallbackText = r.pronunciationHangul
+                )
+            }
+        }
         // ✓ 피드백을 잠깐 보여 준 뒤 자막 전송
         val gen = ++pickFeedbackGen
         main.postDelayed({
@@ -1395,6 +1905,12 @@ object TranslatorRuntime {
 
     fun handleTap(kind: String, index: Int = -1) {
         val now = System.currentTimeMillis()
+        touchActivity()
+        // v1.4 #21: 무음 대기 중 1탭 = 재개만(턴 전환·선택 없음)
+        if (idlePaused) {
+            resumeFromIdle()
+            return
+        }
         cancelAutoContinue()
         when (kind) {
             TapMessage.KIND_PICK -> {
@@ -1538,9 +2054,9 @@ object TranslatorRuntime {
 
     private fun buildStatusMessage(text: String = ""): StatusMessage {
         val now = System.currentTimeMillis()
-        val micOpen = sessionActive && turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && !pendingRequest
+        val micOpen = sessionActive && !idlePaused && turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && !pendingRequest
         return StatusMessage(
-            text = text,
+            text = if (idlePaused) IdlePausePolicy.PAUSED_LINE else text,
             count = 0,
             message = "",
             connected = linkConnected(),
@@ -1551,7 +2067,10 @@ object TranslatorRuntime {
             tone = TonePolicy.label(prefs.toneMode),
             night = prefs.nightMode,
             autoContinue = autoContinueArmed,
-            earbudTts = prefs.ttsOn && TranslatorService.earbudReady
+            earbudTts = prefs.ttsOn && TranslatorService.earbudReady,
+            eco = prefs.ecoMode,
+            rest = restBadgeFlip,
+            idlePaused = idlePaused
         )
     }
 
@@ -1565,7 +2084,7 @@ object TranslatorRuntime {
     fun updateGlassesMicRequest() {
         val service = TranslatorService.instance ?: return
         val now = System.currentTimeMillis()
-        val want = sessionActive && prefs.micPath.usesGlassesMic &&
+        val want = sessionActive && !idlePaused && prefs.micPath.usesGlassesMic &&
             turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && linkConnected() && !pendingRequest
         if (want == glassesMicRequested) return
         glassesMicRequested = want

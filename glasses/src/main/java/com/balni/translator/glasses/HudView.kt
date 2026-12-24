@@ -106,7 +106,8 @@ class HudView @JvmOverloads constructor(
             nightMode = state.nightModeForHud(),
             toneLabel = state.status?.tone.orEmpty(),
             autoContinue = state.status?.autoContinue == true,
-            earbudTts = state.status?.earbudTts == true
+            earbudTts = state.status?.earbudTts == true,
+            ecoMode = state.ecoModeForHud()
         )
     }
 

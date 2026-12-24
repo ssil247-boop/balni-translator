@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 14개 언어 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 4 / versionName 1.3)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 4 / versionName 1.3)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 5 / versionName 1.4)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 5 / versionName 1.4)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29` · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.4 (versionCode 5)**: ⑬ 발음 강약·억양 큰 카드(같은 1콜 응답) · ⑭ 복구 문장 4종 · ⑮ 되묻기 질문 2개 · ⑯ 최근 요점 1탭(저장 안 함) · ⑰ 준비 메모 · ⑱ 자동 언어 감지(선택) · ⑲ 듣기 범위 프리셋 · ⑳ 상대 안내 카드 · ㉑ 무음 자동 일시정지 · ㉒ 배터리 절약 + 눈 피로 방지(기본 ON) · ④ 대화 기록 말풍선 · ⑤ 현지어 TTS. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.3 (versionCode 4)**: 음성 발음 매칭 답장 선택 · `[직접 말하기]` 3번째 칸(한국어→현지어→한글 발음, 발음 읽으면 완료) · 탄력 레이아웃 · 안경 1탭 나↔상대 전환(자동 턴 전환 기본 OFF) · 자주 쓰는 문장(로컬 0원) · 세션 요약 카드(옵트인) · 안경 글자 크기 3단계 · 프롬프트/문구/화면 자연스러움. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.2 (versionCode 3)**: 상단 우측 배터리 % 상시 · 추천 답변 3단×2건 레이아웃 · HUD 터치 복구(P0-04) · 첫 설치 연결 복구(P0-05) · 언어칩 4개+14개 그리드 · 가독성 상향 · 3초 자동 이어듣기 · 블루투스 이어폰 TTS · 사용량(추정치) · 읽기 잠금 최대 12초. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.1 (versionCode 2)**: 2지선다 답장 제안(안경 25px×2행 한글 발음 · 1탭 pick) · 톤·관계 프로필/용어집 · 적응형 VAD · 통화/단위 파서 · SAFETY 차단 · 프라이버시 초기화 · 세션 기록 SRT/VTT/CSV · HUD 겹침 0px. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
@@ -36,8 +37,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.3.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 4 · versionName 1.3 |
-| `BalniTranslator-Glasses-v1.3.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 4 · versionName 1.3 |
+| `BalniTranslator-Phone-v1.4.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 5 · versionName 1.4 |
+| `BalniTranslator-Glasses-v1.4.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 5 · versionName 1.4 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 

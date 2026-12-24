@@ -90,6 +90,15 @@ data class HudState(
 
     fun nightModeForHud(): Boolean = status?.night == true
 
+    /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 */
+    fun ecoModeForHud(): Boolean = status?.eco == true
+
+    /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
+    fun idlePausedForHud(): Boolean = status?.idlePaused == true
+
+    /** v1.4 #22: 20분 휴식 배지 1회 */
+    fun restBadgeDue(): Boolean = status?.rest == true
+
     /** 안내 한 줄 — 자막이 있어도 보여 준다(P1-08). 터치 잠금이 가장 먼저 */
     fun noticeForHud(): String = when {
         touchLocked -> "🔒 터치 잠금 — 길게 두 번으로 해제"

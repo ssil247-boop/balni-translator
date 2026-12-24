@@ -39,6 +39,14 @@ object Protocol {
     const val PAGE = "page"
     const val PAGES = "pages"
     const val SENT_AT = "sentAt"
+    /** v1.4 #13: 발음 강약·억양 안내 압축 JSON (`,PronunciationGuide.encode()`) */
+    const val PRON_GUIDE = "pg"
+    /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 ON */
+    const val ECO = "eco"
+    /** v1.4 #22: 20분 연속 사용 휴식 배지 1회 */
+    const val REST = "rest"
+    /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
+    const val IDLE = "idle"
 
     const val STATUS_TEXT = "text"
     const val CONNECTED = "conn"
@@ -137,7 +145,9 @@ data class SubtitleMessage(
     val urgent: Boolean = false,
     val page: Int = 1,
     val pages: Int = 1,
-    val sentAtMillis: Long = 0L
+    val sentAtMillis: Long = 0L,
+    /** v1.4 #13: 발음 강약·억양 안내 — 없으면 ""(기존 표시) */
+    val pronGuide: String = ""
 )
 
 /** 폰 → 안경: 상태 한 줄 + 하단 스트립 상태 */
@@ -157,7 +167,13 @@ data class StatusMessage(
     /** v1.2: 3초 자동 이어듣기 대기 중 */
     val autoContinue: Boolean = false,
     /** v1.2: 이어폰 TTS 켬 */
-    val earbudTts: Boolean = false
+    val earbudTts: Boolean = false,
+    /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 ON */
+    val eco: Boolean = false,
+    /** v1.4 #22: 20분 연속 사용 휴식 배지 1회 표시 */
+    val rest: Boolean = false,
+    /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
+    val idlePaused: Boolean = false
 )
 
 /**
@@ -255,6 +271,7 @@ object TranslatorCodec {
         sb.append(q(Protocol.PAGE)).append(':').append(m.page).append(',')
         sb.append(q(Protocol.PAGES)).append(':').append(m.pages).append(',')
         sb.append(q(Protocol.SENT_AT)).append(':').append(m.sentAtMillis)
+        if (m.pronGuide.isNotBlank()) sb.append(',').append(q(Protocol.PRON_GUIDE)).append(':').append(q(m.pronGuide))
         sb.append('}')
         return sb.toString()
     }
@@ -281,7 +298,8 @@ object TranslatorCodec {
             urgent = map.bool(Protocol.URGENT),
             page = map.num(Protocol.PAGE).toInt().takeIf { it >= 1 } ?: 1,
             pages = map.num(Protocol.PAGES).toInt().takeIf { it >= 1 } ?: 1,
-            sentAtMillis = map.num(Protocol.SENT_AT).toLong()
+            sentAtMillis = map.num(Protocol.SENT_AT).toLong(),
+            pronGuide = map.str(Protocol.PRON_GUIDE)
         )
     }
 
@@ -300,7 +318,10 @@ object TranslatorCodec {
         sb.append(q(Protocol.TONE)).append(':').append(q(s.tone)).append(',')
         sb.append(q(Protocol.NIGHT)).append(':').append(s.night).append(',')
         sb.append(q(Protocol.AUTO_CONTINUE)).append(':').append(s.autoContinue).append(',')
-        sb.append(q(Protocol.EARBUD_TTS)).append(':').append(s.earbudTts)
+        sb.append(q(Protocol.EARBUD_TTS)).append(':').append(s.earbudTts).append(',')
+        sb.append(q(Protocol.ECO)).append(':').append(s.eco).append(',')
+        sb.append(q(Protocol.REST)).append(':').append(s.rest).append(',')
+        sb.append(q(Protocol.IDLE)).append(':').append(s.idlePaused)
         sb.append('}')
         return sb.toString()
     }
@@ -320,7 +341,10 @@ object TranslatorCodec {
             tone = map.str(Protocol.TONE),
             night = map.bool(Protocol.NIGHT),
             autoContinue = map.bool(Protocol.AUTO_CONTINUE),
-            earbudTts = map.bool(Protocol.EARBUD_TTS)
+            earbudTts = map.bool(Protocol.EARBUD_TTS),
+            eco = map.bool(Protocol.ECO),
+            rest = map.bool(Protocol.REST),
+            idlePaused = map.bool(Protocol.IDLE)
         )
     }
 

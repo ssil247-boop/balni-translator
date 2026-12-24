@@ -5,6 +5,8 @@ import com.balni.translator.shared.protocol.ReplyOption
 import com.balni.translator.shared.protocol.StatusMessage
 import com.balni.translator.shared.protocol.SubtitleMessage
 import com.balni.translator.shared.text.HangulPronunciation
+import com.balni.translator.shared.text.PronSyllable
+import com.balni.translator.shared.text.PronunciationGuide
 import com.balni.translator.shared.text.TextCut
 import com.balni.translator.shared.text.TextMetrics
 
@@ -425,12 +427,14 @@ object HudLayoutEngine {
         /** 3초 자동 이어듣기 대기 (v1.2) */
         autoContinue: Boolean = false,
         /** 이어폰 TTS 사용 중 표시 (v1.2) */
-        earbudTts: Boolean = false
+        earbudTts: Boolean = false,
+        /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 — 채움 박스 제거·여백 확대 */
+        ecoMode: Boolean = false
     ): HudFrame {
         val width = BASE_WIDTH.toInt()
         val height = BASE_HEIGHT.toInt()
         val scale = 1f
-        val pad = PADDING_BASE * scale
+        val pad = (if (ecoMode) EcoModePolicy.ECO_PADDING else PADDING_BASE) * scale
         val topMargin = TOP_MARGIN_BASE * scale
         val maxW = width - pad * 2f
         val mainBottom = MAIN_REGION_BOTTOM_BASE * scale
@@ -530,10 +534,15 @@ object HudLayoutEngine {
             val bh = BATTERY_ICON_H * scale
             val bx = batTextRight - batTextW - 5f - bw
             val by = topMargin + (batSize * 0.82f - bh) / 2f
-            boxes.add(HudBox(bx, by, bw, bh, batShade, 1.5f, filled = false))
-            boxes.add(HudBox(bx + bw, by + bh * 0.28f, 2.5f, bh * 0.44f, batShade, 1f, filled = true))
-            val fillW = ((bw - 4f) * bat / 100f).coerceAtLeast(1f)
-            boxes.add(HudBox(bx + 2f, by + 2f, fillW, bh - 4f, if (bat <= 20) HudShade.BRIGHT else HudShade.NORMAL, 1f, filled = true))
+            // v1.4 #22: 배터리 절약 모드에서는 채움 박스를 없애고 얇은 1px 테두리만 남긴다
+            if (ecoMode) {
+                boxes.add(HudBox(bx, by, bw, bh, batShade, 1f, filled = false))
+            } else {
+                boxes.add(HudBox(bx, by, bw, bh, batShade, 1.5f, filled = false))
+                boxes.add(HudBox(bx + bw, by + bh * 0.28f, 2.5f, bh * 0.44f, batShade, 1f, filled = true))
+                val fillW = ((bw - 4f) * bat / 100f).coerceAtLeast(1f)
+                boxes.add(HudBox(bx + 2f, by + 2f, fillW, bh - 4f, if (bat <= 20) HudShade.BRIGHT else HudShade.NORMAL, 1f, filled = true))
+            }
         }
 
         // ── ① 상단/중앙 메인 ───────────────────────────────────────────
@@ -571,44 +580,156 @@ object HudLayoutEngine {
                 cursorY += badgeSize * 1.06f + 8f
             }
 
-            val fontSize = adaptiveMainFont(subtitle, maxW, contentLimit - cursorY) * scale
-            val lineHeight = fontSize * 1.25f
-            val maxLines = maxLinesFor(subtitle)
-            val wrapped = TextCut.wrap(subtitle.main, maxW, fontSize, maxLines)
-            var lines = wrapped.lines
-            if (lines.isEmpty()) lines = listOf("")
-            var baseline = cursorY + fontSize * 0.82f
-            for (line in lines) {
-                if (baseline + fontSize * 0.24f > contentLimit) break
-                addMain(fitTextToWidth(line, maxW, fontSize), baseline, fontSize, bold = true, shade = HudShade.BRIGHT)
-                baseline += lineHeight
-            }
-            var lastBottom = baseline - lineHeight + fontSize * 0.24f
+            val guide = if (subtitle.mode == HudMode.MY_PRON && subtitle.pronGuide.isNotBlank()) {
+                PronunciationGuide.decode(subtitle.pronGuide)
+            } else null
+            if (guide != null && guide.hasMarkers) {
+                // ── v1.4 #13: 발음 강약·억양 큰 카드형 — 음절 위 화살표 · 강약(일)·성조 높이(중) ──
+                val gHeader = 15f * scale
+                addMain(fitTextToWidth(guide.header(), maxW, gHeader), cursorY + gHeader * 0.82f, gHeader, bold = true, shade = HudShade.NORMAL)
+                cursorY += gHeader * 1.06f + 4f
+                val annSize = 17f * scale
+                val legendSize = 13f * scale
+                val sumSize = 14f * scale
+                val footerReserve = legendSize * 1.30f + sumSize * 1.30f + 6f
+                val rowBudget = contentLimit - cursorY - footerReserve
+                val sylSize = if (rowBudget >= (annSize * 1.08f + (30f * scale) * 1.08f + 12f)) 30f * scale else 24f * scale
+                val rowH = annSize * 1.08f + sylSize * 1.08f + 12f
 
-            // 원문(작게) — 상대 말 원문 또는 내 말의 현지어 원문
-            if (subtitle.original.isNotBlank()) {
-                val origSize = ORIGINAL_SIZE_BASE * scale
-                val wrappedOrig = TextCut.wrap(subtitle.original, maxW, origSize, 2)
-                var origBaseline = lastBottom + 8f + origSize * 0.82f
-                for (line in wrappedOrig.lines) {
-                    if (origBaseline - origSize * 0.82f + origSize * 1.06f > contentLimit) break
-                    addMain(fitTextToWidth(line, maxW, origSize), origBaseline, origSize, bold = false, shade = HudShade.NORMAL)
-                    lastBottom = origBaseline + origSize * 0.24f
-                    origBaseline += origSize * 1.16f
+                fun annFor(s: PronSyllable): String {
+                    if (!s.annotated) return ""
+                    return if (guide.isChinese && s.tone in 1..5) s.arrow + s.tone.toString() else s.arrow
                 }
-            }
 
-            // 상태 메모(읽는 중 · 마이크 꺼짐 · 뜻 등)
-            val noteSize = NOTE_SIZE_BASE * scale
-            val noteText = when {
-                subtitle.state.isNotBlank() -> subtitle.state
-                subtitle.mode == HudMode.MY_PRON -> "읽는 동안 마이크 꺼짐 · 안경 1탭 = 재개"
-                else -> ""
-            }
-            if (noteText.isNotBlank()) {
-                val nb = lastBottom + 10f + noteSize * 0.82f
-                if (nb + noteSize * 0.24f <= contentLimit) {
-                    addMain(fitTextToWidth(noteText, maxW, noteSize), nb, noteSize, bold = false, shade = HudShade.DIM)
+                data class GuideCell(val s: PronSyllable, val w: Float, val ann: String)
+                val cells = ArrayList<GuideCell>()
+                for (s in guide.syllables) {
+                    if (s.isSpace) {
+                        cells.add(GuideCell(s, sylSize * 0.42f, ""))
+                    } else {
+                        val ann = annFor(s)
+                        val annW = if (ann.isNotEmpty()) estimateWidth(ann, annSize) + 2f else 0f
+                        val w = maxOf(estimateWidth(s.text, sylSize), annW) + 4f
+                        cells.add(GuideCell(s, w.coerceAtMost(maxW), ann))
+                    }
+                }
+                val rows = ArrayList<List<GuideCell>>()
+                var curRow = ArrayList<GuideCell>()
+                var curW = 0f
+                for (c in cells) {
+                    if (c.s.isSpace && curRow.isEmpty()) continue
+                    if (curRow.isNotEmpty() && curW + c.w > maxW) {
+                        while (curRow.isNotEmpty() && curRow.last().s.isSpace) curRow.removeAt(curRow.size - 1)
+                        rows.add(curRow); curRow = ArrayList(); curW = 0f
+                        if (c.s.isSpace) continue
+                    }
+                    curRow.add(c); curW += c.w
+                }
+                while (curRow.isNotEmpty() && curRow.last().s.isSpace) curRow.removeAt(curRow.size - 1)
+                if (curRow.isNotEmpty()) rows.add(curRow)
+
+                val maxRowsByHeight = (((contentLimit - cursorY - footerReserve) / rowH).toInt()).coerceAtLeast(1)
+                val drawRows = minOf(rows.size, maxRowsByHeight)
+                val truncated = drawRows < rows.size
+                var rowTop = cursorY
+                val barTopExtra = annSize * 1.08f + sylSize * 1.08f
+                for (ri in 0 until drawRows) {
+                    val row = rows[ri]
+                    var x = pad
+                    var prevToneX = -1f
+                    var prevToneY = 0f
+                    var prevToneOk = false
+                    for (c in row) {
+                        val s = c.s
+                        if (!s.isSpace) {
+                            val colW = c.w
+                            if (s.annotated && c.ann.isNotEmpty()) {
+                                addMain(
+                                    c.ann, rowTop + annSize * 0.82f, annSize, bold = false, shade = HudShade.NORMAL,
+                                    align = HudAlign.CENTER, x = x + colW / 2f, maxWidth = colW - 2f
+                                )
+                            }
+                            val sylBaseline = rowTop + annSize * 1.08f + sylSize * 0.82f
+                            addMain(fitTextToWidth(s.text, colW - 2f, sylSize), sylBaseline, sylSize, bold = true, shade = HudShade.BRIGHT, x = x, maxWidth = colW - 2f)
+                            if (guide.isJapanese && s.annotated && s.strength > 0) {
+                                val shade = when (s.strength) {
+                                    3 -> HudShade.BRIGHT
+                                    2 -> HudShade.NORMAL
+                                    else -> HudShade.DIM
+                                }
+                                // v1.4 #22: 생태모드에서는 강약 막대도 채움 없이 얇은 테두리만
+                                boxes.add(HudBox(x + 2f, rowTop + barTopExtra + 2f, (colW - 4f).coerceAtLeast(4f), 5f, shade, 1f, filled = !ecoMode))
+                            }
+                            if (guide.isChinese && s.annotated && s.tone in 1..5) {
+                                val cx = x + colW / 2f
+                                val cy = rowTop + barTopExtra + 3f + (5 - s.tone) / 4f * 10f
+                                if (prevToneOk) rules.add(HudRule(prevToneX, prevToneY, cx, cy, HudShade.NORMAL, 1.2f))
+                                prevToneX = cx; prevToneY = cy; prevToneOk = true
+                            }
+                        }
+                        x += c.w
+                    }
+                    rowTop += rowH
+                }
+                // 범례 — 남는 자리가 있을 때만
+                val legendBase = rowTop + legendSize * 1.10f
+                if (legendBase + legendSize * 0.24f <= contentLimit) {
+                    addMain(fitTextToWidth(guide.legend(), maxW, legendSize), legendBase, legendSize, bold = false, shade = HudShade.DIM)
+                    rowTop = legendBase + legendSize * 0.24f + 8f
+                }
+                val sumText = "한 줄 요약: " + guide.summary() + if (truncated) " …" else ""
+                val sumBase = rowTop + sumSize * 0.82f + 2f
+                if (sumBase + sumSize * 0.24f <= contentLimit) {
+                    addMain(fitTextToWidth(sumText, maxW, sumSize), sumBase, sumSize, bold = true, shade = HudShade.NORMAL)
+                    rowTop = sumBase + sumSize * 0.24f
+                }
+                val noteSize2 = NOTE_SIZE_BASE * scale
+                if (subtitle.state.isNotBlank()) {
+                    val nb = rowTop + 6f + noteSize2 * 0.82f
+                    if (nb + noteSize2 * 0.24f <= contentLimit) {
+                        addMain(fitTextToWidth(subtitle.state, maxW, noteSize2), nb, noteSize2, bold = false, shade = HudShade.DIM)
+                    }
+                }
+            } else {
+                val fontSize = adaptiveMainFont(subtitle, maxW, contentLimit - cursorY) * scale
+                val lineHeight = fontSize * 1.25f
+                val maxLines = maxLinesFor(subtitle)
+                val wrapped = TextCut.wrap(subtitle.main, maxW, fontSize, maxLines)
+                var lines = wrapped.lines
+                if (lines.isEmpty()) lines = listOf("")
+                var baseline = cursorY + fontSize * 0.82f
+                for (line in lines) {
+                    if (baseline + fontSize * 0.24f > contentLimit) break
+                    addMain(fitTextToWidth(line, maxW, fontSize), baseline, fontSize, bold = true, shade = HudShade.BRIGHT)
+                    baseline += lineHeight
+                }
+                var lastBottom = baseline - lineHeight + fontSize * 0.24f
+
+                // 원문(작게) — 상대 말 원문 또는 내 말의 현지어 원문
+                if (subtitle.original.isNotBlank()) {
+                    val origSize = ORIGINAL_SIZE_BASE * scale
+                    val wrappedOrig = TextCut.wrap(subtitle.original, maxW, origSize, 2)
+                    var origBaseline = lastBottom + 8f + origSize * 0.82f
+                    for (line in wrappedOrig.lines) {
+                        if (origBaseline - origSize * 0.82f + origSize * 1.06f > contentLimit) break
+                        addMain(fitTextToWidth(line, maxW, origSize), origBaseline, origSize, bold = false, shade = HudShade.NORMAL)
+                        lastBottom = origBaseline + origSize * 0.24f
+                        origBaseline += origSize * 1.16f
+                    }
+                }
+
+                // 상태 메모(읽는 중 · 마이크 꺼짐 · 뜻 등)
+                val noteSize = NOTE_SIZE_BASE * scale
+                val noteText = when {
+                    subtitle.state.isNotBlank() -> subtitle.state
+                    subtitle.mode == HudMode.MY_PRON -> "읽는 동안 마이크 꺼짐 · 안경 1탭 = 재개"
+                    else -> ""
+                }
+                if (noteText.isNotBlank()) {
+                    val nb = lastBottom + 10f + noteSize * 0.82f
+                    if (nb + noteSize * 0.24f <= contentLimit) {
+                        addMain(fitTextToWidth(noteText, maxW, noteSize), nb, noteSize, bold = false, shade = HudShade.DIM)
+                    }
                 }
             }
         }

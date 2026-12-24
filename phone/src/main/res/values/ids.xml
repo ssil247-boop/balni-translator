@@ -89,6 +89,49 @@
     <item name="btnDonate" type="id" />
     <item name="btnDonateLink" type="id" />
     <item name="tvDonateLink" type="id" />
+    <!-- v1.4 -->
+    <item name="btnRescue" type="id" />
+    <item name="rescueBox" type="id" />
+    <item name="btnRescue1" type="id" />
+    <item name="btnRescue2" type="id" />
+    <item name="btnRescue3" type="id" />
+    <item name="btnRescue4" type="id" />
+    <item name="tvFollowTitle" type="id" />
+    <item name="btnFollow1" type="id" />
+    <item name="btnFollow2" type="id" />
+    <item name="btnGist" type="id" />
+    <item name="cardGist" type="id" />
+    <item name="tvGist" type="id" />
+    <item name="btnGistClear" type="id" />
+    <item name="btnHistory" type="id" />
+    <item name="partnerNoticeCard" type="id" />
+    <item name="tvPartnerNotice" type="id" />
+    <item name="btnPartnerNoticeShow" type="id" />
+    <item name="btnPartnerNoticeDismiss" type="id" />
+    <item name="tvPartnerNoticeText" type="id" />
+    <item name="btnNoticeRotate" type="id" />
+    <item name="swEcoMode" type="id" />
+    <item name="swPronGuide" type="id" />
+    <item name="swPartnerNotice" type="id" />
+    <item name="listenChipOne" type="id" />
+    <item name="listenChipWide" type="id" />
+    <item name="idleChipOff" type="id" />
+    <item name="idleChip1m" type="id" />
+    <item name="idleChip3m" type="id" />
+    <item name="etPrepNote" type="id" />
+    <item name="btnPrepSave" type="id" />
+    <item name="btnPrepClear" type="id" />
+    <item name="prepChip0" type="id" />
+    <item name="prepChip1" type="id" />
+    <item name="prepChip2" type="id" />
+    <item name="prepChip3" type="id" />
+    <item name="prepChip4" type="id" />
+    <item name="ttsSpeedSlow" type="id" />
+    <item name="ttsSpeedNormal" type="id" />
+    <item name="ttsSpeedFast" type="id" />
+    <item name="ttsVoiceDefault" type="id" />
+    <item name="ttsVoiceFemale" type="id" />
+    <item name="ttsVoiceMale" type="id" />
     <!-- v1.3 -->
     <item name="btnSaveFav" type="id" />
     <item name="cardSummary" type="id" />

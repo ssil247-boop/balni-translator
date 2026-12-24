@@ -77,10 +77,15 @@ class TranslatorRepository(
         textInput: String? = null,
         contextTurns: List<ContextTurn> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
+        /** v1.4 #18: 자동 언어 감지 모드 — 상대 턴이면 target=auto 로 보낸다(추가 호출 0) */
+        autoLang: Boolean = false,
+        /** v1.4 #17: 준비 메모(문맥에만 사용, 저장 안 함) */
+        prepNote: String = "",
         onDone: (Outcome) -> Unit
     ) {
         val direction = if (directionKey == Direction.KO_TO_TARGET.key) Direction.KO_TO_TARGET else Direction.TARGET_TO_KO
         val targetLang = prefs.targetLang
+        val requestTargetLang = if (autoLang && direction == Direction.TARGET_TO_KO) "auto" else targetLang
         val model = prefs.modelId
         val apiKey = prefs.geminiApiKey
         val net = netState()
@@ -121,7 +126,7 @@ class TranslatorRepository(
         val request = TranslationRequest(
             requestId = requestId,
             direction = direction,
-            targetLang = targetLang,
+            targetLang = requestTargetLang,
             audioWavBase64 = audioWav,
             text = if (audioWav == null) textInput?.trim().orEmpty().ifBlank { null } else null,
             context = contextTurns.takeLast(GeminiProtocol.MAX_CONTEXT_TURNS),
@@ -129,7 +134,8 @@ class TranslatorRepository(
             toneMode = prefs.toneMode,
             partnerName = prefs.partnerName,
             partnerRelation = prefs.partnerRelation,
-            glossary = prefs.glossary
+            glossary = prefs.glossary,
+            prepNote = prepNote
         )
         Thread {
             val client = GeminiClient(apiKey, model, idempotency)

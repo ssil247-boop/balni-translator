@@ -92,8 +92,9 @@ class V11PhoneAuditTest {
         val apkResult = rt.substring(rt.indexOf("Protocol.MessageType.APK_RESULT"), rt.indexOf("private fun replaySessionToGlasses"))
         assertTrue(apkResult.contains("prefs.lastPushedGlassesVersionCode = pendingPushedGlassesVersionCode"))
         assertTrue(apkResult.contains("if (res?.ok == true)"))
-        assertTrue(rt.contains("val ttsText = if (isMine) r.pronunciationHangul else r.translationKo"))
-        assertTrue(rt.contains("val ttsText = if (isMine) r.pronunciationHangul else r.translationKo"))
+        // v1.4 #5: 내 말은 현지어(target_text) TTS, 상대 말은 한국어 번역 TTS — 한국어 원문을 읽지 않는다
+        assertTrue(rt.contains("TtsVoice.textForMine(r.targetText, r.pronunciationHangul)"))
+        assertTrue(rt.contains("val ttsText = r.translationKo"))
     }
 
     @Test fun `응답 안전성 - SAFETY 폴백 금지 · 200 파싱 실패 재전송 금지 · 타임아웃 단축`() {

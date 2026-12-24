@@ -125,7 +125,7 @@ class V12PhoneAuditTest {
 
     @Test fun `v1_2 5-2 - 블루투스 이어폰 TTS · 이어폰 전용 · 포커스 반납 · 속도`() {
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("fun speak(context: Context, text: String, rate: Float = 1.0f)"))
+        assertTrue(svc.contains("fun speak(") && svc.contains("rate: Float = 1.0f") && svc.contains("lang: String = \"ko\""))
         assertTrue(svc.contains("hasBluetoothAudioOutput()"))
         assertTrue(svc.contains("TYPE_BLUETOOTH_A2DP"))
         assertTrue(svc.contains("prefs.earbudOnly"))

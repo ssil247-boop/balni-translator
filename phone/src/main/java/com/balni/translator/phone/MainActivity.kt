@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.balni.translator.shared.engine.Direction
 import com.balni.translator.shared.protocol.ReplyOption
 import com.balni.translator.shared.engine.TranslationResult
+import com.balni.translator.shared.text.PartnerNotice
 import com.balni.translator.shared.usage.UsageMeter
 import java.util.Locale
 
@@ -88,6 +89,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvFavTitle: TextView
     private lateinit var favRow: LinearLayout
     private var lastFavSig: String = ""
+
+    // v1.4: 복구 문장 · 되묻기 · 최근 요점 · 상대 안내 카드 · 대화 기록
+    private lateinit var btnRescue: Button
+    private lateinit var rescueBox: LinearLayout
+    private val rescueButtons = ArrayList<Button>()
+    private lateinit var tvFollowTitle: TextView
+    private lateinit var btnFollow1: Button
+    private lateinit var btnFollow2: Button
+    private lateinit var btnGist: Button
+    private lateinit var cardGist: LinearLayout
+    private lateinit var tvGist: TextView
+    private lateinit var btnHistory: Button
+    private lateinit var partnerNoticeCard: LinearLayout
+    private lateinit var tvPartnerNotice: TextView
+    private lateinit var btnPartnerNoticeShow: Button
+    private lateinit var btnPartnerNoticeDismiss: Button
 
     private var popup: PopupWindow? = null
     private var partnerDialog: AlertDialog? = null
@@ -315,6 +332,63 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(tvAutoDetect)
 
+        // v1.4 #20: 통역 중 상대 안내 카드 — 통역 시작 때 상대 언어로 1회 (기본 ON)
+        partnerNoticeCard = LinearLayout(this).apply {
+            id = R.id.partnerNoticeCard
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            visibility = View.GONE
+        }
+        tvPartnerNotice = textView("", 15f, R.color.text, bold = true).apply {
+            id = R.id.tvPartnerNotice
+            setLineSpacing(0f, 1.2f)
+        }
+        partnerNoticeCard.addView(tvPartnerNotice)
+        partnerNoticeCard.addView(textView("통역 전에 상대에게 이 화면을 보여 주세요.", 12.5f, R.color.dim).apply {
+            setPadding(0, dp(4), 0, 0)
+        })
+        val pnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+        btnPartnerNoticeShow = Button(this).apply {
+            id = R.id.btnPartnerNoticeShow
+            text = "👀 " + PartnerNotice.SHOW_BUTTON
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.primary))
+            }
+            setTextColor(col(R.color.on_primary))
+            setOnClickListener { showPartnerNoticeDialog() }
+        }
+        btnPartnerNoticeDismiss = Button(this).apply {
+            id = R.id.btnPartnerNoticeDismiss
+            text = "확인 — 다시 보지 않기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { TranslatorRuntime.dismissPartnerNotice(); refreshUi() }
+        }
+        pnRow.addView(btnPartnerNoticeShow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(6) })
+        pnRow.addView(btnPartnerNoticeDismiss, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        partnerNoticeCard.addView(pnRow)
+        content.addView(partnerNoticeCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+
         // ④ 시작/종료
         btnMain = Button(this).apply {
             id = R.id.btnMain
@@ -466,6 +540,105 @@ class MainActivity : AppCompatActivity() {
         card.addView(btnSaveFav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
+        // v1.4 #14: 못 알아들었을 때 1탭 복구 문장 4종 (추천 답변 대기 중에는 비활성)
+        btnRescue = Button(this).apply {
+            id = R.id.btnRescue
+            text = "⚠ 못 알아들었어요"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minimumHeight = 0
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener {
+                if (TranslatorRuntime.rescueVisible) TranslatorRuntime.closeRescue() else TranslatorRuntime.requestRescue()
+                refreshUi()
+            }
+        }
+        card.addView(btnRescue, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        rescueBox = LinearLayout(this).apply {
+            id = R.id.rescueBox
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        for (i in 0 until 4) {
+            val b = replyButton().apply {
+                id = when (i) {
+                    0 -> R.id.btnRescue1
+                    1 -> R.id.btnRescue2
+                    2 -> R.id.btnRescue3
+                    else -> R.id.btnRescue4
+                }
+                visibility = View.GONE
+                setOnClickListener { TranslatorRuntime.sendRescuePhrase(i); refreshUi() }
+            }
+            rescueButtons.add(b)
+            rescueBox.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = if (i == 0) 0 else dp(4)
+            })
+        }
+        card.addView(rescueBox)
+        // v1.4 #15: 내가 답한 뒤 되묻기 질문 2개
+        tvFollowTitle = textView("💬 되묻기 질문 — 탭 하면 바로 보내 드려요", 13.5f, R.color.primary, bold = true).apply {
+            id = R.id.tvFollowTitle
+            setPadding(0, dp(8), 0, 0)
+            visibility = View.GONE
+        }
+        card.addView(tvFollowTitle)
+        btnFollow1 = replyButton().apply { id = R.id.btnFollow1; setOnClickListener { TranslatorRuntime.sendFollowUp(0); refreshUi() } }
+        btnFollow2 = replyButton().apply { id = R.id.btnFollow2; setOnClickListener { TranslatorRuntime.sendFollowUp(1); refreshUi() } }
+        card.addView(btnFollow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        card.addView(btnFollow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        // v1.4 #16: 최근 요점 1탭 보기 (저장 안 함) · v1.4 #4: 대화 기록 말풍선
+        val gistRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        btnGist = Button(this).apply {
+            id = R.id.btnGist
+            text = "📌 최근 요점 보기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minimumHeight = 0
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { TranslatorRuntime.generateQuickGist(); refreshUi() }
+        }
+        btnHistory = Button(this).apply {
+            id = R.id.btnHistory
+            text = "📜 대화 기록"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minimumHeight = 0
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { showHistoryDialog() }
+        }
+        gistRow.addView(btnGist, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(6) })
+        gistRow.addView(btnHistory, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        card.addView(gistRow)
         tvStrip = textView("", 16f, R.color.hud_green, bold = true).apply {
             id = R.id.tvStrip
             setPadding(0, dp(8), 0, 0)
@@ -606,6 +779,44 @@ class MainActivity : AppCompatActivity() {
         })
         content.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(12)
+        })
+
+        // v1.4 #16: 최근 요점 카드 (만들었을 때만 보인다 · 저장 안 함)
+        cardGist = LinearLayout(this).apply {
+            id = R.id.cardGist
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(col(R.color.surface))
+                setStroke(dp(1), col(R.color.divider))
+            }
+            visibility = View.GONE
+        }
+        cardGist.addView(textView("📌 최근 요점 (저장 안 함)", 15f, R.color.primary, bold = true))
+        tvGist = textView("", 14.5f, R.color.text).apply {
+            id = R.id.tvGist
+            setPadding(0, dp(8), 0, 0)
+            setLineSpacing(0f, 1.2f)
+        }
+        cardGist.addView(tvGist)
+        val btnGistClear = Button(this).apply {
+            id = R.id.btnGistClear
+            text = "지우기"
+            isAllCaps = false
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.divider))
+            }
+            setTextColor(col(R.color.dim))
+            setOnClickListener { TranslatorRuntime.clearQuickGist(); refreshUi() }
+        }
+        cardGist.addView(btnGistClear, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        content.addView(cardGist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
         })
 
         // v1.3 ⑦: 세션 대화 요약 카드 (요약을 만들었을 때만 보인다)
@@ -816,11 +1027,19 @@ class MainActivity : AppCompatActivity() {
         tvStatus.text = UiPolicy.headerStatus(rt.sessionActive, prefs.glassesLinkOn, rt.linkClientCount(), rt.turnMachine.turn, rt.glassesBatteryFresh(now))
         tvStatus.setTextColor(col(if (rt.sessionActive) R.color.primary else R.color.dim))
 
-        for ((code, b) in langButtons) styleChip(b, code == targetLang)
-        val moreSelected = targetLang !in UiPolicy.QUICK_LANGS
+        for ((code, b) in langButtons) styleChip(b, !prefs.autoLangMode && code == targetLang)
+        val moreSelected = prefs.autoLangMode || targetLang !in UiPolicy.QUICK_LANGS
         styleChip(btnLangMore, moreSelected)
-        btnLangMore.text = if (moreSelected) UiPolicy.langChipText(targetLang) else "🌐 더"
-        tvAutoDetect.text = (if (prefs.autoDetect) "자동 감지 켜짐 — 방향은 턴(나/상대)으로만 정합니다 · 상대 언어 뱃지 참고용" else "언어: ${UiPolicy.langPairText(targetLang)} · 마이크: ${prefs.micPath.label}") + " · 톤: ${UiPolicy.toneLabel(prefs.toneMode)}"
+        btnLangMore.text = when {
+            prefs.autoLangMode -> "🌐 자동"
+            moreSelected -> UiPolicy.langChipText(targetLang)
+            else -> "🌐 더"
+        }
+        tvAutoDetect.text = when {
+            prefs.autoLangMode -> "🌐 자동 감지 켜짐 — 상대 말의 언어를 감지해 번역합니다 · 방향은 턴으로만 · 내 말은 ${UiPolicy.langLabel(targetLang)}"
+            prefs.autoDetect -> "자동 감지 켜짐 — 방향은 턴(나/상대)으로만 정합니다 · 상대 언어 뱃지 참고용"
+            else -> "언어: ${UiPolicy.langPairText(targetLang)} · 마이크: ${prefs.micPath.label}"
+        } + " · 톤: ${UiPolicy.toneLabel(prefs.toneMode)}"
 
         btnMain.text = UiPolicy.mainButtonText(rt.sessionActive)
         btnMain.background = GradientDrawable().apply {
@@ -948,6 +1167,56 @@ class MainActivity : AppCompatActivity() {
         btnReplay.visibility = if (r != null && prefs.ttsOn) View.VISIBLE else View.GONE
         btnSaveFav.visibility = if (r != null) View.VISIBLE else View.GONE
 
+        // v1.4 #14: 복구 문장 4종 — 결과가 있을 때만 · 추천 답변 대기 중에는 비활성
+        val rescueAllowed = r != null && rt.pendingReplies == null && rt.turnMachine.state != com.balni.translator.shared.turn.TurnState.REPLY_WAIT
+        btnRescue.visibility = if (r != null) View.VISIBLE else View.GONE
+        btnRescue.isEnabled = rescueAllowed
+        btnRescue.alpha = if (rescueAllowed) 1f else 0.45f
+        btnRescue.text = if (rt.rescueVisible) "⚠ 못 알아들었어요 — 닫기" else if (rt.rescueBusy) "⚠ 복구 문장 준비 중…" else "⚠ 못 알아들었어요"
+        rescueBox.visibility = if (rt.rescueVisible && rt.rescuePhrases.isNotEmpty()) View.VISIBLE else View.GONE
+        rescueButtons.forEachIndexed { i, b ->
+            val p = rt.rescuePhrases.getOrNull(i)
+            if (p == null) {
+                b.visibility = View.GONE
+            } else {
+                b.visibility = View.VISIBLE
+                b.text = buildString {
+                    append("${i + 1}. ${p.ko}\n→ ${p.text}")
+                    if (p.pronunciation.isNotBlank()) append("\n🔊 ${p.pronunciation}")
+                }
+            }
+        }
+        // v1.4 #15: 되묻기 질문 2개
+        val fus = rt.followUps
+        tvFollowTitle.visibility = if (fus.isNotEmpty()) View.VISIBLE else View.GONE
+        listOf(btnFollow1, btnFollow2).forEachIndexed { i, b ->
+            val f = fus.getOrNull(i)
+            if (f == null) {
+                b.visibility = View.GONE
+            } else {
+                b.visibility = View.VISIBLE
+                b.text = buildString {
+                    append("💬 되묻기 ${i + 1}. ${f.text}")
+                    if (f.pronunciation.isNotBlank()) append("\n🔊 ${f.pronunciation}")
+                    if (f.meaningKo.isNotBlank()) append("  (").append(f.meaningKo).append(")")
+                }
+            }
+        }
+        // v1.4 #16: 최근 요점 카드 (저장 안 함)
+        val gist = rt.quickGist
+        if (gist != null) {
+            cardGist.visibility = View.VISIBLE
+            tvGist.text = com.balni.translator.shared.session.QuickGistPolicy.formatCard(gist)
+        } else {
+            cardGist.visibility = View.GONE
+        }
+        btnGist.text = if (rt.gistBusy) "📌 최근 요점 정리 중…" else "📌 최근 요점 보기"
+        // v1.4 #20: 상대 안내 카드 — 통역 중 1회
+        val noticeLang = if (prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else targetLang
+        val showPartnerNotice = rt.sessionActive && rt.partnerNoticePending
+        partnerNoticeCard.visibility = if (showPartnerNotice) View.VISIBLE else View.GONE
+        if (showPartnerNotice) tvPartnerNotice.text = PartnerNotice.text(noticeLang, prefs.sessionLogOn)
+
         // v1.3 ⑦: 세션 요약 카드
         val summary = rt.sessionSummary
         if (summary != null) {
@@ -1017,6 +1286,26 @@ class MainActivity : AppCompatActivity() {
             .setView(container)
             .setNegativeButton("닫기", null)
             .create()
+        // v1.4 #18: 자동 언어 감지 칩 1개 — 기본 OFF · 수동 언어는 그대로
+        val autoChip = Button(this).apply {
+            text = "🌐 자동 감지" + if (TranslatorRuntime.prefs.autoLangMode) " (켜짐)" else " (기본 OFF)"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(56)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            styleChip(this, TranslatorRuntime.prefs.autoLangMode)
+            setOnClickListener {
+                TranslatorRuntime.prefs.autoLangMode = true
+                TranslatorRuntime.prefs.autoDetect = false
+                TranslatorRuntime.onTargetLangChanged()
+                dialog.dismiss()
+                refreshUi()
+            }
+        }
+        container.addView(autoChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        container.addView(textView("상대가 어느 언어로 말해도 감지해 한국어로 번역합니다. 방향은 턴으로만 정하고, 14개 지원 언어 밖이면 원문만 보여 줍니다.", 12.5f, R.color.dim).apply { setPadding(0, dp(6), 0, dp(4)) })
         var row: LinearLayout? = null
         codes.forEachIndexed { i, code ->
             if (i % 2 == 0) {
@@ -1036,8 +1325,9 @@ class MainActivity : AppCompatActivity() {
                 minimumHeight = 0
                 minHeight = dp(56)
                 setPadding(dp(6), dp(10), dp(6), dp(10))
-                styleChip(this, code == current)
+                styleChip(this, !TranslatorRuntime.prefs.autoLangMode && code == current)
                 setOnClickListener {
+                    TranslatorRuntime.prefs.autoLangMode = false
                     TranslatorRuntime.prefs.targetLang = code
                     TranslatorRuntime.onTargetLangChanged()
                     dialog.dismiss()
@@ -1166,6 +1456,120 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
         // v1.2 P1-04: 보여주기 카드 동안 화면 꺼짐 방지
         try { dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } catch (_: Exception) {}
+    }
+    // ── v1.4 #20 통역 중 상대 안내 카드 (상대 언어 · 180° 지원) ──────────
+
+    private var noticeRotated = false
+
+    private fun showPartnerNoticeDialog() {
+        val rt = TranslatorRuntime
+        val prefs = rt.prefs
+        val lang = if (prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else prefs.targetLang
+        val notice = PartnerNotice.text(lang, prefs.sessionLogOn)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setBackgroundColor(Color.BLACK)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        container.addView(textView(PartnerNotice.TITLE_KO, 16f, R.color.primary, bold = true))
+        val tvText = textView(notice, 32f, R.color.text, bold = true).apply {
+            id = R.id.tvPartnerNoticeText
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(12))
+            setLineSpacing(0f, 1.18f)
+        }
+        container.addView(tvText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        container.addView(textView("${UiPolicy.langLabel(lang)} · 180° 회전을 누르면 상대가 읽기 좋게 뒤집힙니다.", 12f, R.color.dim).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val btnRotate = Button(this).apply {
+            id = R.id.btnNoticeRotate
+            text = PartnerNotice.ROTATE_BUTTON
+            isAllCaps = false
+            setOnClickListener {
+                noticeRotated = !noticeRotated
+                tvText.rotation = if (noticeRotated) 180f else 0f
+            }
+        }
+        val btnClose = Button(this).apply {
+            text = "닫기"
+            isAllCaps = false
+            setOnClickListener { partnerDialog?.dismiss() }
+        }
+        row.addView(btnRotate, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        row.addView(btnClose, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        container.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        noticeRotated = false
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            .setView(container)
+            .create()
+        partnerDialog = dialog
+        dialog.setOnDismissListener { refreshUi() }
+        dialog.show()
+        try { dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } catch (_: Exception) {}
+    }
+
+    // ── v1.4 #4 폰 대화 기록 말풍선 (메모리 전용 · 최근 20턴) ──────────
+
+    private fun showHistoryDialog() {
+        val rt = TranslatorRuntime
+        val bubbles = rt.historyBubbles
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        if (bubbles.isEmpty()) {
+            list.addView(textView("아직 대화 기록이 없어요.\n통역을 시작하면 최근 20턴이 여기에 말풍선으로 보이고, 통역을 끝내면 바로 지워집니다.", 14f, R.color.dim))
+        } else {
+            val timeFmt = java.text.SimpleDateFormat("HH:mm", Locale.KOREA)
+            for (b in bubbles) {
+                val mine = b.speaker == "me"
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = if (mine) Gravity.END else Gravity.START
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                val who = textView((if (mine) "나" else "상대") + " · " + timeFmt.format(java.util.Date(b.atMs)), 12f, R.color.dim)
+                who.gravity = if (mine) Gravity.END else Gravity.START
+                row.addView(who)
+                val bubble = textView(
+                    buildString {
+                        if (b.text.isNotBlank()) append(b.text)
+                        if (b.translated.isNotBlank() && b.translated != b.text) {
+                            if (isNotEmpty()) append("\n")
+                            append(b.translated)
+                        }
+                    },
+                    14.5f, R.color.text, bold = mine
+                ).apply {
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setLineSpacing(0f, 1.18f)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        if (mine) {
+                            setColor(col(R.color.surface_2))
+                            setStroke(dp(1), col(R.color.primary))
+                        } else {
+                            setColor(col(R.color.surface_2))
+                            setStroke(dp(1), col(R.color.divider))
+                        }
+                    }
+                }
+                row.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(3)
+                })
+                list.addView(row)
+            }
+        }
+        val scroll = ScrollView(this).apply { addView(list) }
+        AlertDialog.Builder(this)
+            .setTitle("📜 대화 기록 (최근 20턴 · 세션을 끝내면 지워집니다)")
+            .setView(scroll)
+            .setPositiveButton("닫기", null)
+            .show()
     }
 }
 

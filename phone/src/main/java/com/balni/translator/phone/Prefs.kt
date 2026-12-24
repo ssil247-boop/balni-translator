@@ -43,6 +43,21 @@ class Prefs(context: Context) {
         const val DEFAULT_AUTO_CONTINUE_3S = false
         /** v1.2: 이어폰 전용 TTS (블루투스 이어폰 미연결 시 스피커 출력 금지) */
         const val DEFAULT_EARBUD_ONLY = false
+        /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 — 기본 ON */
+        const val DEFAULT_ECO_MODE = true
+        /** v1.4 #20: 통역 중 상대 안내 카드 — 기본 ON */
+        const val DEFAULT_PARTNER_NOTICE_ON = true
+        /** v1.4 #13: 한글 발음 강약·억양 안내 — 기본 ON */
+        const val DEFAULT_PRON_GUIDE_ON = true
+        /** v1.4 #21: 무음 자동 일시정지 — 기본 3분 */
+        const val DEFAULT_IDLE_PAUSE = "3m"
+        /** v1.4 #19: 듣기 범위 — 기본 앞사람 1:1 */
+        const val DEFAULT_LISTEN_RANGE = "one"
+        /** v1.4 #5: 현지어 TTS 속도·목소리 */
+        const val DEFAULT_TTS_SPEED = "1.0"
+        const val DEFAULT_TTS_VOICE = "default"
+        /** v1.4 #18: 자동 언어 감지 모드 — 기본 OFF(수동 언어 선택 유지) */
+        const val DEFAULT_AUTO_LANG_MODE = false
 
         /** v1.1 지원 여행 언어 — 번체(zh-tw)를 간체(zh)와 분리한다. 미지원 언어를 en 으로 몰래 바꾸지 않는다 */
         val SUPPORTED_TARGET_LANGS = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi")
@@ -180,6 +195,65 @@ class Prefs(context: Context) {
     var earbudOnly: Boolean
         get() = sp.getBoolean("earbud_only", DEFAULT_EARBUD_ONLY)
         set(value) { sp.edit().putBoolean("earbud_only", value).apply() }
+
+    // ── v1.4 설정 ──────────────────────────────────────────────────
+
+    /** v1.4 #17: 준비 메모 — 사용자가 `저장`을 누른 경우에만 기기에 남는다 */
+    var prepNote: String
+        get() = sp.getString("prep_note", "") ?: ""
+        set(value) { sp.edit().putString("prep_note", com.balni.translator.shared.engine.PrepNotes.normalize(value)).apply() }
+
+    var prepNotePersist: Boolean
+        get() = sp.getBoolean("prep_note_persist", false)
+        set(value) { sp.edit().putBoolean("prep_note_persist", value).apply() }
+
+    fun clearPrepNote() {
+        sp.edit().remove("prep_note").putBoolean("prep_note_persist", false).apply()
+    }
+
+    /** v1.4 #18: 자동 언어 감지 모드 — 켜면 상대 발화의 감지 언어로 번역(수동 턴 유지) */
+    var autoLangMode: Boolean
+        get() = sp.getBoolean("auto_lang_mode", DEFAULT_AUTO_LANG_MODE)
+        set(value) { sp.edit().putBoolean("auto_lang_mode", value).apply() }
+
+    /** v1.4 #19: 듣기 범위 — `one`(앞사람 1:1) / `wide`(주변 전체) */
+    var listeningRange: String
+        get() = if (sp.getString("listening_range", DEFAULT_LISTEN_RANGE) == "wide") "wide" else "one"
+        set(value) { sp.edit().putString("listening_range", if (value == "wide") "wide" else "one").apply() }
+
+    /** v1.4 #21: 무음 자동 일시정지 — `off` / `1m` / `3m` */
+    var idlePauseMode: String
+        get() = com.balni.translator.shared.turn.IdlePausePolicy.normalize(sp.getString("idle_pause_mode", DEFAULT_IDLE_PAUSE))
+        set(value) { sp.edit().putString("idle_pause_mode", com.balni.translator.shared.turn.IdlePausePolicy.normalize(value)).apply() }
+
+    /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 */
+    var ecoMode: Boolean
+        get() = sp.getBoolean("eco_mode", DEFAULT_ECO_MODE)
+        set(value) { sp.edit().putBoolean("eco_mode", value).apply() }
+
+    /** v1.4 #20: 통역 중 상대 안내 카드 */
+    var partnerNoticeOn: Boolean
+        get() = sp.getBoolean("partner_notice_on", DEFAULT_PARTNER_NOTICE_ON)
+        set(value) { sp.edit().putBoolean("partner_notice_on", value).apply() }
+
+    /** v1.4 #13: 발음 강약·억양 안내 표시 */
+    var pronGuideOn: Boolean
+        get() = sp.getBoolean("pron_guide_on", DEFAULT_PRON_GUIDE_ON)
+        set(value) { sp.edit().putBoolean("pron_guide_on", value).apply() }
+
+    /** v1.4 #5: 현지어 TTS 속도·목소리 */
+    var ttsSpeed: String
+        get() = com.balni.translator.shared.text.TtsVoice.normalizeSpeed(sp.getString("tts_speed", DEFAULT_TTS_SPEED))
+        set(value) { sp.edit().putString("tts_speed", com.balni.translator.shared.text.TtsVoice.normalizeSpeed(value)).apply() }
+
+    var ttsVoice: String
+        get() = com.balni.translator.shared.text.TtsVoice.normalizeVoice(sp.getString("tts_voice", DEFAULT_TTS_VOICE))
+        set(value) { sp.edit().putString("tts_voice", com.balni.translator.shared.text.TtsVoice.normalizeVoice(value)).apply() }
+
+    /** v1.4 #14: 복구 문장 언어쌍별 로컬 캐시(민감 내용 없음) */
+    var rescueCacheJson: String
+        get() = sp.getString("rescue_cache_json", "") ?: ""
+        set(value) { sp.edit().putString("rescue_cache_json", value).apply() }
 
     /** v1.2: 마지막 번역 방향 — ML Kit ‘내 말’(발음 빈 값)도 재시작 복원 시 방향을 바로 안다 */
     var lastDirection: String

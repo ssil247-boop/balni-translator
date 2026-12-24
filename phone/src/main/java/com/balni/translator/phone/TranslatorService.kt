@@ -80,8 +80,15 @@ class TranslatorService : Service() {
             }
         }
 
-        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트. v1.2: 속도·이어폰 전용 지원 */
-        fun speak(context: Context, text: String, rate: Float = 1.0f) {
+        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트. v1.2: 속도·이어폰 전용 지원. v1.4 #5: 현지어 TTS·목소리·속도 */
+        fun speak(
+            context: Context,
+            text: String,
+            rate: Float = 1.0f,
+            lang: String = "ko",
+            pitch: Float = 1.0f,
+            fallbackText: String = ""
+        ) {
             val svc = instance ?: return
             val rt = TranslatorRuntime
             if (!rt.prefs.ttsOn || rt.echoGuard.callActive || text.isBlank()) return
@@ -99,7 +106,7 @@ class TranslatorService : Service() {
             rt.sendStatus()
             rt.notifyListeners()
             svc.requestAudioFocus(true)
-            svc.mainHandler.post { svc.doTts(text, rate) }
+            svc.mainHandler.post { svc.doTts(text, rate, lang, pitch, fallbackText) }
         }
 
         /** 안경 앱 APK 를 SPP 로 보내기 (수동 펌업 · 자동 펌업 공용) */
@@ -292,7 +299,8 @@ class TranslatorService : Service() {
 
     private fun buildNotification(): Notification {
         val rt = TranslatorRuntime
-        val text = "● 통역 중 · ${rt.prefs.micPath.label} · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
+        val text = if (rt.idlePaused) com.balni.translator.shared.turn.IdlePausePolicy.NOTIFICATION_PAUSED
+        else "● 통역 중 · ${rt.prefs.micPath.label} · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
         val pending = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -307,6 +315,15 @@ class TranslatorService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+    }
+
+    /** v1.4 #21: 무음 대기 진입/재개 때 전경 알림 문구를 바로 갱신한다 */
+    fun refreshNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification())
+            }
+        } catch (_: Exception) {}
     }
 
     /** TTS 를 끄고 게이트를 바로 푼다 (설정에서 TTS OFF 로 바꿨을 때) */
@@ -400,16 +417,41 @@ class TranslatorService : Service() {
         }
 
         val rt = TranslatorRuntime
-        // v1.1: 소음 적응형 VAD — 고정 문턱 대신 주변 소음 바닥을 학습한다
-        val vad = AdaptiveVadDetector(baseThresholdRms = if (path == MicPath.HFP) 300.0 else 250.0)
+        // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이
+        val range = com.balni.translator.shared.audio.ListenRangePolicy.vadParams(rt.prefs.listeningRange)
+        val vad = AdaptiveVadDetector(
+            baseThresholdRms = range.baseThresholdRms,
+            noiseMultiplier = range.noiseMultiplier,
+            endSilenceMs = range.endSilenceMs,
+            minSpeechMs = range.minSpeechMs,
+            maxUtteranceMs = range.maxUtteranceMs
+        )
         val buf = ByteArray(3200) // 100ms
         val drainBuf = ByteArray(3200)
         var out: ByteArrayOutputStream? = null
         var utteranceTurn = rt.turnMachine.turn
         var lockDrainFrames = 0
+        var idleSoundStreak = 0
         try {
             while (recording.get()) {
                 val now = System.currentTimeMillis()
+                // v1.4 #21: 무음 자동 일시정지 — 마이크는 읽기만 하면서 소리 감지 때 재개한다
+                if (rt.idlePaused) {
+                    if (vad.speaking) { vad.reset(); out = null }
+                    try {
+                        val n = rec.read(drainBuf, 0, drainBuf.size)
+                        if (n > 0) {
+                            val rms = PcmAudio.rms(drainBuf, 0, n)
+                            if (rms >= com.balni.translator.shared.turn.IdlePausePolicy.RESUME_SOUND_RMS) idleSoundStreak++ else idleSoundStreak = 0
+                            if (com.balni.translator.shared.turn.IdlePausePolicy.soundResume(idleSoundStreak, rms)) {
+                                idleSoundStreak = 0
+                                mainHandler.post { rt.resumeFromIdle() }
+                            }
+                        } else Thread.sleep(20)
+                    } catch (_: Exception) { Thread.sleep(30) }
+                    continue
+                }
+                idleSoundStreak = 0
                 val mode = try { am?.mode ?: 0 } catch (_: Exception) { 0 }
                 if (path == MicPath.HFP) {
                     // 우리가 HFP 를 위해 MODE_IN_COMMUNICATION 을 쓴 것과 진짜 통화(MODE_IN_CALL)를 구분
@@ -418,7 +460,7 @@ class TranslatorService : Service() {
                     rt.echoGuard.onAudioMode(mode, now)
                 }
                 val micAllowed = rt.sessionActive && rt.turnMachine.micShouldBeOpen() &&
-                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest
+                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest && !rt.idlePaused
                 if (!micAllowed) {
                     if (vad.speaking) {
                         vad.reset()
@@ -501,20 +543,38 @@ class TranslatorService : Service() {
         }
     }
 
-    private fun doTts(text: String, rate: Float = 1.0f) {
+    private fun doTts(text: String, rate: Float = 1.0f, lang: String = "ko", pitch: Float = 1.0f, fallbackText: String = "") {
         val engine = tts
         if (!ttsReady || engine == null) {
             endTtsGate()
             return
         }
+        // v1.4 #5: 현지어 TTS — 그 언어 목소리가 없으면 한글 발음으로 폴백한다
+        var say = text
+        try {
+            val tag = if (lang == "ko") "ko-KR" else com.balni.translator.shared.text.TtsVoice.localeTag(lang)
+            val locale = Locale.forLanguageTag(tag)
+            val avail = engine.setLanguage(locale)
+            if (avail == TextToSpeech.LANG_MISSING_DATA || avail == TextToSpeech.LANG_NOT_SUPPORTED) {
+                if (lang != "ko" && fallbackText.isNotBlank()) {
+                    say = fallbackText
+                    engine.setLanguage(Locale.KOREAN)
+                    TranslatorRuntime.notice = "이 기기에 ${com.balni.translator.shared.text.TtsVoice.localeName(lang)} 목소리가 없어 한글 발음으로 읽었어요"
+                    TranslatorRuntime.notifyListenersMain()
+                } else {
+                    engine.setLanguage(Locale.KOREAN)
+                }
+            }
+        } catch (_: Exception) {}
         val id = "utt-${ttsCounter.incrementAndGet()}"
         ttsTimeout?.let { mainHandler.removeCallbacks(it) }
         val timeout = Runnable { endTtsGate() }
         ttsTimeout = timeout
-        mainHandler.postDelayed(timeout, ((text.length * 220L + 2_500L) / rate.coerceIn(0.5f, 1.5f)).toLong().coerceIn(3_000L, 25_000L))
+        mainHandler.postDelayed(timeout, ((say.length * 220L + 2_500L) / rate.coerceIn(0.5f, 1.5f)).toLong().coerceIn(3_000L, 25_000L))
         try {
             engine.setSpeechRate(rate.coerceIn(0.5f, 1.5f))
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+            engine.setPitch(pitch.coerceIn(0.5f, 1.6f))
+            engine.speak(say, TextToSpeech.QUEUE_FLUSH, null, id)
         } catch (_: Exception) {
             endTtsGate()
         }

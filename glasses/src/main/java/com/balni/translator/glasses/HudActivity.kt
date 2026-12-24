@@ -25,6 +25,7 @@ import com.balni.translator.shared.protocol.HudMode
 import com.balni.translator.shared.protocol.StatusMessage
 import com.balni.translator.shared.protocol.SubtitleMessage
 import com.balni.translator.shared.protocol.TapMessage
+import com.balni.translator.shared.hud.EcoModePolicy
 import com.balni.translator.shared.update.ApkTransfer
 import java.io.File
 
@@ -62,8 +63,30 @@ class HudActivity : AppCompatActivity() {
     private var lastLongPressAt = 0L
     private var exitConfirmAt = 0L
     private var lowBatteryWarned = false
+    /** v1.4 #22: 저전력(≤15%)·배터리 절약 모드·자동 슬립 밝기 상태 */
+    private var lowBatteryActive = false
+    private var sleeping = false
+    private var lastHudActivityAt = 0L
     private var batteryAtElapsed = 0L
     private var lastSentBattery = -1
+
+    private val sleepRunnable = Runnable {
+        val state = hudView.state
+        val idleMs = SystemClock.elapsedRealtime() - lastHudActivityAt
+        val can = EcoModePolicy.canSleep(
+            ecoOn = state.ecoModeForHud(),
+            idleMs = idleMs,
+            hasSubtitle = state.subtitle != null,
+            hasReply = state.replyOptions().isNotEmpty(),
+            hasNotice = state.noticeForHud().isNotBlank(),
+            locked = state.status?.locked ?: false,
+            closing = state.closingMessage.isNotBlank()
+        )
+        if (can && !sleeping) {
+            sleeping = true
+            applyBrightness()
+        }
+    }
     private val batteryStaleCheck = object : Runnable {
         override fun run() {
             // v1.2: 5분 넘게 배터리 보고가 없으면 `--%` 로 표시한다
@@ -82,9 +105,39 @@ class HudActivity : AppCompatActivity() {
 
     private val clearSubtitleRunnable = Runnable {
         hudView.state = hudView.state.cleared()
+        lastHudActivityAt = SystemClock.elapsedRealtime()
+        scheduleSleep()
     }
     private val clearStatusRunnable = Runnable {
         hudView.state = hudView.state.copy(statusText = "", notice = "")
+        lastHudActivityAt = SystemClock.elapsedRealtime()
+        scheduleSleep()
+    }
+
+    /** v1.4 #22: 화면 밝기 — 저전력 15% > 배터리 절약 모드(잠들면 최저) > 기본 */
+    private fun applyBrightness() {
+        try {
+            val eco = hudView.state.ecoModeForHud()
+            val level = EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)
+            window.attributes = window.attributes.apply {
+                screenBrightness = if (level < 0f) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** 활동(새 자막·답장·안내·탭)이 있으면 슬립에서 바로 깨우고 9초 뒤 슬립을 예약한다 */
+    private fun touchHudActivity() {
+        lastHudActivityAt = SystemClock.elapsedRealtime()
+        if (sleeping) {
+            sleeping = false
+            applyBrightness()
+        }
+        scheduleSleep()
+    }
+
+    private fun scheduleSleep() {
+        handler.removeCallbacks(sleepRunnable)
+        if (hudView.state.ecoModeForHud() && !sleeping) handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_MS)
     }
 
     private val doubleBackReceiver = object : BroadcastReceiver() {
@@ -104,22 +157,18 @@ class HudActivity : AppCompatActivity() {
                     batteryAtElapsed = SystemClock.elapsedRealtime()
                     hudView.state = hudView.state.withBattery(pct)
                     sendBatteryThrottled(pct)
-                    // v1.1: 저전력(≤15%) 경고 + 자동 절전(낮은 밝기)
+                    // v1.1: 저전력(≤15%) 경고 + 자동 절전(낮은 밝기) — v1.4 #22: 밝기 우선순위 통일
                     if (pct <= 15) {
                         if (!lowBatteryWarned) {
                             lowBatteryWarned = true
                             hudView.state = hudView.state.withNotice("⚠ 배터리 ${pct}% — 충전이 필요합니다")
                         }
-                        try {
-                            window.attributes = window.attributes.apply { screenBrightness = 0.2f }
-                        } catch (_: Exception) {}
+                        lowBatteryActive = true
                     } else {
                         lowBatteryWarned = false
-                        // v1.2 P2-12: 배터리 회복 시 화면 밝기를 원래대로 돌린다
-                        try {
-                            window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
-                        } catch (_: Exception) {}
+                        lowBatteryActive = false
                     }
+                    applyBrightness()
                 }
             }
         }
@@ -132,6 +181,8 @@ class HudActivity : AppCompatActivity() {
         hudView = findViewById(R.id.hudView)
 
         hudView.onSingleTap = {
+            // v1.4 #22: 잠들어 있었으면 1탭으로 즉시 깨운다
+            if (sleeping) touchHudActivity()
             val state = hudView.state
             if (state.touchLocked) {
                 // 터치 잠금 — 젖은 손·빗물 오작동 방지 (길게 두 번으로만 해제)
@@ -159,6 +210,7 @@ class HudActivity : AppCompatActivity() {
             }
         }
         hudView.onLongPress = {
+            if (sleeping) touchHudActivity()
             val now = SystemClock.elapsedRealtime()
             if (now - lastLongPressAt in 0..1_500L) {
                 // 길게 두 번 — 터치 잠금 ON/OFF
@@ -199,12 +251,15 @@ class HudActivity : AppCompatActivity() {
                 runOnUiThread {
                     handler.removeCallbacks(clearSubtitleRunnable)
                     hudView.state = hudView.state.cleared()
+                    lastHudActivityAt = SystemClock.elapsedRealtime()
+                    scheduleSleep()
                 }
             },
             onReply = { message ->
                 runOnUiThread {
                     handler.removeCallbacks(clearSubtitleRunnable)
                     hudView.state = hudView.state.withReply(message)
+                    touchHudActivity()
                 }
             },
             onMicRequest = { on -> runOnUiThread { handleMicRequest(on) } },
@@ -271,6 +326,7 @@ class HudActivity : AppCompatActivity() {
         handler.removeCallbacks(clearStatusRunnable)
         // 새 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다
         hudView.state = hudView.state.withSubtitle(message).withReply(null)
+        touchHudActivity()
         val duration = message.durationMs.takeIf { it > 0 } ?: 8000L
         handler.postDelayed(clearSubtitleRunnable, duration)
         // 자막 원문은 로그에 남기지 않는다(v1.1) — 모드와 글자 수만
@@ -280,8 +336,21 @@ class HudActivity : AppCompatActivity() {
     private fun applyStatus(status: StatusMessage) {
         handler.removeCallbacks(clearStatusRunnable)
         hudView.state = hudView.state.withStatus(status)
+        // v1.4 #22: 배터리 절약 모드가 켜지거나 꺼지면 밝기를 바로 맞춘다
+        applyBrightness()
+        // v1.4 #22: 20분 휴식 배지 — 2.5초만 보여 주고 스스로 사라진다
+        if (status.rest) {
+            hudView.state = hudView.state.withNotice(EcoModePolicy.REST_BADGE_LINE)
+            handler.postDelayed(clearStatusRunnable, EcoModePolicy.REST_BADGE_MS)
+            return
+        }
+        if (status.text.isNotBlank() || status.eco) {
+            touchHudActivity()
+        }
         if (status.text.isNotBlank()) {
             handler.postDelayed(clearStatusRunnable, STATUS_SHOW_MS)
+        } else {
+            scheduleSleep()
         }
     }
 

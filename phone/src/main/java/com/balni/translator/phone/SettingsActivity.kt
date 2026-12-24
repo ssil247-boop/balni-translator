@@ -107,6 +107,17 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvFavCount: TextView
     private var favQuery: String = ""
 
+    // v1.4: 배터리 절약 + 눈 피로 방지 · 발음 억양 · 듣기 범위 · 무음 대기 · 준비 메모 · 현지어 TTS · 상대 안내 카드
+    private lateinit var swEcoMode: Switch
+    private lateinit var swPronGuide: Switch
+    private lateinit var swPartnerNotice: Switch
+    private val listenButtons = LinkedHashMap<String, Button>()
+    private val idleButtons = LinkedHashMap<String, Button>()
+    private lateinit var etPrepNote: EditText
+    private lateinit var tvPrepNoteState: TextView
+    private val ttsSpeedButtons = LinkedHashMap<String, Button>()
+    private val ttsVoiceButtons = LinkedHashMap<String, Button>()
+
     // ── 🔑 API 입력 ─────────────────────────────────────────────────
     private lateinit var tvKeyMask: TextView
     private lateinit var etApiKey: EditText
@@ -430,8 +441,65 @@ class SettingsActivity : AppCompatActivity() {
         displayCard.addView(switchRow(textView("이어폰 전용 (블루투스 이어폰 없으면 읽지 않음)", 15f, R.color.text), swEarbudOnly))
         displayCard.addView(note("읽어 주기는 기본 OFF 입니다. 켜면 재생 중 마이크를 잠그고, 끝난 뒤 300ms 쿨다운을 둡니다. 통화 중에는 읽어 주기·마이크 모두 차단됩니다. 블루투스 이어폰이 연결되어 있으면 이어폰으로 바로 들립니다."))
         displayCard.addView(note("3초 자동 이어듣기는 상대 말이 끝난 뒤 3초 동안 상대가 이어 말하면 다시 누르지 않아도 자동으로 받아쓰게 합니다. 기본은 OFF — 안경 1탭으로 나↔상대를 바로 바꾸고, 필요할 때만 켜세요."))
+        // v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 (내비앱과 같은 이름·문구)
+        swEcoMode = newSwitch(R.id.swEcoMode)
+        displayCard.addView(switchRow(textView("🔋 배터리 절약 + 눈 피로 방지", 15f, R.color.text), swEcoMode))
+        displayCard.addView(note(com.balni.translator.shared.hud.EcoModePolicy.SETTING_NOTE + "\n실기기 배터리 % 절감폭은 미확인 · 0DoF 고정 화면 흔들림은 하드웨어 한계로 이 모드로 해결되지 않습니다."))
+        // v1.4 #13: 발음 강약·억양 표시
+        swPronGuide = newSwitch(R.id.swPronGuide)
+        displayCard.addView(switchRow(textView("한글 발음 억양 표시 (강약·화살표 큰 카드)", 15f, R.color.text), swPronGuide))
+        displayCard.addView(note("내 말을 번역할 때 같은 Gemini 응답에 음절별 화살표·강약·성조 높이를 함께 받아(추가 호출 0회) 안경에 큰 카드로 보여 줍니다. 오프라인 번역에서는 표시하지 않습니다."))
+        // v1.4 #5: 현지어 TTS 속도 · 목소리
+        displayCard.addView(label("현지어 TTS 속도"))
+        for (sp in com.balni.translator.shared.text.TtsVoice.SPEEDS) {
+            val b = makeChip(com.balni.translator.shared.text.TtsVoice.speedLabel(sp))
+            b.id = when (sp) {
+                com.balni.translator.shared.text.TtsVoice.SPEED_SLOW -> R.id.ttsSpeedSlow
+                com.balni.translator.shared.text.TtsVoice.SPEED_FAST -> R.id.ttsSpeedFast
+                else -> R.id.ttsSpeedNormal
+            }
+            ttsSpeedButtons[sp] = b
+        }
+        displayCard.addView(chipRow(ttsSpeedButtons.values.toList()))
+        displayCard.addView(label("목소리"))
+        for (v in com.balni.translator.shared.text.TtsVoice.VOICES) {
+            val b = makeChip(com.balni.translator.shared.text.TtsVoice.voiceLabel(v))
+            b.id = when (v) {
+                com.balni.translator.shared.text.TtsVoice.VOICE_FEMALE -> R.id.ttsVoiceFemale
+                com.balni.translator.shared.text.TtsVoice.VOICE_MALE -> R.id.ttsVoiceMale
+                else -> R.id.ttsVoiceDefault
+            }
+            ttsVoiceButtons[v] = b
+        }
+        displayCard.addView(chipRow(ttsVoiceButtons.values.toList()))
+        displayCard.addView(note(com.balni.translator.shared.text.TtsVoice.note()))
         displayCard.addView(note(UiPolicy.hudNote()))
         content.addView(displayCard)
+
+        // v1.4 #19 듣기 범위 · v1.4 #21 무음 자동 일시정지
+        val listenCard = newCard()
+        listenCard.addView(sectionTitle("듣기 범위 · 무음 대기"))
+        listenCard.addView(label("듣기 범위 (폰 마이크 단독 — 방향 빔포밍은 불가)"))
+        for (key in listOf("one", "wide")) {
+            val b = makeChip(com.balni.translator.shared.audio.ListenRangePolicy.chipLabel(key))
+            b.id = if (key == "wide") R.id.listenChipWide else R.id.listenChipOne
+            listenButtons[key] = b
+        }
+        listenCard.addView(chipRow(listenButtons.values.toList()))
+        listenCard.addView(note(com.balni.translator.shared.audio.ListenRangePolicy.note(TranslatorRuntime.prefs.listeningRange) + "\n읽기 잠금은 어느 모드에서도 최대 30초로 제한됩니다."))
+        listenCard.addView(label("무음 자동 일시정지 (배터리·무료 한도 절약)"))
+        for (mode in com.balni.translator.shared.turn.IdlePausePolicy.MODES) {
+            val b = makeChip(com.balni.translator.shared.turn.IdlePausePolicy.label(mode))
+            b.id = when (mode) {
+                com.balni.translator.shared.turn.IdlePausePolicy.OFF -> R.id.idleChipOff
+                com.balni.translator.shared.turn.IdlePausePolicy.ONE_MIN -> R.id.idleChip1m
+                else -> R.id.idleChip3m
+            }
+            idleButtons[mode] = b
+        }
+        listenCard.addView(chipRow(idleButtons.values.toList()))
+        listenCard.addView(note("고른 시간 동안 말이 없으면 마이크 녹음·번역 대기만 멈춥니다(전경 서비스는 유지). 안경 1탭·폰 버튼·소리 감지로 바로 재개합니다. 통화·읽어 주기·답장 대기 중에는 멈추지 않습니다."))
+        content.addView(listenCard)
 
         // ③ 언어 · 모델
         val modelCard = newCard()
@@ -439,6 +507,7 @@ class SettingsActivity : AppCompatActivity() {
         swAutoDetect = newSwitch(R.id.swAutoDetect)
         modelCard.addView(switchRow(textView("상대 언어 자동 감지", 15f, R.color.text), swAutoDetect))
         modelCard.addView(note("방향은 자동 감지가 아니라 턴(나/상대)으로만 정합니다 — 외국인이 한국어로 짧게 답해도 방향이 뒤집히지 않습니다. 자동 감지는 뱃지 참고용입니다."))
+        modelCard.addView(note("자동 언어 감지 모드(기본 OFF)는 언어 선택 화면의 `🌐 자동 감지` 칩으로 켭니다. 상대 말의 감지 언어가 지원 14개 언어면 그 언어로 번역하고, 지원 밖이면 원문만 보여 줍니다. 방향은 계속 턴(나/상대)으로 정합니다."))
         modelCard.addView(label("Gemini 모델 ID"))
         etModelId = newEditText("gemini-3.5-flash-lite").apply { id = R.id.etModelId }
         modelCard.addView(etModelId)
@@ -536,6 +605,54 @@ class SettingsActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         toneCard.addView(note("이 프로필·용어집은 번역 요청의 톤·용어 지시에만 쓰이며 이 휴대폰에만 저장됩니다."))
         toneCard.addView(note("이 프로필·용어집은 번역 요청의 톤·용어 지시에만 쓰이며 이 휴대폰에만 저장됩니다."))
+        // v1.4 #17: 준비 메모 (상황·예약·이름 300자) — 세션 종료 시 초기화, 저장 누를 때만 기기에 남는다
+        toneCard.addView(label("준비 메모 — 상황·예약·이름 (최대 300자, 선택)"))
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        for ((i, preset) in com.balni.translator.shared.engine.PrepNotes.PRESETS.withIndex()) {
+            val b = makeChip(preset.label)
+            b.id = when (i) {
+                0 -> R.id.prepChip0
+                1 -> R.id.prepChip1
+                2 -> R.id.prepChip2
+                3 -> R.id.prepChip3
+                else -> R.id.prepChip4
+            }
+            b.setOnClickListener {
+                etPrepNote.setText(com.balni.translator.shared.engine.PrepNotes.PRESETS[i].note)
+                etPrepNote.setSelection(etPrepNote.text?.length ?: 0)
+            }
+            presetRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i == 0) 0 else dp(3) })
+        }
+        toneCard.addView(presetRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        etPrepNote = newEditText("예: 호텔 체크인, 예약자 KIM, 2박, 조식 포함", singleLine = false).apply {
+            id = R.id.etPrepNote
+            maxLines = 4
+            minLines = 2
+        }
+        toneCard.addView(etPrepNote)
+        val prepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        val btnPrepSave = newButton("준비 메모 저장 (기기에 남김)", primary = true, small = true).apply {
+            id = R.id.btnPrepSave
+            setOnClickListener {
+                TranslatorRuntime.setPrepNote(etPrepNote.text?.toString().orEmpty(), save = true)
+                refreshCaption()
+                Toast.makeText(this@SettingsActivity, "준비 메모를 저장했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnPrepClear = newButton("지우기", small = true).apply {
+            id = R.id.btnPrepClear
+            setOnClickListener {
+                etPrepNote.setText("")
+                TranslatorRuntime.clearPrepNote()
+                refreshCaption()
+            }
+        }
+        prepRow.addView(btnPrepSave, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f).apply { marginEnd = dp(4) })
+        prepRow.addView(btnPrepClear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        toneCard.addView(prepRow)
+        tvPrepNoteState = note("")
+        toneCard.addView(tvPrepNoteState)
+        toneCard.addView(note("준비 메모는 이번 통역 요청의 상황 문맥으로만 쓰이며(추가 API 호출 0회), 통역을 끝내면 초기화됩니다. 저장을 누른 경우에만 이 휴대폰에 남습니다. " + com.balni.translator.shared.engine.PrepNotes.WARNING_KO))
         content.addView(toneCard)
 
         // v1.2 5-③ 사용량 확인 (로컬 누적 — 반드시 추정치로 표기)
@@ -565,6 +682,9 @@ class SettingsActivity : AppCompatActivity() {
         privacyCard.addView(switchRow(textView("화면 캡처 가리기", 15f, R.color.text), swSecureFlag))
         swNightMode = newSwitch(R.id.swNightMode)
         privacyCard.addView(switchRow(textView("안경 야간 · 클럽 저휘도 모드", 15f, R.color.text), swNightMode))
+        swPartnerNotice = newSwitch(R.id.swPartnerNotice)
+        privacyCard.addView(switchRow(textView("통역 중 상대 안내 카드 보여주기", 15f, R.color.text), swPartnerNotice))
+        privacyCard.addView(note("통역을 시작할 때 상대 언어로 \"자동 번역 앱으로 통역됩니다\" 안내를 한 번 보여 주고, 180° 회전 카드로 상대에게 직접 보여 줄 수 있습니다. 대화 기록 저장이 켜져 있으면 저장된다는 문구로 바뀝니다."))
         swSessionLog = newSwitch(R.id.swSessionLog)
         privacyCard.addView(switchRow(textView("대화 기록 저장 (기본 꺼둠)", 15f, R.color.text), swSessionLog))
         tvLogSummary = note("")
@@ -908,6 +1028,37 @@ class SettingsActivity : AppCompatActivity() {
                     TranslatorRuntime.prefs.earbudOnly = checked
                 }
                 swAutoDetect.setOnCheckedChangeListener { _, checked -> TranslatorRuntime.prefs.autoDetect = checked }
+                // v1.4: 배터리 절약 + 눈 피로 방지 · 발음 억양 · 현지어 TTS · 듣기 범위 · 무음 대기 · 준비 메모 · 상대 안내
+                swEcoMode.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.ecoMode = checked
+                    TranslatorRuntime.onEcoSettingChanged()
+                }
+                swPronGuide.setOnCheckedChangeListener { _, checked -> TranslatorRuntime.prefs.pronGuideOn = checked }
+                swPartnerNotice.setOnCheckedChangeListener { _, checked -> TranslatorRuntime.prefs.partnerNoticeOn = checked }
+                for ((sp, b) in ttsSpeedButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.ttsSpeed = sp
+                        refreshCaption()
+                    }
+                }
+                for ((v, b) in ttsVoiceButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.ttsVoice = v
+                        refreshCaption()
+                    }
+                }
+                for ((key, b) in listenButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.listeningRange = key
+                        refreshCaption()
+                    }
+                }
+                for ((mode, b) in idleButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.idlePauseMode = mode
+                        refreshCaption()
+                    }
+                }
                 swGlassesLink.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.prefs.glassesLinkOn = checked
                     if (checked) TranslatorRuntime.startLink() else TranslatorRuntime.stopLink()
@@ -999,6 +1150,23 @@ class SettingsActivity : AppCompatActivity() {
         swOnDeviceOnly.isChecked = prefs.onDeviceOnly
         swSecureFlag.isChecked = prefs.secureFlag
         swNightMode.isChecked = prefs.nightMode
+        swEcoMode.isChecked = prefs.ecoMode
+        swPronGuide.isChecked = prefs.pronGuideOn
+        swPartnerNotice.isChecked = prefs.partnerNoticeOn
+        for ((sp, b) in ttsSpeedButtons) styleChip(b, sp == prefs.ttsSpeed)
+        for ((v, b) in ttsVoiceButtons) styleChip(b, v == prefs.ttsVoice)
+        for ((key, b) in listenButtons) styleChip(b, key == prefs.listeningRange)
+        for ((mode, b) in idleButtons) styleChip(b, mode == prefs.idlePauseMode)
+        if (::etPrepNote.isInitialized && !etPrepNote.hasFocus() && etPrepNote.text.isNullOrEmpty() && TranslatorRuntime.prepNote.isNotBlank()) {
+            etPrepNote.setText(TranslatorRuntime.prepNote)
+        }
+        if (::tvPrepNoteState.isInitialized) {
+            tvPrepNoteState.text = when {
+                TranslatorRuntime.prepNote.isBlank() -> "지금 준비 메모 없음 — 세션 종료 시 초기화 · 저장 누른 것만 기기에 남습니다"
+                prefs.prepNotePersist -> "준비 메모 ${TranslatorRuntime.prepNote.length}자 · 기기에 저장됨"
+                else -> "준비 메모 ${TranslatorRuntime.prepNote.length}자 · 이번 세션에만 (기기에 저장 안 됨)"
+            }
+        }
         swSessionLog.isChecked = prefs.sessionLogOn
         val logCount = TranslatorRuntime.sessionLogEntries().size
         tvLogSummary.text = "세션 기록: ${logCount}건 · ${if (prefs.sessionLogOn) "기록 켜짐" else "기록 꺼짐(옵트인)"}"
