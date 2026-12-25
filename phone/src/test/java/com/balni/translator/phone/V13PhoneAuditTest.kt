@@ -30,7 +30,7 @@ class V13PhoneAuditTest {
         assertTrue("애매하면 대기", rt.contains("ReplyVoiceMatcher.ReplyVerdict.Ambiguous"))
         assertTrue("임계치 미만 대기", rt.contains("ReplyVoiceMatcher.ReplyVerdict.NoMatch"))
         assertTrue("답장 대기 중 음성 처리 진입", rt.contains("pendingReplies != null && isReplyVoiceListening()"))
-        assertTrue("REPLY_WAIT 12초 무음 타임아웃", rt.contains("REPLY_WAIT_MS = 12_000L"))
+        assertTrue("v1.6: REPLY_WAIT 10초 무음 타임아웃", rt.contains("REPLY_WAIT_MS = 10_000L"))
         assertTrue("타임아웃 시 안전 복귀", rt.contains("scheduleReplyTimeout(REPLY_WAIT_MS)"))
         assertTrue("음성 선택 안내", rt.contains("발음으로 선택했어요"))
         // ✓ 선택 완료 피드백 — picked 를 담은 reply 를 먼저 보내고 잠깐 뒤 자막
@@ -56,8 +56,8 @@ class V13PhoneAuditTest {
         assertTrue("상태 전이", rt.contains("TurnEvent.CUSTOM_REPLY_SHOW"))
         assertTrue("발음 완료 매칭", rt.contains("ReplyVoiceMatcher.matchesCustomCompletion(heard, custom)"))
         assertTrue("CUSTOM_READ 단계", rt.contains("ReplyVoiceStage.CUSTOM_READ"))
-        assertTrue("재시도 대기", rt.contains("다시 읽거나 안경 1탭으로 완료하세요"))
-        assertTrue("25초 무음 타임아웃", rt.contains("CUSTOM_REPLY_WAIT_MS = 25_000L"))
+        assertTrue("재시도 대기(v1.6: 스피커 버튼 안내)", rt.contains("다시 읽거나 스피커 버튼으로 들려주세요"))
+        assertTrue("v1.6: 직접 말하기 10초 타임아웃", rt.contains("CUSTOM_REPLY_WAIT_MS = 10_000L"))
         assertTrue("안경 1탭 수동 완료(같은 pickReply 경로)", rt.contains("TapMessage.KIND_PICK -> {"))
     }
 

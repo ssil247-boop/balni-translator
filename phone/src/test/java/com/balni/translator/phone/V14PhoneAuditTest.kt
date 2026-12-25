@@ -207,7 +207,7 @@ class V14PhoneAuditTest {
         assertTrue(rt.contains("idlePaused = false"))
         assertTrue(rt.contains("idlePaused = idlePaused"))
         assertTrue(rt.contains("text = if (idlePaused) IdlePausePolicy.PAUSED_LINE else text"))
-        assertTrue(rt.contains("val want = sessionActive && !idlePaused && prefs.micPath.usesGlassesMic"))
+        assertTrue(rt.contains("val want = sessionActive && !idlePaused && !feedbackMicActive && prefs.micPath.usesGlassesMic"))
         assertTrue(rt.contains("translator.shared.turn.IdlePausePolicy"))
         val svc = phoneSrc("TranslatorService.kt")
         assertTrue(svc.contains("if (rt.idlePaused) {"))
@@ -284,11 +284,11 @@ class V14PhoneAuditTest {
 
     @Test fun `v1_4 완결성 - 버전 1_4 code 5 · 초기화 순서 · 권한·오프라인 유지 · 키 하드코딩 0`() {
         val pgradle = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pgradle.contains("versionCode = 6"))
-        assertTrue(pgradle.contains("versionName = \"1.5\""))
+        assertTrue(pgradle.contains("versionCode = 7"))
+        assertTrue(pgradle.contains("versionName = \"1.6\""))
         val ggradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(ggradle.contains("versionCode = 6"))
-        assertTrue(ggradle.contains("versionName = \"1.5\""))
+        assertTrue(ggradle.contains("versionCode = 7"))
+        assertTrue(ggradle.contains("versionName = \"1.6\""))
 
         // 초기화 순서: init → prefs → prepNote 복원은 prefs 초기화 뒤에
         val rt = phoneSrc("TranslatorRuntime.kt")

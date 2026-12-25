@@ -167,6 +167,7 @@ data class SubtitleMessage(
 /** 폰 → 안경: 상태 한 줄 + 하단 스트립 상태 */
 data class StatusMessage(
     val text: String = "",
+    /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 10→0 카운트(초). 0이면 표시하지 않는다 */
     val count: Int = 0,
     val message: String = "",
     val connected: Boolean = true,
@@ -209,6 +210,8 @@ data class TapMessage(val kind: String = TapMessage.KIND_RESUME, val index: Int 
         const val KIND_TOGGLE = "toggle"
         const val KIND_ME = "me"
         const val KIND_OTHER = "other"
+        /** v1.6-REPLY-SPEAKER-TTS-01: 답장 항목의 스피커 버튼 — 그 항목의 현지어 답변 TTS 재생 + 상대 차례 자동 전환 */
+        const val KIND_SPEAK = "speak"
     }
 }
 

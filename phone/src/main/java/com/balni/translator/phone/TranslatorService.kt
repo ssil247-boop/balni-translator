@@ -80,26 +80,29 @@ class TranslatorService : Service() {
             }
         }
 
-        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트. v1.2: 속도·이어폰 전용 지원. v1.4 #5: 현지어 TTS·목소리·속도 */
+        /** TTS 요청 — 기본 OFF, 재생 중 마이크 게이트. v1.2: 속도·이어폰 전용 지원. v1.4 #5: 현지어 TTS·목소리·속도
+         *  v1.6-REPLY-SPEAKER-TTS-01: 스피커 버튼은 `force=true` 로 TTS 설정 OFF 여도 **현지어 답변 발음**을 읽어 준다.
+         *  재생을 시작했으면 true, 못 했으면 false(호출부는 자동 화자 전환으로 폴백). */
         fun speak(
             context: Context,
             text: String,
             rate: Float = 1.0f,
             lang: String = "ko",
             pitch: Float = 1.0f,
-            fallbackText: String = ""
-        ) {
-            val svc = instance ?: return
+            fallbackText: String = "",
+            force: Boolean = false
+        ): Boolean {
+            val svc = instance ?: return false
             val rt = TranslatorRuntime
             // v1.5-CALL-MODE-01: 통화 중에는 기본 차단 — 전화 통역 모드를 명시적으로 켠 세션만 허용
-            if (!rt.prefs.ttsOn || (rt.echoGuard.callActive && !rt.echoGuard.callTranslationMode) || text.isBlank()) return
+            if ((!rt.prefs.ttsOn && !force) || (rt.echoGuard.callActive && !rt.echoGuard.callTranslationMode) || text.isBlank()) return false
             // v1.2: 이어폰 전용 — 블루투스 이어폰이 없으면 스피커로 내보내지 않는다
             val btOut = svc.hasBluetoothAudioOutput()
             earbudReady = btOut
             if (rt.prefs.earbudOnly && !btOut) {
                 rt.notice = "이어폰이 연결되지 않아 읽지 않았어요 — 이어폰을 연결하거나 설정에서 이어폰 전용을 끄세요"
                 rt.notifyListenersMain()
-                return
+                return false
             }
             val now = System.currentTimeMillis()
             rt.echoGuard.onTtsStart(now)
@@ -108,6 +111,7 @@ class TranslatorService : Service() {
             rt.notifyListeners()
             svc.requestAudioFocus(true)
             svc.mainHandler.post { svc.doTts(text, rate, lang, pitch, fallbackText) }
+            return true
         }
 
         /** 안경 앱 APK 를 SPP 로 보내기 (수동 펌업 · 자동 펌업 공용) */
@@ -343,6 +347,29 @@ class TranslatorService : Service() {
         }
     }
 
+    /** v1.6-VOICE-FEEDBACK-TAB-01: `음성제보` 녹음이 마이크를 쓸 동안 폰 마이크 루프만 잠시 멈춘다(세션 유지) */
+    fun suspendPhoneMic() {
+        try {
+            if (activePath.usesGlassesMic) return
+            stopPhoneMic()
+        } catch (e: Exception) {
+            Log.w(TAG, "음성제보용 마이크 일시 해제 실패: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** v1.6: `음성제보` 녹음이 끝나면 폰 마이크 루프를 다시 연다 */
+    fun resumePhoneMic() {
+        try {
+            if (activePath.usesGlassesMic) {
+                TranslatorRuntime.updateGlassesMicRequest()
+                return
+            }
+            if (TranslatorRuntime.sessionActive && !recording.get() && !TranslatorRuntime.feedbackMicActive) startPhoneMic(activePath)
+        } catch (e: Exception) {
+            Log.w(TAG, "음성제보 뒤 마이크 재개 실패: ${e.javaClass.simpleName}")
+        }
+    }
+
     // ── 폰 마이크 / HFP 루프 ───────────────────────────────────────────
 
     private fun startPhoneMic(path: MicPath) {
@@ -464,7 +491,7 @@ class TranslatorService : Service() {
                     rt.echoGuard.onAudioMode(mode, now)
                 }
                 val micAllowed = rt.sessionActive && rt.turnMachine.micShouldBeOpen() &&
-                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest && !rt.idlePaused
+                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest && !rt.idlePaused && !rt.feedbackMicActive
                 if (!micAllowed) {
                     if (vad.speaking) {
                         vad.reset()
@@ -593,6 +620,8 @@ class TranslatorService : Service() {
             rt.echoGuard.onTtsEnd(System.currentTimeMillis())
             rt.turnMachine.handle(TurnEvent.TTS_END)
             rt.refreshMicState()
+            // v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 TTS 가 끝났으면 0.4초 에코 가드 뒤 상대방 차례로 자동 전환
+            rt.onTtsFinishedForHandoff()
         }
     }
 

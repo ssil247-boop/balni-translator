@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- v1.6 -->
+    <item name="btnTabTranslate" type="id" />
+    <item name="btnTabFeedback" type="id" />
+    <item name="tvFeedbackStatus" type="id" />
+    <item name="tvFeedbackText" type="id" />
+    <item name="btnFeedbackMic" type="id" />
+    <item name="btnFeedbackSave" type="id" />
+    <item name="btnFeedbackCancel" type="id" />
+    <item name="tvFeedbackCount" type="id" />
+    <item name="btnReply1Speak" type="id" />
+    <item name="btnReply2Speak" type="id" />
+    <item name="btnReplyCustomSpeak" type="id" />
+    <item name="etFeedbackToken" type="id" />
+    <item name="btnSaveFeedbackToken" type="id" />
+    <item name="tvFeedbackUploadStatus" type="id" />
+    <item name="btnFeedbackUploadNow" type="id" />
     <!-- MainActivity -->
     <item name="btnSettings" type="id" />
     <item name="tvStatus" type="id" />

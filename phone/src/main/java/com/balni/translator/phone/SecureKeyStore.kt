@@ -18,6 +18,8 @@ object SecurePrefsSpec {
     const val SECURE_PREFS_NAME = "balni_translator_secure_prefs"
     const val MASTER_KEY_ALIAS = "balni_translator_master_key"
     const val KEY_GEMINI_API_KEY = "gemini_api_key"
+    /** v1.6-FEEDBACK-EXIT-UPLOAD-01: 비공개 GitHub 음성제보 업로드 토큰(사용자가 설정에 1회 입력) */
+    const val KEY_FEEDBACK_TOKEN = "feedback_github_token"
     val KEY_ENCRYPTION_SCHEME = EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV
     val VALUE_ENCRYPTION_SCHEME = EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     val MASTER_KEY_SCHEME = MasterKey.KeyScheme.AES256_GCM
@@ -42,6 +44,28 @@ class SecureKeyStore private constructor(private val prefs: SharedPreferences, v
     fun clearApiKey() {
         try {
             prefs.edit().remove(SecurePrefsSpec.KEY_GEMINI_API_KEY).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    /** v1.6: 음성제보 자동 업로드용 GitHub 토큰 — API 키와 같은 Keystore 저장소에 암호화 보관한다 */
+    fun getFeedbackToken(): String = try {
+        prefs.getString(SecurePrefsSpec.KEY_FEEDBACK_TOKEN, "") ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+
+    fun setFeedbackToken(value: String) {
+        try {
+            prefs.edit().putString(SecurePrefsSpec.KEY_FEEDBACK_TOKEN, value.trim()).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "음성제보 토큰 저장 실패: ${e.javaClass.simpleName}")
+        }
+    }
+
+    fun clearFeedbackToken() {
+        try {
+            prefs.edit().remove(SecurePrefsSpec.KEY_FEEDBACK_TOKEN).apply()
         } catch (_: Exception) {
         }
     }

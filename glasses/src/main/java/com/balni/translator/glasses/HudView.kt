@@ -38,7 +38,8 @@ class HudView @JvmOverloads constructor(
             invalidate()
         }
 
-    var onSingleTap: (() -> Unit)? = null
+    /** v1.6: 1탭 — 좌표를 넘긴다(답장 스피커 버튼 히트 테스트용) */
+    var onSingleTap: ((Float, Float) -> Unit)? = null
     var onLongPress: (() -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
 
@@ -68,7 +69,7 @@ class HudView @JvmOverloads constructor(
         override fun onDown(e: MotionEvent): Boolean = true
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            onSingleTap?.invoke()
+            onSingleTap?.invoke(e.x, e.y)
             return true
         }
 
@@ -116,8 +117,24 @@ class HudView @JvmOverloads constructor(
             autoContinue = state.status?.autoContinue == true,
             earbudTts = state.status?.earbudTts == true,
             ecoMode = state.ecoModeForHud(),
-            avatarBubble = state.avatarBubbleForHud()
+            avatarBubble = state.avatarBubbleForHud(),
+            countdownSec = state.countdownForHud()
         )
+    }
+
+    /** v1.6-REPLY-SPEAKER-TTS-01: 탭한 화면 좌표가 답장 항목 스피커 버튼 안이면 그 항목 index, 아니면 -1 */
+    fun hitTestSpeaker(viewX: Float, viewY: Float, margin: Float = 8f): Int {
+        if (width <= 0 || height <= 0) return -1
+        val frame = buildFrame(width, height)
+        if (frame.buttons.isEmpty()) return -1
+        val sx = width.toFloat() / frame.width
+        val sy = height.toFloat() / frame.height
+        val fx = viewX / sx
+        val fy = viewY / sy
+        for (b in frame.buttons) {
+            if (b.contains(fx, fy, margin)) return b.index
+        }
+        return -1
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -178,6 +195,26 @@ class HudView @JvmOverloads constructor(
                 HudAlign.RIGHT -> Paint.Align.RIGHT
             }
             canvas.drawText(t.text, t.x, t.baseline, paint)
+        }
+        // v1.6-REPLY-SPEAKER-TTS-01: 답장 항목 스피커 아이콘(상자 + 원뿔 + 소리 파형 호)
+        for (btn in frame.buttons) {
+            bubblePaint.color = btn.shade.argb
+            bubblePaint.strokeWidth = btn.strokeWidth
+            tailPaint.color = btn.shade.argb
+            val cx = btn.x + btn.w * 0.30f
+            val cy = btn.y + btn.h * 0.5f
+            val bw = btn.w * 0.18f
+            val bh = btn.h * 0.28f
+            canvas.drawRect(cx - bw, cy - bh / 2f, cx, cy + bh / 2f, bubblePaint)
+            tailPath.reset()
+            tailPath.moveTo(cx, cy - bh / 2f)
+            tailPath.lineTo(cx + btn.w * 0.22f, cy - btn.h * 0.34f)
+            tailPath.lineTo(cx + btn.w * 0.22f, cy + btn.h * 0.34f)
+            tailPath.lineTo(cx, cy + bh / 2f)
+            tailPath.close()
+            canvas.drawPath(tailPath, tailPaint)
+            avatarRect.set(cx + btn.w * 0.20f, cy - btn.h * 0.30f, cx + btn.w * 0.62f, cy + btn.h * 0.30f)
+            canvas.drawArc(avatarRect, -55f, 110f, false, bubblePaint)
         }
         canvas.restore()
     }

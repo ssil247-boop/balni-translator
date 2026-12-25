@@ -110,7 +110,7 @@ class V15GlassesTest {
         assertEquals("left", frame.avatars[0].side)
         assertEquals("left", frame.bubbles[0].tailSide)
         assertTrue(frame.texts.any { it.text == "나 · 실시간" })
-        assertTrue(frame.texts.any { it.text == "원문 · KO" })
+        assertTrue("v1.6: ① 내 말 한글 원문 태그", frame.texts.any { it.text == "내 말 · KO" })
         assertClean(HudLayoutEngine.scaleFrame(frame, 320, 480), "v1.5 glasses 320x480")
 
         // 상대 말(오른쪽 말풍선)

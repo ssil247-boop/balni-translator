@@ -1,5 +1,18 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.6 (2026-12-26) — versionCode 7
+
+### 대기 목록 1~6번 + 보완 2종 전부 반영
+- **🎙 `VOICE-FEEDBACK-TAB-01`**: 폰 앱 `[🎤 통역] [🎙 음성제보]` 탭. 탭을 열면 통역 마이크를 일시 해제(`beginFeedbackMic`/`suspendPhoneMic`·안경 `mic_req off`·`!feedbackMicActive`)하고 `AudioRecord`(16kHz mono)로 녹음, Android 13+는 같은 PCM 을 `EXTRA_AUDIO_SOURCE` 파이프로 `SpeechRecognizer` 에 흘려 실시간 STT(마이크 단독 점유). `"음성제보"`/`"음성저장"`(띄어쓰기 포함)이 나오면 자동 저장 — `filesDir/voice_feedback/translator_feedback_<epoch>.json|.m4a`(AAC-LC, `M4aAudioEncoder`). 2.5초 무음 자동 종료, 수동 `💾 저장`/`✕ 취소`, `FeedbackRecordState`(LISTENING/REVIEW/SAVING/SAVED/ERROR).
+- **☁ `FEEDBACK-EXIT-UPLOAD-01`**: 앱 종료(`onDestroy`, `isFinishing`)·시작(`enqueueIfPending`) 시 WorkManager(`NetworkType.CONNECTED`, 지수 백오프 30초, 유니크 작업 KEEP, `Result.retry()`)로 비공개 GitHub `ssil247-boop/Balni-navi-feedback-` 의 **`translator-feedback/`** 폴더 자동 업로드. `private == true` 검증 · dedupe(원격 존재 확인·422 처리·성공 시 로컬 삭제) · 토큰은 Keystore(`SecureKeyStore.KEY_FEEDBACK_TOKEN`)에만, `⚙️ → 🔑 API 입력`에서 1회 입력 · 하드코딩 0. WorkManager 병합 권한: `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`(앱 매니페스트 직접 추가 0).
+- **🗣 `KO-TO-TARGET-PRONUNCIATION-01`**: 우리말 발화 시 모든 외국어 공통 ① 내 말 한글 원문(표기 오류 교정, `내 말 · KO`) → ② 상대 외국어 원문(`원문 · EN/JA/…`) → ③ 한글 발음(`한글 발음`) 순서. 안경 왼쪽 말풍선 3단 재배치(①굵게→②보통→구분선→③굵게), 폰 카드도 같은 순서. Gemini 프롬프트에 한글 원문 교정·발음 예시(ありがとうございます→아리가토 고자이마스, Thank you→땡큐)·3필드 지시 추가.
+- **🔊 `REPLY-SPEAKER-TTS-01`**: 선택 답변 1·2항·`[직접 말하기]`마다 스피커 버튼(안경 HUD `HudButton` 스피커 아이콘 + `TapMessage.KIND_SPEAK` + `HudView.hitTestSpeaker` ±8px, 폰 `🔊`/직접 답변/결과 카드 버튼). 누르면 TTS 설정 OFF 여도 `force=true` 로 현지어 답변 TTS 재생.
+- **👆 `GLASSES-TAP-SPEAKER-SWAP-01`**: 안경테 원터치 = 나 ↔ 상대 화자 즉시 전환. 답장 대기 중 1탭은 즉시 상대방 차례(`swapToOtherNow()`). 안경 1탭 답장 선택 순환(KIND_PICK 전송)은 음성·스피커·폰 버튼으로 대체.
+- **⏱ `AUTO-TURN-HANDOFF-10S-01`**: 답장 대기 최대 10초(`REPLY_WAIT_MS = 10_000L`) + 왼쪽 위 `남은 10→1초` 카운트(`StatusMessage.count`·`HudLayoutEngine countdownSec`·`HudState.countdownForHud`·폰 답장 줄). 1·2항 음성 선택/스피커 버튼 → 현지어 TTS → **0.4초 에코 가드**(`REPLY_HANDOFF_ECHO_GUARD_MS = 400L`, `onTtsFinishedForHandoff`·watchdog) → 상대방 차례 자동 전환. 1·2항 외 한글 발화 → `[직접 말하기]` 3단(한국어→현지어→한글 발음)+스피커 버튼 → 직접 발음(`byReading`) 또는 스피커 → 상대방 차례 자동 전환.
+- 검증: JVM 278건(debug)/556건(debug+release) 0 fail — 신규 `V16SharedFeatureTest`·`V16PhoneAuditTest`·`V16GlassesTest`(+16), 기존 계약 갱신. 480×640·320×480 겹침 0. 서명 `e1044484…7a8462`. 실기기(adb 0대) 미확인은 릴리스 노트에 명시.
+
+## v1.5 (2026-12-25) — versionCode 6
+
 ## v1.5 (2026-12-25) — versionCode 6
 
 ### 대기 목록 전부 반영 (`"전부반영하는쪽"`) — 23건

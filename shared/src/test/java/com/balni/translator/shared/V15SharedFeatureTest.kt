@@ -535,7 +535,7 @@ class V15SharedFeatureTest {
                         assertTrue("나 라벨", frame.texts.any { it.text == "나 · 실시간" })
                         assertTrue("한글 발음 줄", sub.pronunciation.isBlank() || frame.texts.any { it.text.length >= 4 && sub.pronunciation.contains(it.text) })
                         assertTrue("한국어 원문 작게 [${sub.koSource}] texts=" + frame.texts.map { it.text }, frame.texts.any { it.text.length >= 4 && sub.koSource.contains(it.text) })
-                        assertTrue("원문 · KO 태그", frame.texts.any { it.text == "원문 · KO" })
+                        assertTrue("v1.6: 한국어 원문 ①태그", frame.texts.any { it.text == "내 말 · KO" })
                     } else {
                         assertEquals("right", av.side)
                         assertEquals("right", bub.tailSide)

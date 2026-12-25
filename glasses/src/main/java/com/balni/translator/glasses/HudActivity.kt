@@ -189,7 +189,7 @@ class HudActivity : AppCompatActivity() {
         goFullscreen()
         hudView = findViewById(R.id.hudView)
 
-        hudView.onSingleTap = {
+        hudView.onSingleTap = { tapX, tapY ->
             // v1.4 #22: 잠들어 있었으면 1탭으로 즉시 깨운다
             if (sleeping) touchHudActivity()
             val state = hudView.state
@@ -198,23 +198,24 @@ class HudActivity : AppCompatActivity() {
                 hudView.state = state.withNotice("🔒 터치 잠금 — 길게 두 번으로 해제")
             } else {
                 val replyCount = state.replyOptions().size
-                if (replyCount > 0 && state.replyPicked() < 0) {
-                    // 추천 답변/[직접 말하기] — 1탭 = 선택(pick), 다음 탭은 다음 번호로 순환
-                    val pick = state.replySelected.coerceIn(0, replyCount - 1)
-                    btClient.sendTap(TapMessage.KIND_PICK, pick)
-                    hudView.state = state.withReplySelected((pick + 1) % replyCount)
+                val speakerIdx = hudView.hitTestSpeaker(tapX, tapY)
+                val sub = state.subtitle
+                if (speakerIdx >= 0 && replyCount > 0 && state.replyPicked() < 0) {
+                    // v1.6-REPLY-SPEAKER-TTS-01: 답장 항목 스피커 버튼 = 그 답변 현지어 TTS + 상대 차례 자동 전환
+                    btClient.sendTap(TapMessage.KIND_SPEAK, speakerIdx)
+                } else if (sub != null && sub.pages > 1 && sub.page < sub.pages) {
+                    // 여러 페이지면 다음 페이지 우선
+                    btClient.sendTap(TapMessage.KIND_NEXT)
+                } else if (state.status?.locked == true) {
+                    // 읽기 잠금·TTS 잠금 — 1탭 = 재개(잠금 해제)
+                    btClient.sendTap(TapMessage.KIND_RESUME)
+                } else if (replyCount > 0 && state.replyPicked() < 0) {
+                    // v1.6-GLASSES-TAP-SPEAKER-SWAP-01: 답장 대기(10→0 카운트) 중 안경테 원터치 = 나 ↔ 상대 화자 즉시 전환
+                    //  (v1.3 의 1탭 선택 순환 KIND_PICK 은 음성 선택·폰 버튼이 대신한다)
+                    btClient.sendTap(TapMessage.KIND_TOGGLE)
                 } else {
-                    val sub = state.subtitle
-                    if (sub != null && sub.pages > 1 && sub.page < sub.pages) {
-                        // 여러 페이지면 다음 페이지 우선
-                        btClient.sendTap(TapMessage.KIND_NEXT)
-                    } else if (state.status?.locked == true) {
-                        // 읽기 잠금·TTS 잠금 — 1탭 = 재개(잠금 해제)
-                        btClient.sendTap(TapMessage.KIND_RESUME)
-                    } else {
-                        // v1.3 #4: 일반 번역 중 안경테 1탭 = 나 ↔ 상대 즉시 수동 전환
-                        btClient.sendTap(TapMessage.KIND_TOGGLE)
-                    }
+                    // v1.3 #4: 일반 번역 중 안경테 1탭 = 나 ↔ 상대 즉시 수동 전환
+                    btClient.sendTap(TapMessage.KIND_TOGGLE)
                 }
             }
         }
@@ -267,7 +268,7 @@ class HudActivity : AppCompatActivity() {
             onReply = { message ->
                 runOnUiThread {
                     handler.removeCallbacks(clearSubtitleRunnable)
-                    hudView.state = hudView.state.withReply(message)
+                    hudView.state = hudView.state.withReply(message).withReplySelected(message?.selected?.coerceAtLeast(0) ?: 0)
                     touchHudActivity()
                 }
             },

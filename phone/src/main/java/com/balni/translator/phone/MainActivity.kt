@@ -121,6 +121,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOfflinePack: Button
     private lateinit var tvV15Note: TextView
 
+    // v1.6: 통역 / 음성제보 탭 · 음성제보 패널 · 답장 스피커 버튼
+    private lateinit var btnTabTranslate: Button
+    private lateinit var btnTabFeedback: Button
+    private lateinit var contentTranslate: LinearLayout
+    private lateinit var contentFeedback: LinearLayout
+    private lateinit var tvFeedbackStatus: TextView
+    private lateinit var tvFeedbackText: TextView
+    private lateinit var btnFeedbackMic: Button
+    private lateinit var btnFeedbackSave: Button
+    private lateinit var btnFeedbackCancel: Button
+    private lateinit var tvFeedbackCount: TextView
+    private lateinit var btnReply1Speak: Button
+    private lateinit var btnReply2Speak: Button
+    private lateinit var btnReplyCustomSpeak: Button
+    private var tabFeedbackSelected = false
+
     private var popup: PopupWindow? = null
     private var partnerDialog: AlertDialog? = null
     private var partnerRotated = false
@@ -280,6 +296,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         partnerDialog?.dismiss()
+        // v1.6-FEEDBACK-EXIT-UPLOAD-01: 앱을 완전히 닫을 때 저장된 음성제보를 비공개 GitHub 으로 자동 업로드 예약
+        if (isFinishing) {
+            try { TranslatorFeedbackScheduler.enqueueIfPending(applicationContext) } catch (_: Exception) {}
+        }
         super.onDestroy()
     }
 
@@ -327,14 +347,35 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(tvStatus)
 
+        // v1.6-VOICE-FEEDBACK-TAB-01: [🎤 통역] [🎙 음성제보] 탭
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        btnTabTranslate = chipButton("🎤 통역").apply {
+            id = R.id.btnTabTranslate
+            setOnClickListener { switchTab(false) }
+        }
+        btnTabFeedback = chipButton("🎙 음성제보").apply {
+            id = R.id.btnTabFeedback
+            setOnClickListener { switchTab(true) }
+        }
+        tabRow.addView(btnTabTranslate, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        tabRow.addView(btnTabFeedback, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        root.addView(tabRow)
+
         // ② 내용 스크롤
         val scroll = ScrollView(this).apply { isFillViewport = true }
         scrollView = scroll
+        val scrollContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(16))
         }
-        scroll.addView(content)
+        contentTranslate = content
+        scrollContent.addView(content)
+        scroll.addView(scrollContent)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // ③ 언어 쌍 — v1.2 #1: 자주 쓰는 한↔영/일/중 + 🌐 더 4개만 1행 유지
@@ -550,7 +591,7 @@ class MainActivity : AppCompatActivity() {
             }
             setTextColor(col(R.color.primary))
             visibility = View.GONE
-            setOnClickListener { TranslatorRuntime.replayLastSpeech() }
+            setOnClickListener { TranslatorRuntime.replayLastSpeechForced(); refreshUi() }
         }
         card.addView(btnReplay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
@@ -702,13 +743,64 @@ class MainActivity : AppCompatActivity() {
         btnReply1 = replyButton()
         btnReply1.id = R.id.btnReply1
         btnReply1.setOnClickListener { TranslatorRuntime.pickReply(0); refreshUi() }
-        card.addView(btnReply1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(6)
-        })
         btnReply2 = replyButton()
         btnReply2.id = R.id.btnReply2
         btnReply2.setOnClickListener { TranslatorRuntime.pickReply(1); refreshUi() }
-        card.addView(btnReply2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        // v1.6-REPLY-SPEAKER-TTS-01: 답장 항목마다 스피커 버튼 — 누르면 현지어 답변 TTS + 상대 차례 자동 전환
+        fun speakerButton(id: Int, index: Int): Button = Button(this).apply {
+            this.id = id
+            text = "🔊"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 18f
+            minHeight = dp(48)
+            contentDescription = "현지어 답변 듣기"
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener { TranslatorRuntime.speakReplyOption(index); refreshUi() }
+        }
+        btnReply1Speak = speakerButton(R.id.btnReply1Speak, 0)
+        btnReply2Speak = speakerButton(R.id.btnReply2Speak, 1)
+        val replyRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        replyRow1.addView(btnReply1, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        replyRow1.addView(btnReply1Speak, LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
+        card.addView(replyRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        val replyRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        replyRow2.addView(btnReply2, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        replyRow2.addView(btnReply2Speak, LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
+        card.addView(replyRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+        // [직접 말하기] 3번째 항목도 1·2항과 같은 스피커 버튼
+        btnReplyCustomSpeak = Button(this).apply {
+            id = R.id.btnReplyCustomSpeak
+            text = "🔊 직접 말한 답변 현지어로 듣기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            visibility = View.GONE
+            setOnClickListener {
+                val idx = TranslatorRuntime.pendingReplies?.options?.indexOfFirst { it.isCustom } ?: -1
+                if (idx >= 0) { TranslatorRuntime.speakReplyOption(idx); refreshUi() }
+            }
+        }
+        card.addView(btnReplyCustomSpeak, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
         })
         tvNotice = textView("", 14f, R.color.warn_text).apply {
@@ -1019,7 +1111,164 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(tvUsageWarn)
 
+        // v1.6-VOICE-FEEDBACK-TAB-01: `음성제보` 탭 내용 (선택했을 때만 보인다)
+        contentFeedback = buildFeedbackPanel()
+        contentFeedback.visibility = View.GONE
+        scrollContent.addView(contentFeedback)
+
         return root
+    }
+
+    // ── v1.6-VOICE-FEEDBACK-TAB-01: 음성제보 탭 ──────────────────────
+
+    /** `음성제보` 탭 — 탭을 열면 바로 듣고, 개선사항을 말하다가 `"음성제보"`/`"음성저장"`을 말하면 자동 저장 */
+    private fun buildFeedbackPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(16))
+        }
+        panel.addView(sectionLabel("음성제보 — 개선사항을 말로 남겨 주세요"))
+        panel.addView(textView(
+            "① 이 탭을 열거나 [🎤 음성제보 시작]을 누르면 통역 마이크를 잠시 멈추고 제보를 듣습니다.\n" +
+                "② 개선사항을 말하고 '음성제보' 또는 '음성저장'이라고 말하면 STT 글 + .m4a 음성이 자동 저장됩니다.\n" +
+                "③ 저장된 제보는 앱을 종료할 때 비공개 GitHub 저장소 translator-feedback/ 폴더로 자동 업로드됩니다(⚙️ → 🔑 API 입력에서 GitHub 토큰 1회 입력).",
+            13f, R.color.dim
+        ).apply { setLineSpacing(0f, 1.2f) })
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(col(R.color.surface))
+                setStroke(dp(1), col(R.color.divider))
+            }
+        }
+        tvFeedbackStatus = textView("", 15f, R.color.primary, bold = true).apply {
+            id = R.id.tvFeedbackStatus
+            setLineSpacing(0f, 1.2f)
+        }
+        card.addView(tvFeedbackStatus)
+        tvFeedbackText = textView("", 18f, R.color.text, bold = true).apply {
+            id = R.id.tvFeedbackText
+            setPadding(0, dp(8), 0, 0)
+            setLineSpacing(0f, 1.25f)
+        }
+        card.addView(tvFeedbackText)
+        btnFeedbackMic = Button(this).apply {
+            id = R.id.btnFeedbackMic
+            text = "🎤 음성제보 시작"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 17f
+            minHeight = dp(56)
+            setTextColor(col(R.color.on_primary))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(col(R.color.primary))
+            }
+            setOnClickListener {
+                ensureRuntimePermissions {
+                    val st = TranslatorVoiceFeedback.state
+                    if (st == FeedbackRecordState.LISTENING) {
+                        TranslatorVoiceFeedback.stopListening()
+                    } else {
+                        TranslatorVoiceFeedback.start(this@MainActivity)
+                    }
+                    refreshUi()
+                }
+            }
+        }
+        card.addView(btnFeedbackMic, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        btnFeedbackSave = Button(this).apply {
+            id = R.id.btnFeedbackSave
+            text = "💾 저장"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 15f
+            minHeight = dp(52)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener {
+                ensureRuntimePermissions { TranslatorVoiceFeedback.saveNow(this@MainActivity); refreshUi() }
+            }
+        }
+        btnFeedbackCancel = Button(this).apply {
+            id = R.id.btnFeedbackCancel
+            text = "✕ 취소"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 15f
+            minHeight = dp(52)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.divider))
+            }
+            setTextColor(col(R.color.dim))
+            setOnClickListener {
+                TranslatorVoiceFeedback.cancel()
+                refreshUi()
+            }
+        }
+        row.addView(btnFeedbackSave, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        row.addView(btnFeedbackCancel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        card.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        tvFeedbackCount = textView("", 12.5f, R.color.dim).apply {
+            id = R.id.tvFeedbackCount
+            setPadding(0, dp(10), 0, 0)
+            setLineSpacing(0f, 1.2f)
+        }
+        card.addView(tvFeedbackCount)
+        val uploadBtn = Button(this).apply {
+            id = R.id.btnFeedbackUploadNow
+            text = "☁ 저장된 음성제보 지금 올리기"
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 14f
+            minHeight = dp(48)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener {
+                val ok = TranslatorFeedbackScheduler.enqueue(this@MainActivity)
+                TranslatorRuntime.notice = if (TranslatorFeedbackSettings.isConfigured(this@MainActivity)) {
+                    if (ok) "음성제보 업로드를 예약했어요 — 결과는 ⚙️ → 🔑 API 입력에 표시돼요" else "업로드를 예약하지 못했어요"
+                } else {
+                    "GitHub 토큰이 없어요 — ⚙️ → 🔑 API 입력에서 1회 입력해 주세요(로컬 보관만)"
+                }
+                refreshUi()
+            }
+        }
+        card.addView(uploadBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        panel.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        return panel
+    }
+
+    /** v1.6: [🎤 통역] ↔ [🎙 음성제보] 탭 전환 — 음성제보 탭을 열면 통역 마이크를 풀고 바로 듣는다 */
+    private fun switchTab(feedback: Boolean) {
+        tabFeedbackSelected = feedback
+        contentTranslate.visibility = if (feedback) View.GONE else View.VISIBLE
+        contentFeedback.visibility = if (feedback) View.VISIBLE else View.GONE
+        if (feedback) {
+            ensureRuntimePermissions {
+                val st = TranslatorVoiceFeedback.state
+                if (st == FeedbackRecordState.IDLE || st == FeedbackRecordState.SAVED || st == FeedbackRecordState.ERROR) {
+                    TranslatorVoiceFeedback.start(this)
+                }
+                refreshUi()
+            }
+        } else {
+            TranslatorVoiceFeedback.onLeaveTab()
+            refreshUi()
+        }
     }
 
     private fun sectionLabel(text: String): TextView = textView(text, 14f, R.color.dim, bold = true).apply {
@@ -1175,16 +1424,13 @@ class MainActivity : AppCompatActivity() {
             tvBadge.text = (if (mine) "내 말 → ${UiPolicy.langLabel(targetLang)}" else "상대 말 → 한국어") + " · $engineLabel" +
                 if (r.engine == TranslationResult.ENGINE_MLKIT) " · 앞 대화를 참고하지 못했어요" else ""
             tvMainResult.setTextColor(col(R.color.text))
+            // v1.6-KO-TO-TARGET-PRONUNCIATION-01: 우리말 발화는 ① 한글 원문 → ② 외국어 원문 → ③ 한글 발음 순서
             tvMainResult.text = if (mine) {
-                if (r.pronunciationHangul.isNotBlank()) r.pronunciationHangul else r.targetText
+                r.translationKo.ifBlank { r.targetText }
             } else {
                 r.translationKo
             }
-            tvOriginal.text = if (mine) {
-                "${r.targetText}\n(내 말: ${r.translationKo})"
-            } else {
-                r.targetText
-            }
+            tvOriginal.text = if (mine) r.targetText else r.targetText
             tvOriginal.visibility = if (tvOriginal.text.isNullOrBlank()) View.GONE else View.VISIBLE
             tvMeaning.text = if (r.meaningNote.isNotBlank()) "뜻: ${r.meaningNote}" else ""
             tvMeaning.visibility = if (tvMeaning.text.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -1192,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
             tvHandles.text = if (handles.isEmpty()) "" else "📋 " + handles.joinToString(" ") + " (탭 = 복사)"
             tvHandles.visibility = if (handles.isEmpty()) View.GONE else View.VISIBLE
             tvPron.text = if (mine && r.pronunciationHangul.isNotBlank()) {
-                "한글 발음: ${r.pronunciationHangul} — 소리내어 읽어 주세요 (읽는 동안 마이크 잠금)"
+                "한글 발음: ${r.pronunciationHangul} — 소리내어 읽어 주세요"
             } else ""
             tvPron.visibility = if (tvPron.text.isNullOrBlank()) View.GONE else View.VISIBLE
         }
@@ -1201,13 +1447,17 @@ class MainActivity : AppCompatActivity() {
         val pendingOpts = rt.pendingReplies?.options.orEmpty()
         val replyOpts: List<Any> = if (pendingOpts.isNotEmpty()) pendingOpts else r?.takeIf { it.direction == Direction.TARGET_TO_KO }?.replySuggestions.orEmpty().take(2)
         val replyButtons = listOf(btnReply1, btnReply2)
+        val replySpeakers = listOf(btnReply1Speak, btnReply2Speak)
+        val countdownSuffix = if (rt.pendingReplies != null && rt.replyCountdownSec > 0) " · 남은 ${rt.replyCountdownSec}초" else ""
         if (replyOpts.isEmpty()) {
             tvReplies.visibility = View.GONE
             replyButtons.forEach { it.visibility = View.GONE }
+            replySpeakers.forEach { it.visibility = View.GONE }
+            btnReplyCustomSpeak.visibility = View.GONE
         } else {
             tvReplies.text = when {
-                rt.pendingReplies != null && rt.replyStage == ReplyVoiceStage.CUSTOM_READ -> "💬 직접 말한 답변 — 한글 발음을 읽거나 이 줄을 탭해 완료"
-                rt.pendingReplies != null -> "💬 답장 제안 ${replyOpts.size}개 — 1탭 또는 발음으로 고르세요"
+                rt.pendingReplies != null && rt.replyStage == ReplyVoiceStage.CUSTOM_READ -> "💬 직접 말한 답변 — 한글 발음을 읽거나 이 줄을 탭해 완료" + countdownSuffix
+                rt.pendingReplies != null -> "💬 답장 제안 ${replyOpts.size}개 — 발음·🔊 스피커로 답하세요" + countdownSuffix
                 else -> "💬 답장 제안"
             }
             tvReplies.visibility = View.VISIBLE
@@ -1215,6 +1465,7 @@ class MainActivity : AppCompatActivity() {
                 val opt = replyOpts.getOrNull(i)
                 if (opt == null) {
                     b.visibility = View.GONE
+                    replySpeakers.getOrNull(i)?.visibility = View.GONE
                 } else {
                     val text = when (opt) {
                         is ReplyOption -> opt.text.ifBlank { opt.pronunciation }
@@ -1232,6 +1483,7 @@ class MainActivity : AppCompatActivity() {
                         else -> ""
                     }
                     b.visibility = View.VISIBLE
+                    replySpeakers.getOrNull(i)?.visibility = View.VISIBLE
                     val picked = rt.pendingReplies?.picked == i
                     b.text = buildString {
                         if (picked) append("✓ ") else append("${i + 1}. ")
@@ -1241,6 +1493,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            btnReplyCustomSpeak.visibility = if (pendingOpts.any { it.isCustom }) View.VISIBLE else View.GONE
         }
         etDirectInput.hint = if (rt.turnMachine.turn == "me") {
             "직접 입력 — 내 말 (한국어 → ${UiPolicy.langLabel(targetLang)})"
@@ -1260,7 +1513,9 @@ class MainActivity : AppCompatActivity() {
         // v1.2 P0-11: 오류 원터치 복구 버튼
         btnRetry.visibility = if (rt.lastError.isNotBlank() && !rt.lastError.contains("권한")) View.VISIBLE else View.GONE
         btnOpenSettings.visibility = if (rt.lastError.contains("권한")) View.VISIBLE else View.GONE
-        btnReplay.visibility = if (r != null && prefs.ttsOn) View.VISIBLE else View.GONE
+        // v1.6-REPLY-SPEAKER-TTS-01: 결과 카드 스피커 버튼 — TTS 설정 OFF 여도 현지어 발음을 읽어 준다
+        btnReplay.visibility = if (r != null) View.VISIBLE else View.GONE
+        btnReplay.text = if (r != null && r.direction == Direction.KO_TO_TARGET) "🔊 현지어 발음 듣기" else "🔊 다시 듣기 (느리게)"
         btnSaveFav.visibility = if (r != null) View.VISIBLE else View.GONE
 
         // v1.4 #14: 복구 문장 4종 — 결과가 있을 때만 · 추천 답변 대기 중에는 비활성
@@ -1375,6 +1630,30 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.archiveOn) append("대화 기록함 ${rt.archiveCount}건 · ")
                 if (rt.dataSaverNote.isNotBlank()) append(rt.dataSaverNote).append(" · ")
                 append("오프라인 팩 ").append(if (rt.hasOfflinePack(rt.prefs.targetLang)) "준비됨" else "없음")
+            }
+        }
+        // v1.6: 통역/음성제보 탭 · 음성제보 패널 상태
+        if (::btnTabTranslate.isInitialized) {
+            styleChip(btnTabTranslate, !tabFeedbackSelected)
+            styleChip(btnTabFeedback, tabFeedbackSelected)
+            tvFeedbackStatus.text = TranslatorVoiceFeedback.statusText
+            tvFeedbackText.text = TranslatorVoiceFeedback.partialText.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: ""
+            val fbState = TranslatorVoiceFeedback.state
+            btnFeedbackMic.text = when (fbState) {
+                FeedbackRecordState.LISTENING -> "■ 듣는 중 — 누르면 끝내기"
+                FeedbackRecordState.SAVING -> "저장 중…"
+                FeedbackRecordState.REVIEW -> "🎤 다시 듣기"
+                else -> "🎤 음성제보 시작"
+            }
+            btnFeedbackMic.isEnabled = fbState != FeedbackRecordState.SAVING
+            btnFeedbackSave.isEnabled = fbState == FeedbackRecordState.LISTENING || fbState == FeedbackRecordState.REVIEW
+            btnFeedbackCancel.isEnabled = fbState == FeedbackRecordState.LISTENING || fbState == FeedbackRecordState.REVIEW
+            val pendingFeedback = TranslatorVoiceFeedback.pendingCount(this)
+            val tokenReady = TranslatorFeedbackSettings.isConfigured(this)
+            tvFeedbackCount.text = "저장된 음성 제보 ${pendingFeedback}건 · 업로드 대기 ${pendingFeedback}건 · GitHub 토큰 " +
+                if (tokenReady) "설정됨 (앱을 종료하면 자동 업로드)" else "없음 (⚙️ → 🔑 API 입력에서 1회 입력)"
+            if (TranslatorFeedbackSettings.lastResult.isNotBlank()) {
+                tvFeedbackCount.append("\n마지막 업로드: ${TranslatorFeedbackSettings.lastResult}")
             }
         }
         // v1.2 P1-04: 통역 중·보여주기 카드 동안 화면 꺼짐 방지

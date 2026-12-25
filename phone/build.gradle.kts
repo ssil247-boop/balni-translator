@@ -11,8 +11,8 @@ android {
         applicationId = "com.balni.translator.phone"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
 
         // ML Kit 번역 네이티브 라이브러리가 ABI 4종을 모두 담아 APK 가 커진다 — 폰(arm64-v8a)만 담는다
         ndk {
@@ -57,6 +57,8 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
     // 2차 오프라인 번역 폴백 — Google ML Kit Translation (온디바이스 · 모델 ~30MB/언어)
     implementation("com.google.mlkit:translate:17.0.3")
+    // v1.6-FEEDBACK-EXIT-UPLOAD-01: 앱 종료 시 음성제보 자동 업로드(지수 백오프 재시도)
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     testImplementation("junit:junit:4.13.2")
 }

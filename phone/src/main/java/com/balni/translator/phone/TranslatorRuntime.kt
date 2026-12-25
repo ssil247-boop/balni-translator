@@ -162,9 +162,27 @@ object TranslatorRuntime {
     private var replyTimeoutTask: Runnable? = null
     private var replyTimeoutGen: Int = 0
     private var pickFeedbackGen: Int = 0
-    private const val REPLY_WAIT_MS = 12_000L
-    private const val CUSTOM_REPLY_WAIT_MS = 25_000L
+    /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 최대 10초 · 남은 시간 카운트(10→0) */
+    private const val REPLY_WAIT_MS = 10_000L
+    private const val CUSTOM_REPLY_WAIT_MS = 10_000L
     private const val PICK_FEEDBACK_MS = 650L
+    /** v1.6: TTS 재생 종료 뒤 에코 가드(0.3~0.5초) — 그 뒤 상대방 차례로 전환 */
+    private const val REPLY_HANDOFF_ECHO_GUARD_MS = 400L
+
+    /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 남은 초 (0이면 없음) — 안경 왼쪽 위 구석·폰 답장 줄에 표시 */
+    @Volatile var replyCountdownSec: Int = 0
+        private set
+    private var replyDeadlineMs: Long = 0L
+    private var replyCountdownTask: Runnable? = null
+    /** v1.6: 답장 TTS 가 끝나면 상대방 차례로 자동 전환 대기 중 */
+    @Volatile var replyHandoffPending: Boolean = false
+        private set
+    private var replyHandoffTask: Runnable? = null
+    private var replyHandoffGen: Int = 0
+
+    /** v1.6-VOICE-FEEDBACK-TAB-01: 음성제보 녹음 중 — 통역 마이크(폰·안경)·완료 처리를 잠시 멈춘다 */
+    @Volatile var feedbackMicActive: Boolean = false
+        private set
 
     /** v1.3 ⑥ 자주 쓰는 문장(즐겨찾기) — 로컬 저장 */
     @Volatile var favorites: List<FavoritePhrase> = emptyList()
@@ -369,12 +387,110 @@ object TranslatorRuntime {
         replyTimeoutGen++
         replyTimeoutTask?.let { main.removeCallbacks(it) }
         replyTimeoutTask = null
+        cancelReplyCountdown()
     }
 
-    /** v1.3: 답장 대기([REPLY_WAIT]) 무음 타임아웃 — 답장 블록을 정리하고 안전하게 내 차례로 복귀 */
+    /** v1.6: 10→0 카운트 틱 중지 */
+    private fun cancelReplyCountdown() {
+        replyCountdownTask?.let { main.removeCallbacks(it) }
+        replyCountdownTask = null
+        replyDeadlineMs = 0L
+        replyCountdownSec = 0
+    }
+
+    /** v1.6: 답장 대기 남은 시간 표시 — 0.25초마다 남은 초를 갱신해 상태(count)로 보낸다 */
+    private fun startReplyCountdown() {
+        replyCountdownTask?.let { main.removeCallbacks(it) }
+        val gen = replyTimeoutGen
+        val task = object : Runnable {
+            override fun run() {
+                if (gen != replyTimeoutGen) return
+                val remain = replyDeadlineMs - System.currentTimeMillis()
+                val sec = if (remain <= 0L) 0 else ((remain + 999L) / 1000L).toInt().coerceIn(0, 10)
+                if (sec != replyCountdownSec) {
+                    replyCountdownSec = sec
+                    sendStatus()
+                    notifyListeners()
+                }
+                if (sec > 0) main.postDelayed(this, 250L)
+            }
+        }
+        replyCountdownTask = task
+        main.postDelayed(task, 50L)
+    }
+
+    /** v1.6: 답장 TTS 대기·자동 화자 전환 예약 취소 */
+    private fun cancelReplyHandoff() {
+        replyHandoffGen++
+        replyHandoffTask?.let { main.removeCallbacks(it) }
+        replyHandoffTask = null
+        replyHandoffPending = false
+    }
+
+    /** v1.6-AUTO-TURN-HANDOFF-10S-01: 예약 시각에 상대방 차례로 자동 전환 — 에코 가드 뒤에만 호출된다 */
+    private fun scheduleReplyHandoff(delayMs: Long, noticeAfter: String = "") {
+        replyHandoffTask?.let { main.removeCallbacks(it) }
+        val gen = ++replyHandoffGen
+        val task = Runnable {
+            if (gen != replyHandoffGen) return@Runnable
+            if (!sessionActive) return@Runnable
+            replyHandoffPending = false
+            replyHandoffTask = null
+            clearPendingRepliesOnGlasses()
+            cancelReplyTimeout()
+            echoGuard.releaseReadingLock(System.currentTimeMillis())
+            turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
+            notice = noticeAfter.ifBlank { "상대 차례로 넘어갔어요 — 상대 말을 들려주세요" }
+            updateGlassesMicRequest()
+            sendStatus()
+            notifyListeners()
+        }
+        replyHandoffTask = task
+        main.postDelayed(task, delayMs)
+    }
+
+    /** v1.6: TTS 가 응답 없이 끝나지 않는 경우를 대비한 안전 상한 */
+    private fun scheduleHandoffWatchdog(text: String) {
+        replyHandoffTask?.let { main.removeCallbacks(it) }
+        val gen = ++replyHandoffGen
+        val ms = (text.length * 220L + 4_000L).coerceIn(5_000L, 22_000L)
+        val task = Runnable {
+            if (gen == replyHandoffGen && replyHandoffPending) scheduleReplyHandoff(0L)
+        }
+        replyHandoffTask = task
+        main.postDelayed(task, ms)
+    }
+
+    /** v1.6: 답장 TTS 재생이 끝났을 때 TranslatorService.endTtsGate 에서 호출 */
+    fun onTtsFinishedForHandoff() {
+        if (!replyHandoffPending) return
+        scheduleReplyHandoff(REPLY_HANDOFF_ECHO_GUARD_MS)
+    }
+
+    /** v1.6: 답장 대기 중 안경테 원터치·수동 전환 — 지금 바로 상대방 차례로 */
+    fun swapToOtherNow() {
+        if (!sessionActive) return
+        cancelAutoContinue()
+        cancelReplyHandoff()
+        clearPendingRepliesOnGlasses()
+        cancelReplyTimeout()
+        cancelLockTimeout()
+        cancelDisplayDone()
+        echoGuard.releaseReadingLock(System.currentTimeMillis())
+        turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
+        notice = "상대 차례로 전환 — 상대 말을 들려주세요"
+        updateGlassesMicRequest()
+        sendStatus()
+        notifyListeners()
+    }
+
+    /** v1.3: 답장 대기([REPLY_WAIT]) 무음 타임아웃 — 답장 블록을 정리하고 안전하게 내 차례로 복귀
+     *  v1.6: 최대 10초(REPLY_WAIT_MS) · 남은 시간(10→0)을 상태 count 로 알린다 */
     private fun scheduleReplyTimeout(delayMs: Long) {
         cancelReplyTimeout()
         val gen = replyTimeoutGen
+        val now = System.currentTimeMillis()
+        replyDeadlineMs = now + delayMs
         val task = Runnable {
             if (gen != replyTimeoutGen) return@Runnable
             if (!sessionActive) return@Runnable
@@ -389,6 +505,13 @@ object TranslatorRuntime {
         }
         replyTimeoutTask = task
         main.postDelayed(task, delayMs)
+        startReplyCountdown()
+    }
+
+    /** v1.6: 음성 재시도 때도 '상대 말 끝난 뒤 최대 10초'를 넘기지 않도록 남은 시간만 다시 기다린다 */
+    private fun rescheduleReplyRemaining() {
+        val remain = (replyDeadlineMs - System.currentTimeMillis()).coerceIn(3_000L, REPLY_WAIT_MS)
+        scheduleReplyTimeout(remain)
     }
 
     private val silenceCheckRunnable = object : Runnable {
@@ -534,6 +657,8 @@ object TranslatorRuntime {
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
         cancelReplyTimeout()
+        cancelReplyHandoff()
+        cancelReplyCountdown()
         glassesSeqActive = false
         expectedGlassesSeq = 0
         echoGuard.releaseReadingLock(System.currentTimeMillis())
@@ -572,6 +697,8 @@ object TranslatorRuntime {
         cancelDisplayDone()
         cancelAutoContinue()
         cancelRestTimer()
+        cancelReplyHandoff()
+        cancelReplyCountdown()
         TranslatorService.stopSession(appContext)
         turnMachine.handle(TurnEvent.STOP)
         echoGuard.releaseReadingLock(System.currentTimeMillis())
@@ -612,6 +739,7 @@ object TranslatorRuntime {
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
         cancelReplyTimeout()
+        cancelReplyHandoff()
         lastResult = null
         lastResultAt = 0L
         retainedStrip = KeyStrip()
@@ -731,6 +859,8 @@ object TranslatorRuntime {
     /** 폰 마이크/HFP 또는 안경 직접 녹음에서 한 발화(16kHz 모노 PCM)가 완성됐을 때 */
     fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000) {
         if (!sessionActive || pendingRequest) return
+        // v1.6: 음성제보 녹음 중에는 통역 발화를 처리하지 않는다(마이크 충돌 방지)
+        if (feedbackMicActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
         // v1.4 #21: 대기 중 말이 들리면 즉시 재개
         if (idlePaused) resumeFromIdle()
@@ -1665,11 +1795,12 @@ object TranslatorRuntime {
                     val custom = rm.customOption
                     val idx = rm.options.indexOfFirst { it.isCustom }
                     if (custom != null && idx >= 0 && heard.isNotBlank() && ReplyVoiceMatcher.matchesCustomCompletion(heard, custom)) {
-                        pickReplyWith(idx, byVoice = true)
+                        // v1.6: 직접 발음으로 완료 → 상대방 차례로 자동 전환(짧은 지연 뒤)
+                        pickReplyWith(idx, byVoice = true, byReading = true)
                     } else {
-                        notice = if (heard.isBlank()) "발음이 잘 안 들렸어요 — 다시 읽거나 안경 1탭으로 완료하세요"
-                        else "발음이 조금 달라요 — 다시 읽거나 안경 1탭으로 완료하세요"
-                        scheduleReplyTimeout(CUSTOM_REPLY_WAIT_MS)
+                        notice = if (heard.isBlank()) "발음이 잘 안 들렸어요 — 다시 읽거나 스피커 버튼으로 들려주세요"
+                        else "발음이 조금 달라요 — 다시 읽거나 스피커 버튼으로 들려주세요"
+                        rescheduleReplyRemaining()
                         notifyListeners()
                     }
                     return@post
@@ -1682,8 +1813,8 @@ object TranslatorRuntime {
                             return@post
                         }
                         is ReplyVoiceMatcher.ReplyVerdict.Ambiguous -> {
-                            notice = "비슷한 답장이 두 개예요 — 안경 1탭으로 골라 주세요"
-                            scheduleReplyTimeout(REPLY_WAIT_MS)
+                            notice = "비슷한 답장이 두 개예요 — 번호를 다시 말하거나 폰에서 골라 주세요"
+                            rescheduleReplyRemaining()
                             notifyListeners()
                             return@post
                         }
@@ -1693,8 +1824,8 @@ object TranslatorRuntime {
                         submitCustomReplyText(heard)
                         return@post
                     }
-                    notice = "답장을 다시 말하거나 안경 1탭으로 골라 주세요"
-                    scheduleReplyTimeout(REPLY_WAIT_MS)
+                    notice = "답장을 다시 말하거나 폰에서 골라 주세요"
+                    rescheduleReplyRemaining()
                     notifyListeners()
                     return@post
                 }
@@ -1786,8 +1917,10 @@ object TranslatorRuntime {
         glassesLink?.broadcast(TranslatorCodec.encodeReply(next))
         lastResult = r
         lastResultAt = now
-        notice = "한국어 답변을 번역했어요 — 안경의 한글 발음을 읽으면 완료돼요"
-        scheduleReplyTimeout(CUSTOM_REPLY_WAIT_MS)
+        notice = "한국어 답변을 번역했어요 — 안경의 한글 발음을 읽거나 스피커 버튼을 누르면 상대 차례로 넘어가요"
+        // v1.6-AUTO-TURN-HANDOFF-10S-01: 상대 말이 끝난 뒤 최대 10초 안에서 남은 시간만 기다린다(새 카드에 최소 3초)
+        val remain = (replyDeadlineMs - now).coerceIn(3_000L, CUSTOM_REPLY_WAIT_MS)
+        scheduleReplyTimeout(remain)
         if (prefs.ttsOn) {
             val ttsText = custom.pronunciation.ifBlank { custom.text }
             if (ttsText.isNotBlank()) TranslatorService.speak(appContext, ttsText)
@@ -1804,8 +1937,12 @@ object TranslatorRuntime {
         pickReplyWith(index, byVoice = false)
     }
 
-    /** v1.3: 선택 확정 → 안경에 `✓ 선택 완료`/`✓ 완료` 를 먼저 보여 주고, 잠깐 뒤 발음 자막으로 넘긴다 */
-    private fun pickReplyWith(index: Int, byVoice: Boolean) {
+    /** v1.3: 선택 확정 → 안경에 `✓ 선택 완료`/`✓ 완료` 를 먼저 보여 주고, 잠깐 뒤 발음 자막으로 넘긴다
+     *  v1.6-REPLY-SPEAKER-TTS-01 / AUTO-TURN-HANDOFF-10S-01:
+     *   · `bySpeaker`(스피커 버튼) 또는 `byVoice`(1·2번 음성 선택) → 현지어 답변 TTS 재생 → 끝나면 0.4초 에코 가드 뒤 상대방 차례
+     *   · `byReading`(직접 말하기 발음을 따라 읽어 완료) → 상대가 이미 들었으므로 0.4초 뒤 상대방 차례
+     *   · 폰 버튼 수동 탭(byVoice=false, bySpeaker=false)은 기존처럼 읽기 잠금 뒤 상대 차례 */
+    private fun pickReplyWith(index: Int, byVoice: Boolean, bySpeaker: Boolean = false, byReading: Boolean = false) {
         val rm = pendingReplies ?: return
         if (rm.picked >= 0) return
         val opt = rm.options.getOrNull(index) ?: rm.options.firstOrNull() ?: return
@@ -1847,10 +1984,12 @@ object TranslatorRuntime {
         lastResult = r
         lastResultAt = now
         lastError = ""
+        val autoHandoff = byVoice || bySpeaker
         notice = when {
-            isCustom && byVoice -> "발음 확인 완료 — 소리내어 읽어 보세요"
+            autoHandoff && isCustom -> "발음 확인 완료 — 현지어로 들려주고 상대 차례로 넘어가요"
+            autoHandoff && bySpeaker -> "답장 #${index + 1} 현지어 답변 — 다 들으면 상대 차례로 넘어가요"
+            autoHandoff -> "발음으로 선택했어요 — 현지어로 들려주고 상대 차례로 넘어가요"
             isCustom -> "직접 말하기 선택 — 소리내어 읽어 보세요"
-            byVoice -> "발음으로 선택했어요 — 소리내어 읽어 보세요"
             else -> "답장 #${index + 1} 선택 — 소리내어 읽어 보세요"
         }
         synchronized(recentTurns) {
@@ -1870,20 +2009,47 @@ object TranslatorRuntime {
         val pages = buildPages(r, mainRaw, badge, stateText, urgent, now)
         pendingPages = pages
         pageIndex = 0
-        echoGuard.onPronunciationShown(now, mainRaw)
-        scheduleLockTimeout(ListenRangePolicy.capReadingLockMs(HangulPronunciation.readingLockMs(mainRaw)))
         appendSessionLog(r, isMine = true, lang = lang, now = now)
         saveRecentResult(r, badge, now)
-        if (prefs.ttsOn) {
-            val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
-            if (ttsText.isNotBlank()) {
-                TranslatorService.speak(
-                    appContext, ttsText,
+        if (autoHandoff) {
+            // v1.6: 읽기 잠금 대신 현지어 TTS(또는 직접 발음 완료) → 0.4초 에코 가드 뒤 상대방 차례로 자동 전환
+            val speakText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+            if (!byReading && speakText.isNotBlank()) {
+                replyHandoffPending = true
+                val started = TranslatorService.speak(
+                    appContext, speakText,
                     rate = TtsVoice.speedRate(prefs.ttsSpeed),
                     lang = lang,
                     pitch = TtsVoice.pitch(prefs.ttsVoice),
-                    fallbackText = r.pronunciationHangul
+                    fallbackText = r.pronunciationHangul,
+                    force = true
                 )
+                if (!started) {
+                    replyHandoffPending = false
+                    scheduleReplyHandoff(REPLY_HANDOFF_ECHO_GUARD_MS, noticeAfter = "현지어 답변을 재생하지 못해 상대 차례로 넘어갔어요")
+                } else {
+                    scheduleHandoffWatchdog(speakText)
+                }
+            } else {
+                scheduleReplyHandoff(
+                    REPLY_HANDOFF_ECHO_GUARD_MS,
+                    noticeAfter = if (byReading) "발음 확인 완료 — 상대 차례로 넘어갔어요" else ""
+                )
+            }
+        } else {
+            echoGuard.onPronunciationShown(now, mainRaw)
+            scheduleLockTimeout(ListenRangePolicy.capReadingLockMs(HangulPronunciation.readingLockMs(mainRaw)))
+            if (prefs.ttsOn) {
+                val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+                if (ttsText.isNotBlank()) {
+                    TranslatorService.speak(
+                        appContext, ttsText,
+                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                        lang = lang,
+                        pitch = TtsVoice.pitch(prefs.ttsVoice),
+                        fallbackText = r.pronunciationHangul
+                    )
+                }
             }
         }
         // ✓ 피드백을 잠깐 보여 준 뒤 자막 전송
@@ -2030,10 +2196,20 @@ object TranslatorRuntime {
                 notifyListeners()
                 return
             }
-            // v1.3 #4: 일반 번역 중 안경테 1탭 = 나 ↔ 상대 즉시 수동 전환 (+ 키 스트립 확인)
+            // v1.6-REPLY-SPEAKER-TTS-01: 답장 항목 스피커 버튼 — 현지어 답변 TTS 재생 + 상대 차례 자동 전환
+            TapMessage.KIND_SPEAK -> {
+                speakReplyOption(if (index >= 0) index else 0)
+                return
+            }
+            // v1.3 #4 + v1.6-GLASSES-TAP-SWAP: 안경테 원터치 = 나 ↔ 상대 화자 즉시 전환
+            //  · 답장 대기(10→0 카운트) 중이면 곧바로 상대방 차례로 (10초를 기다리지 않는다)
             TapMessage.KIND_TOGGLE -> {
                 confirmStripSilently()
-                toggleTurn()
+                if (turnMachine.state == TurnState.REPLY_WAIT || (pendingReplies != null && isReplyVoiceListening())) {
+                    swapToOtherNow()
+                } else {
+                    toggleTurn()
+                }
                 return
             }
             // v1.3 #4: 답장 표시 중 길게 누르기 = 내 턴(직접 말하기) 열기
@@ -2078,6 +2254,7 @@ object TranslatorRuntime {
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
         cancelReplyTimeout()
+        cancelReplyHandoff()
         glassesLink?.broadcast(TranslatorCodec.encodeClearReply())
     }
 
@@ -2150,10 +2327,10 @@ object TranslatorRuntime {
 
     private fun buildStatusMessage(text: String = ""): StatusMessage {
         val now = System.currentTimeMillis()
-        val micOpen = sessionActive && !idlePaused && turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && !pendingRequest
+        val micOpen = sessionActive && !idlePaused && !feedbackMicActive && turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && !pendingRequest
         return StatusMessage(
             text = if (idlePaused) IdlePausePolicy.PAUSED_LINE else text,
-            count = 0,
+            count = if (replyCountdownSec > 0) replyCountdownSec else 0,
             message = "",
             connected = linkConnected(),
             batteryPercent = glassesBatteryFresh(),
@@ -2183,7 +2360,7 @@ object TranslatorRuntime {
     fun updateGlassesMicRequest() {
         val service = TranslatorService.instance ?: return
         val now = System.currentTimeMillis()
-        val want = sessionActive && !idlePaused && prefs.micPath.usesGlassesMic &&
+        val want = sessionActive && !idlePaused && !feedbackMicActive && prefs.micPath.usesGlassesMic &&
             turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && linkConnected() && !pendingRequest
         if (want == glassesMicRequested) return
         glassesMicRequested = want
@@ -2194,12 +2371,87 @@ object TranslatorRuntime {
     /** 잠금 시간이 끝나거나 TTS 가 끝났을 때 마이크를 다시 연다 */
     fun refreshMicState() {
         val now = System.currentTimeMillis()
-        if (turnMachine.state == TurnState.SHOW_MINE && !echoGuard.isReadingLocked(now) && !echoGuard.ttsPlaying) {
+        // v1.6: 답장 TTS 뒤 자동 화자 전환 대기 중이면 0.4초 에코 가드를 지나서 전환한다(여기서 먼저 열지 않는다)
+        if (turnMachine.state == TurnState.SHOW_MINE && !echoGuard.isReadingLocked(now) && !echoGuard.ttsPlaying && !replyHandoffPending) {
             turnMachine.handle(TurnEvent.LOCK_TIMEOUT)
             clearPendingRepliesOnGlasses()
         }
         updateGlassesMicRequest()
         sendStatus()
+        notifyListeners()
+    }
+
+    // ── v1.6-VOICE-FEEDBACK-TAB-01: 음성제보 녹음 중 통역 마이크 일시 해제 ──────────
+
+    /** `음성제보` 녹음이 시작될 때 — 통역 세션은 유지하고 폰 마이크 루프·안경 mic_req 만 잠시 멈춘다 */
+    fun beginFeedbackMic() {
+        if (feedbackMicActive) return
+        feedbackMicActive = true
+        try {
+            if (sessionActive) TranslatorService.instance?.suspendPhoneMic()
+        } catch (_: Exception) {}
+        updateGlassesMicRequest()
+        sendStatus()
+        notifyListeners()
+    }
+
+    /** `음성제보` 녹음이 끝나거나 취소되면 통역 마이크를 바로 돌려준다 */
+    fun endFeedbackMic() {
+        if (!feedbackMicActive) return
+        feedbackMicActive = false
+        try {
+            if (sessionActive) TranslatorService.instance?.resumePhoneMic()
+        } catch (_: Exception) {}
+        updateGlassesMicRequest()
+        sendStatus()
+        notifyListeners()
+    }
+
+    /** v1.6-REPLY-SPEAKER-TTS-01: 답장 항목 스피커 버튼 — 현지어 답변 TTS + 상대 차례 자동 전환 */
+    fun speakReplyOption(index: Int) {
+        val rm = pendingReplies
+        if (rm != null && isReplyVoiceListening()) {
+            if (index !in rm.options.indices) return
+            pickReplyWith(index, byVoice = false, bySpeaker = true)
+            return
+        }
+        // 이미 고른 답(내 말 카드)이 보이는 중이면 그 문장을 현지어로 다시 읽어 준다
+        val r = lastResult
+        if (r != null && r.direction == Direction.KO_TO_TARGET) {
+            val lang = activeTargetLang()
+            val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+            if (ttsText.isBlank()) return
+            val started = TranslatorService.speak(
+                appContext, ttsText,
+                rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                lang = lang,
+                pitch = TtsVoice.pitch(prefs.ttsVoice),
+                fallbackText = r.pronunciationHangul,
+                force = true
+            )
+            notice = if (started) "현지어 발음으로 읽어 드려요" else "현지어 음성을 재생하지 못했어요 — TTS 설정을 확인해 주세요"
+            updateGlassesMicRequest()
+            sendStatus()
+            notifyListeners()
+        }
+    }
+
+    /** v1.6-REPLY-SPEAKER-TTS-01: 폰 카드의 스피커 버튼 — TTS 설정 OFF 여도 현지어 발음을 읽어 준다 */
+    fun replayLastSpeechForced() {
+        val r = lastResult ?: return
+        val ttsText = if (r.direction == Direction.KO_TO_TARGET) TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
+        else r.translationKo
+        if (ttsText.isBlank()) return
+        val lang = if (r.direction == Direction.KO_TO_TARGET) activeTargetLang() else "ko"
+        val started = TranslatorService.speak(
+            appContext, ttsText,
+            rate = 1.0f,
+            lang = lang,
+            pitch = TtsVoice.pitch(prefs.ttsVoice),
+            fallbackText = r.pronunciationHangul,
+            force = true
+        )
+        notice = if (started) "다시 읽어 드려요" else "음성을 재생하지 못했어요 — TTS 설정을 확인해 주세요"
         notifyListeners()
     }
 

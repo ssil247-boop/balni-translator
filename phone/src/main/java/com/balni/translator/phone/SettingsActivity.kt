@@ -152,6 +152,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvKeyWarning: TextView
     private lateinit var tvApiNotes: TextView
     private var apiKeyVisible: Boolean = ApiKeyFieldPolicy.DEFAULT_VISIBLE
+    // v1.6-FEEDBACK-EXIT-UPLOAD-01: 음성제보 자동 업로드 토큰(비공개 GitHub)
+    private lateinit var etFeedbackToken: EditText
+    private lateinit var btnSaveFeedbackToken: Button
+    private lateinit var tvFeedbackUploadStatus: TextView
+    private lateinit var btnFeedbackUploadNow: Button
 
     // ── 🔄 펌업 ─────────────────────────────────────────────────────
     private lateinit var tvVersion: TextView
@@ -1144,6 +1149,50 @@ class SettingsActivity : AppCompatActivity() {
         card.addView(tvKeyWarning)
         content.addView(card)
 
+        // v1.6-FEEDBACK-EXIT-UPLOAD-01: 음성제보 자동 업로드(비공개 GitHub · 토큰은 하드코딩하지 않는다)
+        val fbCard = newCard()
+        fbCard.addView(sectionTitle("음성제보 자동 업로드 (비공개 GitHub)"))
+        fbCard.addView(note("저장소: ${com.balni.translator.shared.feedback.VoiceFeedbackPolicy.DEFAULT_REPO} · 올리는 곳: ${com.balni.translator.shared.feedback.VoiceFeedbackPolicy.REMOTE_FOLDER}/ 폴더 (저장소가 private == true 인지 확인한 뒤에만 올립니다)"))
+        fbCard.addView(note("앱을 종료할 때 로컬에 저장된 음성제보(STT 글 + .m4a)를 자동으로 올립니다. 실패하면 네트워크가 잡힐 때 지수 백오프로 다시 시도합니다."))
+        fbCard.addView(note("토큰은 이 휴대폰 Keystore 에만 암호화 저장하고 앱·저장소·로그에 남기지 않습니다. 비공개 저장소 contents 쓰기 권한이 있는 토큰을 1회 입력해 주세요."))
+        tvFeedbackUploadStatus = note("")
+        tvFeedbackUploadStatus.id = R.id.tvFeedbackUploadStatus
+        fbCard.addView(tvFeedbackUploadStatus)
+        etFeedbackToken = newEditText("GitHub 토큰 (ghp_… / github_pat_…)").apply {
+            id = R.id.etFeedbackToken
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setSingleLine(true)
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        fbCard.addView(etFeedbackToken)
+        btnSaveFeedbackToken = newButton("음성제보 토큰 저장", primary = true).apply {
+            id = R.id.btnSaveFeedbackToken
+            setOnClickListener {
+                val raw = etFeedbackToken.text?.toString().orEmpty().trim()
+                if (raw.isBlank()) {
+                    TranslatorFeedbackSettings.clearToken(this@SettingsActivity)
+                    TranslatorRuntime.notice = "음성제보 토큰을 지웠어요 — 로컬 보관만 합니다"
+                } else {
+                    TranslatorFeedbackSettings.saveToken(this@SettingsActivity, raw)
+                    TranslatorRuntime.notice = "음성제보 토큰을 저장했어요 — 앱을 종료하면 자동 업로드합니다"
+                }
+                etFeedbackToken.setText("")
+                refreshApi()
+            }
+        }
+        fbCard.addView(btnSaveFeedbackToken, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        btnFeedbackUploadNow = newButton("지금 음성제보 올리기", small = true).apply {
+            id = R.id.btnFeedbackUploadNow
+            setOnClickListener {
+                val ok = TranslatorFeedbackScheduler.enqueue(this@SettingsActivity)
+                TranslatorRuntime.notice = if (ok) "음성제보 업로드를 예약했어요" else "업로드를 예약하지 못했어요"
+                refreshApi()
+            }
+        }
+        fbCard.addView(btnFeedbackUploadNow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        content.addView(fbCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+
         val noteCard = newCard()
         noteCard.addView(sectionTitle("무료 한도 · 약관 고지"))
         tvApiNotes = note("")
@@ -1544,6 +1593,13 @@ class SettingsActivity : AppCompatActivity() {
         btnToggleApiKey.text = ApiKeyFieldPolicy.toggleLabel(apiKeyVisible)
         btnCopyApiKey.text = ApiKeyFieldPolicy.BUTTON_COPY
         tvApiSaved.text = ""
+        if (::tvFeedbackUploadStatus.isInitialized) {
+            val tok = TranslatorFeedbackSettings.token(this)
+            val pending = TranslatorVoiceFeedback.pendingCount(this)
+            tvFeedbackUploadStatus.text = "저장소 ${TranslatorFeedbackSettings.repo()} · 업로드 대기 ${pending}건 · 토큰 " +
+                (if (tok.isNotBlank()) "설정됨" else "없음") +
+                (if (TranslatorFeedbackSettings.lastResult.isNotBlank()) " · 마지막 결과: ${TranslatorFeedbackSettings.lastResult}" else "")
+        }
     }
 
     private fun refreshUpdate() {

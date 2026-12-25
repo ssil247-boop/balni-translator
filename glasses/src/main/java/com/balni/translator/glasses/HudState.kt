@@ -105,6 +105,12 @@ data class HudState(
     /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
     fun idlePausedForHud(): Boolean = status?.idlePaused == true
 
+    /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 남은 시간(초, 10→0). 0이면 표시하지 않는다 */
+    fun countdownForHud(): Int = (status?.count ?: 0).coerceIn(0, 10)
+
+    /** v1.6-REPLY-SPEAKER-TTS-01: 답장 스피커 버튼을 누를 수 있는 상태인가 */
+    fun canSpeakReply(): Boolean = replyOptions().isNotEmpty() && replyPicked() < 0
+
     /** v1.4 #22: 20분 휴식 배지 1회 */
     fun restBadgeDue(): Boolean = status?.rest == true
 

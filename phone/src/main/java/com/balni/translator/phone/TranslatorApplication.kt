@@ -12,6 +12,11 @@ class TranslatorApplication : Application() {
         } catch (e: Throwable) {
             CrashRecorder.append(this, Thread.currentThread().name, e)
         }
+        // v1.6-FEEDBACK-EXIT-UPLOAD-01: 지난번에 못 올린 음성제보가 남아 있으면 시작 시 다시 예약
+        try {
+            TranslatorFeedbackScheduler.enqueueIfPending(this)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onTerminate() {

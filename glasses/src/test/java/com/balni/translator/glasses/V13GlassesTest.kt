@@ -91,8 +91,9 @@ class V13GlassesTest {
 
     @Test fun `HudActivity - v1_3 1탭 전환 · 답장 표시 중 길게 = 직접 말하기 · 답장 선택 순환`() {
         val src = glassesSrc("HudActivity.kt")
-        // 1탭: 답장 표시 중 선택(pick) → 다음 페이지 → 잠금 재개 → 일반 1탭 나↔상대 전환
-        assertTrue(src.contains("btClient.sendTap(TapMessage.KIND_PICK, pick)"))
+        // v1.6: 답장 표시 중 1탭 = 화자 즉시 전환(스피커 버튼은 KIND_SPEAK) · 다음 페이지 → 잠금 재개 → 1탭 나↔상대 전환
+        assertTrue(src.contains("btClient.sendTap(TapMessage.KIND_SPEAK, speakerIdx)"))
+        assertTrue(src.contains("hudView.hitTestSpeaker(tapX, tapY)"))
         assertTrue(src.contains("btClient.sendTap(TapMessage.KIND_NEXT)"))
         assertTrue(src.contains("btClient.sendTap(TapMessage.KIND_RESUME)"))
         assertTrue(src.contains("btClient.sendTap(TapMessage.KIND_TOGGLE)"))

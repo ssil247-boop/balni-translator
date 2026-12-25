@@ -149,8 +149,8 @@ class GlassesHudTest {
         assertTrue(src.contains("ACTION_BATTERY_CHANGED"))
         assertTrue(src.contains("micRecorder.stop()"))
         assertTrue(src.contains("goFullscreen()"))
-        // v1.1: 2지선다 pick 탭 · 잠금 중 2페이지 next 우선 · 터치 잠금(길게 2번) · 저전력 경고 · 원문 로그 금지
-        assertTrue(src.contains("TapMessage.KIND_PICK"))
+        // v1.6: 답장 스피커 버튼(KIND_SPEAK) · 1탭 화자 전환 · 잠금 중 2페이지 next 우선 · 터치 잠금(길게 2번) · 저전력 경고 · 원문 로그 금지
+        assertTrue(src.contains("TapMessage.KIND_SPEAK"))
         assertTrue(src.contains("withReplySelected"))
         assertTrue(src.contains("touchLocked"))
         assertTrue(src.contains("lastLongPressAt"))
