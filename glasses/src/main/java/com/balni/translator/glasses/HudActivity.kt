@@ -80,7 +80,8 @@ class HudActivity : AppCompatActivity() {
             hasReply = state.replyOptions().isNotEmpty(),
             hasNotice = state.noticeForHud().isNotBlank(),
             locked = state.status?.locked ?: false,
-            closing = state.closingMessage.isNotBlank()
+            closing = state.closingMessage.isNotBlank(),
+            outdoor = state.outdoorModeForHud()
         )
         if (can && !sleeping) {
             sleeping = true
@@ -114,11 +115,13 @@ class HudActivity : AppCompatActivity() {
         scheduleSleep()
     }
 
-    /** v1.4 #22: 화면 밝기 — 저전력 15% > 배터리 절약 모드(잠들면 최저) > 기본 */
+    /** v1.4 #22: 화면 밝기 — 저전력 15% > 배터리 절약 모드(잠들면 최저) > 기본. v1.5: 야외 프리셋 1.0 */
     private fun applyBrightness() {
         try {
             val eco = hudView.state.ecoModeForHud()
-            val level = EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)
+            val outdoorNow = hudView.state.outdoorModeForHud()
+            val level = if (outdoorNow && !sleeping && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
+            else EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)
             window.attributes = window.attributes.apply {
                 screenBrightness = if (level < 0f) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level
             }
@@ -137,7 +140,13 @@ class HudActivity : AppCompatActivity() {
 
     private fun scheduleSleep() {
         handler.removeCallbacks(sleepRunnable)
-        if (hudView.state.ecoModeForHud() && !sleeping) handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_MS)
+        if (sleeping) return
+        // v1.5: 야외 프리셋은 슬립 30초, 기본 eco 는 9초
+        if (hudView.state.outdoorModeForHud()) {
+            handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_OUTDOOR_MS)
+        } else if (hudView.state.ecoModeForHud()) {
+            handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_MS)
+        }
     }
 
     private val doubleBackReceiver = object : BroadcastReceiver() {
@@ -344,7 +353,7 @@ class HudActivity : AppCompatActivity() {
             handler.postDelayed(clearStatusRunnable, EcoModePolicy.REST_BADGE_MS)
             return
         }
-        if (status.text.isNotBlank() || status.eco) {
+        if (status.text.isNotBlank() || status.eco || status.outdoor || status.quiet) {
             touchHudActivity()
         }
         if (status.text.isNotBlank()) {

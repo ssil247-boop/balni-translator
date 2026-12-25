@@ -1,5 +1,7 @@
 package com.balni.translator.shared.reply
 
+import java.util.Locale
+
 import com.balni.translator.shared.protocol.ReplyOption
 
 /**
@@ -41,7 +43,7 @@ object ReplyVoiceMatcher {
     }
 
     /** 공백·문장부호·대소문자를 지우고 글자·숫자만 남긴다 */
-    fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
+    fun normalize(text: String): String = text.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
     private fun bigrams(s: String): List<String> =
         if (s.length < 2) listOf(s) else (0 until s.length - 1).map { s.substring(it, it + 2) }
@@ -99,7 +101,7 @@ object ReplyVoiceMatcher {
 
     /** 전사에서 번호 호칭 하나만 잡히면 그 인덱스, 없거나 여러 개면 null */
     fun numberCallIndex(transcript: String): Int? {
-        val raw = transcript.lowercase()
+        val raw = transcript.lowercase(Locale.ROOT)
         val compact = raw.filter { !it.isWhitespace() }
         val norm = normalize(raw)
         if (norm.isEmpty()) return null

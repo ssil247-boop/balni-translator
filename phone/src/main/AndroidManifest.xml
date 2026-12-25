@@ -50,6 +50,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- v1.5-SHARE-IN-01: 다른 앱(위챗·알리페이·메신저)에서 공유한 글을 바로 번역 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- ⚙ 드롭다운에서 여는 설정 화면 — 등록 누락 시 ActivityNotFoundException -->

@@ -1,6 +1,8 @@
 package com.balni.translator.shared.fallback
 
 import com.balni.translator.shared.engine.Direction
+import com.balni.translator.shared.lang.LangRegistry
+import java.util.Locale
 
 /**
  * 1차(온라인 Gemini) → 2차(오프라인 ML Kit) 폴백 사다리 — 순수 Kotlin/JVM.
@@ -45,16 +47,28 @@ object FallbackPolicy {
 
     private val TRADITIONAL_ZH = setOf("zh-tw", "zh_tw", "zh-hant", "zh-hk", "zh-mo")
 
-    fun normalizeLang(code: String): String = code.trim().lowercase().substringBefore('-').substringBefore('_')
+    fun normalizeLang(code: String): String = code.trim().lowercase(Locale.ROOT).substringBefore('-').substringBefore('_')
 
     /** 번체 중국어(대만·홍콩)는 ML Kit(간체)에서 번역할 수 없다 — 별도 처리 */
     fun isTraditionalChinese(code: String): Boolean =
-        code.trim().lowercase().replace('_', '-') in TRADITIONAL_ZH
+        code.trim().lowercase(Locale.ROOT).replace('_', '-') in TRADITIONAL_ZH
 
-    fun supportsMlKit(targetLang: String): Boolean {
-        if (isTraditionalChinese(targetLang)) return false
-        return normalizeLang(targetLang) in MLKIT_LANGS
-    }
+    fun supportsMlKit(targetLang: String): Boolean = LangRegistry.supportsMlKit(targetLang)
+
+    /**
+     * v1.5-NET-VALIDATED-02: INTERNET 이 있으면 VALIDATED=false 여도 Gemini 를 먼저 시도한다.
+     * Android 의 NET_CAPABILITY_VALIDATED 는 OS 연결성 검사(통상 Google 도메인) 성공이 필요해
+     * 중국 본토 망·로밍/eSIM 전환 직후·VPN 경유에서 false 가 되기 쉽다 — 이것만으로 캡티브 포털이라 단정하지 않는다.
+     */
+    fun shouldAttemptGemini(hasInternet: Boolean, validated: Boolean): Boolean = hasInternet
+
+    /** VALIDATED=false 상태에서 실제 요청이 타임아웃·네트워크 오류로 실패했을 때의 차단망·VPN 안내 */
+    const val BLOCKED_NETWORK_HINT =
+        "인터넷은 있지만 연결 확인이 안 됩니다 — 중국 등 차단망이면 VPN을 켜거나, 오프라인 번역(ML Kit)/오프라인 필수 문장 팩으로 진행합니다"
+
+    /** 호텔·공항 캡티브 포털은 실제 포털 캡처(리디렉트 확인)로만 판정한다 — VALIDATED=false 만으로는 아니다 */
+    fun isCaptivePortalCapture(httpStatus: Int, redirectedToLogin: Boolean): Boolean =
+        redirectedToLogin && (httpStatus in 200..399)
 
     /** ML Kit 은 한국어 ↔ 대상 언어 번역만 한다 (한글 발음 없음) */
     fun mlKitDirection(direction: Direction): String = direction.key
@@ -67,14 +81,25 @@ object FallbackPolicy {
         captivePortal: Boolean = false,
         targetLang: String,
         modelLabel: String = "Gemini 3.5 Flash-Lite",
-        rpdLimit: Int = 500
+        rpdLimit: Int = 500,
+        /** v1.5: INTERNET 은 있으나 VALIDATED=false — 실패 시 차단망·VPN 안내를 붙인다 */
+        notValidated: Boolean = false,
+        /** v1.5: 오프라인 필수 문장 팩이 이 언어로 준비되어 있는가 */
+        offlinePackReady: Boolean = false
     ): FallbackDecision {
         val supported = supportsMlKit(targetLang)
-        val unsupportedMsg = "오프라인 번역(ML Kit)은 한국어↔영어/일본어/중국어(간체)만 지원합니다 — 인터넷 연결이나 API 키를 확인해 주세요"
+        val unsupportedMsg = "오프라인 번역(ML Kit)은 한국어↔영어/일본어/중국어(간체)만 지원합니다 — 인터넷 연결이나 API 키를 확인해 주세요" +
+            if (offlinePackReady) " · 대신 `오프라인 필수 문장 팩`을 바로 보여 드릴 수 있어요" else ""
+        fun blockedHint(kind: String, base: String): String =
+            if (notValidated && (kind == KIND_TIMEOUT || kind == KIND_NETWORK)) "$base — $BLOCKED_NETWORK_HINT" else base
 
-        fun ml(reason: String, message: String): FallbackDecision =
-            if (supported) FallbackDecision(TranslationLane.MLKIT, reason, message, true)
-            else FallbackDecision(TranslationLane.MLKIT, reason, unsupportedMsg, false)
+        fun ml(reason: String, message: String): FallbackDecision {
+            if (supported) return FallbackDecision(TranslationLane.MLKIT, reason, message, true)
+            // v1.5: 지원 밖 언어여도 차단망·VPN 안내와 오프라인 팩 안내를 붙인다
+            var msg = unsupportedMsg
+            if (notValidated && (reason == KIND_TIMEOUT || reason == KIND_NETWORK)) msg += " — $BLOCKED_NETWORK_HINT"
+            return FallbackDecision(TranslationLane.MLKIT, reason, msg, false)
+        }
 
         if (errorKind == KIND_SAFETY) {
             return FallbackDecision(
@@ -99,7 +124,7 @@ object FallbackPolicy {
             null, "" -> FallbackDecision(TranslationLane.GEMINI, "OK", "", supported)
             KIND_AUTH -> ml(KIND_AUTH, "API 키가 올바르지 않거나 권한이 없습니다 — 오프라인 번역으로 진행합니다. ⚙ → 🔑 API 입력에서 키를 확인해 주세요")
             KIND_RATE_LIMIT -> ml(KIND_RATE_LIMIT, "${modelLabel} 요청 한도에 걸렸습니다 — 오프라인 번역으로 진행합니다. 잠시 후 다시 시도해 주세요")
-            KIND_TIMEOUT, KIND_NETWORK -> ml(errorKind, "인터넷 연결이 느리거나 끊겼습니다 — 오프라인 번역으로 진행합니다")
+            KIND_TIMEOUT, KIND_NETWORK -> ml(errorKind, blockedHint(errorKind, "인터넷 연결이 느리거나 끊겼습니다 — 오프라인 번역으로 진행합니다"))
             KIND_SERVER -> ml(KIND_SERVER, "${modelLabel} 서버 오류 — 오프라인 번역으로 진행합니다")
             KIND_BAD_REQUEST -> ml(KIND_BAD_REQUEST, "요청이 거부되었습니다 — 오프라인 번역으로 진행합니다. 설정의 모델 ID(${modelLabel})를 확인해 주세요")
             KIND_EMPTY_RESPONSE -> ml(KIND_EMPTY_RESPONSE, "응답을 해석하지 못했습니다 — 오프라인 번역으로 진행합니다")

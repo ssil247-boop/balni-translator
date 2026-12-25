@@ -228,6 +228,18 @@ class EchoGuard(
     var ttsPlaying: Boolean = false
         private set
 
+    /** v1.5-CALL-MODE-01: 명시적으로 켠 세션만 true — 통화 중 마이크를 허용한다(기본 false = 차단) */
+    var callTranslationMode: Boolean = false
+        private set
+
+    /** 전화 통역 모드 ON/OFF — 통화 중에 켜면 잠금 게이트를 풀고, 끄면 다시 잠근다 */
+    fun setCallTranslationMode(on: Boolean, nowMs: Long) {
+        callTranslationMode = on
+        if (callActive) {
+            gateUntilMs = if (on) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
+        }
+    }
+
     /** 이 시각(now)까지는 마이크를 열지 않는다 */
     var gateUntilMs: Long = 0L
         private set
@@ -267,19 +279,23 @@ class EchoGuard(
         val active = callModeActive(mode)
         if (active && !callActive) {
             callActive = true
-            gateUntilMs = Long.MAX_VALUE
+            gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
         } else if (!active && callActive) {
             callActive = false
-            gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
+            // v1.5: 통화가 끝나면 전화 통역 모드를 자동으로 끈다(다음 통화는 다시 명시적으로)
+            val wasTranslation = callTranslationMode
+            callTranslationMode = false
+            gateUntilMs = if (wasTranslation) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
         }
     }
 
     fun onCallActive(active: Boolean, nowMs: Long) {
         if (active) {
             callActive = true
-            gateUntilMs = Long.MAX_VALUE
+            gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
         } else {
             callActive = false
+            callTranslationMode = false
             gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
         }
     }
@@ -288,7 +304,7 @@ class EchoGuard(
 
     /** 마이크를 열 수 없는 이유 — 열 수 있으면 null */
     fun micBlockReason(nowMs: Long): String? = when {
-        callActive -> "통화 중에는 마이크를 열지 않습니다"
+        callActive && !callTranslationMode -> CALL_BLOCK_REASON
         ttsPlaying -> "TTS 재생 중 — 끝나면 마이크가 열립니다"
         nowMs < readingLockUntilMs -> "읽는 동안 마이크 잠금 (1탭으로 재개)"
         nowMs < ttsCooldownUntilMs -> "TTS 끝 잔향 쿨다운(300ms)"
@@ -301,6 +317,7 @@ class EchoGuard(
         const val COOLDOWN_AFTER_TTS_MS = 300L
         const val MODE_IN_CALL = 2
         const val MODE_IN_COMMUNICATION = 3
+        const val CALL_BLOCK_REASON = "통화 중에는 마이크를 열지 않습니다"
 
         fun callModeActive(mode: Int): Boolean = mode == MODE_IN_CALL || mode == MODE_IN_COMMUNICATION
     }

@@ -1,5 +1,7 @@
 package com.balni.translator.shared.update
 
+import java.util.Locale
+
 import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asList
 import com.balni.translator.shared.asMap
@@ -118,7 +120,7 @@ object ReleaseManifest {
             if (line.isEmpty() || line.startsWith("#")) continue
             val parts = line.split(Regex("\\s+"), limit = 2)
             if (parts.size < 2) continue
-            val hash = parts[0].lowercase()
+            val hash = parts[0].lowercase(Locale.ROOT)
             if (hash.length != 64 || !hash.all { it in "0123456789abcdef" }) continue
             val name = parts[1].trim().removePrefix("*").substringAfterLast('/')
             if (name.isBlank()) continue
@@ -130,8 +132,8 @@ object ReleaseManifest {
     fun sha256For(text: String, assetName: String): String? = parseSha256(text)[assetName]
 
     fun sha256Matches(expected: String?, actual: String?): Boolean {
-        val e = expected?.trim()?.lowercase().orEmpty()
-        val a = actual?.trim()?.lowercase().orEmpty()
+        val e = expected?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val a = actual?.trim()?.lowercase(Locale.ROOT).orEmpty()
         return e.length == 64 && e == a
     }
 }

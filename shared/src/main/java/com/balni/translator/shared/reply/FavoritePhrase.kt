@@ -1,5 +1,7 @@
 package com.balni.translator.shared.reply
 
+import java.util.Locale
+
 import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asList
 import com.balni.translator.shared.asMap
@@ -44,8 +46,8 @@ object FavoritePhraseStore {
     fun add(list: List<FavoritePhrase>, phrase: FavoritePhrase): List<FavoritePhrase> {
         val p = phrase.copy(koText = clean(phrase.koText), foreignText = clean(phrase.foreignText), pronunciation = clean(phrase.pronunciation))
         if (p.koText.isBlank() && p.foreignText.isBlank()) return list
-        val key = p.koText.lowercase() to p.targetLang
-        val rest = list.filterNot { it.koText.lowercase() to it.targetLang == key }
+        val key = p.koText.lowercase(Locale.ROOT) to p.targetLang
+        val rest = list.filterNot { it.koText.lowercase(Locale.ROOT) to it.targetLang == key }
         return (listOf(p) + rest).take(MAX_PHRASES)
     }
 
@@ -62,10 +64,10 @@ object FavoritePhraseStore {
     }
 
     fun search(list: List<FavoritePhrase>, query: String): List<FavoritePhrase> {
-        val q = query.trim().lowercase()
+        val q = query.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) return list
         return list.filter {
-            it.koText.lowercase().contains(q) || it.foreignText.lowercase().contains(q) || it.pronunciation.lowercase().contains(q)
+            it.koText.lowercase(Locale.ROOT).contains(q) || it.foreignText.lowercase(Locale.ROOT).contains(q) || it.pronunciation.lowercase(Locale.ROOT).contains(q)
         }
     }
 

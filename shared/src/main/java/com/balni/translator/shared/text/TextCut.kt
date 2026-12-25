@@ -1,5 +1,8 @@
 package com.balni.translator.shared.text
 
+import java.text.BreakIterator
+import java.util.Locale
+
 /**
  * 안경 HUD 글자 폭 계산·줄바꿈·코드포인트/이모지 안전 절단 — 순수 Kotlin/JVM.
  *
@@ -12,23 +15,34 @@ package com.balni.translator.shared.text
  */
 object TextMetrics {
 
-    fun charWeight(c: Char): Float = when {
-        c.isWhitespace() -> 0.40f
-        // NFD 베트남어·결합 문자 — 폭 0 (v1.0 에서 0.58 로 잡아 +44% 과대)
-        Character.getType(c) == Character.NON_SPACING_MARK.toInt() ||
-            Character.getType(c) == Character.COMBINING_SPACING_MARK.toInt() -> 0.0f
-        c.code in 0xAC00..0xD7A3 -> 1.0f      // 한글 음절
-        c.code in 0x2E80..0x9FFF -> 1.0f      // 한자·일본어 가나·중국어
-        c.code in 0x3000..0x303F -> 1.0f      // CJK 문장부호
-        c.code in 0xFF00..0xFFEF -> 1.0f      // 전각
-        c.code in 0x0E00..0x0E7F -> 0.95f     // 태국어 (자체 결합부호 포함)
-        c.code in 0x0900..0x0DFF -> 0.95f     // 데바나가리·벵골·타밀 등 인도계 문자
-        c.code in 0x0600..0x06FF -> 0.85f     // 아랍어
-        c.code in 0x0590..0x05FF -> 0.85f     // 히브리어
-        c in '0'..'9' -> 0.62f
-        c.isUpperCase() -> 0.68f
-        c in "ilj|!'.,:;·()[]…-/…" -> 0.40f
-        else -> 0.58f
+    fun charWeight(c: Char): Float {
+        if (c.isWhitespace()) return 0.40f
+        // v1.5-THAI-WRAP-01: 결합부호를 먼저 본다 — 태국어·인도계 성조/모음은 자폭이 조금 있고, 라틴 결합부호는 0
+        val type = Character.getType(c)
+        if (type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+        ) {
+            return when (c.code) {
+                in 0x0E00..0x0E7F -> 0.35f   // 태국어·라오어 결합부호(성조·모음)
+                in 0x0900..0x0DFF -> 0.15f   // 인도계 결합부호
+                in 0x0600..0x06FF -> 0.20f   // 아랍어 결합부호
+                else -> 0.0f
+            }
+        }
+        return when {
+            c.code in 0xAC00..0xD7A3 -> 1.0f      // 한글 음절
+            c.code in 0x2E80..0x9FFF -> 1.0f      // 한자·일본어 가나·중국어
+            c.code in 0x3000..0x303F -> 1.0f      // CJK 문장부호
+            c.code in 0xFF00..0xFFEF -> 1.0f      // 전각
+            c.code in 0x0E00..0x0E7F -> 0.95f     // 태국어
+            c.code in 0x0900..0x0DFF -> 0.95f     // 데바나가리·벵골·타밀 등 인도계 문자
+            c.code in 0x0600..0x06FF -> 0.85f     // 아랍어
+            c.code in 0x0590..0x05FF -> 0.85f     // 히브리어
+            c in '0'..'9' -> 0.62f
+            c.isUpperCase() -> 0.68f
+            c in "ilj|!'.,:;·()[]…-/…" -> 0.40f
+            else -> 0.58f
+        }
     }
 
     /** 화면 픽셀 기준 어림 폭(px) */
@@ -102,22 +116,57 @@ data class WrapResult(
 
 object TextCut {
 
+    /** 천단위 점/쉼표/공백(1 234,56) — v1.5-KEYINFO-INTL-01 과 같은 규칙 */
+    private const val NUM_TOKEN = "(?:\\d{1,3}(?:[.,\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d+)?)"
+
     private val KEEP_TOGETHER = Regex(
-        "(?:[₩$€£¥₹฿]?\\s?\\d[\\d.,]*(?:\\d)?\\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소|mg|kg|ml|mL|%)?" +
-            "|(?i)Rp\\s?\\d[\\d.]*" +
+        "(?:[₩$€£¥₹฿₺₽₱₪₴]?\\s?" + NUM_TOKEN + "\\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소|mg|kg|ml|mL|%)?" +
+            "|(?i)R\\$\\s?" + NUM_TOKEN +
+            "|(?i)Rp\\s?" + NUM_TOKEN +
             "|\\d[\\d.]*₫" +
             "|\\d{1,2}:\\d{2}" +
             "|(?i)gate\\s?[A-Z]?\\d{1,3}" +
             "|(?i)@[A-Za-z0-9_.]{2,30}" +
             "|[A-Za-z]{1,3}-\\d[\\d-]*" +
             "|[A-Z]\\d{1,3}" +
+            "|[\\u0590-\\u05FF\\u0600-\\u06FF]{2,}" +
             "|[A-Za-z]{2,})"
     )
 
-    /** 줄 첫머리에 올 수 없는 닫는 문장부호(일본어·중국어 금칙 포함) */
-    private const val NO_LINE_START = "。、，．,.;:!?！？：；)）]】」』〉》】"
-    /** 줄 끝에 올 수 없는 여는 괄호 */
-    private const val NO_LINE_END = "([{（「『【〈《"
+    /** 줄 첫머리에 올 수 없는 닫는 문장부호(일본어·중국어 금칙 포함) — v1.5: 다다(।)·»·태국 문장부호 추가 */
+    private const val NO_LINE_START = "。、，．,.;:!?！？：；)）]】」』〉》】।॥»ๆฯ๏๚๛”’"
+    /** 줄 끝에 올 수 없는 여는 괄호 — v1.5: «·“·‘ 추가 */
+    private const val NO_LINE_END = "([{（「『【〈《«“‘"
+
+    /** 공백 없이 쓰는 문자(태국·라오·크메르·버마) — 단어 경계 줄바꿈 대상 */
+    private val SPACELESS_RANGES = listOf(0x0E00..0x0E7F, 0x0E80..0x0EFF, 0x1780..0x17FF, 0x1000..0x109F)
+
+    fun isSpacelessText(text: String): Boolean = text.any { c -> SPACELESS_RANGES.any { c.code in it } }
+
+    /**
+     * v1.5-THAI-WRAP-01: 공백 없는 문자의 **단어 경계** 분절 — JDK BreakIterator(태국어 사전 분절)를 쓰고,
+     * 쓸 수 없거나 한 덩어리로만 나오면 그래핌 클러스터로 안전하게 대체한다.
+     */
+    fun segmentSpaceless(text: String, langTag: String = "th"): List<String> {
+        try {
+            val bi = BreakIterator.getWordInstance(Locale.forLanguageTag(langTag.ifBlank { "th" }))
+            bi.setText(text)
+            val out = ArrayList<String>()
+            var i = bi.first()
+            var guard = 0
+            while (i != BreakIterator.DONE && guard++ < 4096) {
+                val j = bi.next()
+                if (j == BreakIterator.DONE) break
+                if (j > i) out.add(text.substring(i, j))
+                i = j
+            }
+            if (out.size > 1) return out
+        } catch (_: Exception) { /* 미지원 JVM — 아래 그래핌 대체 */ }
+        val gs = TextMetrics.graphemes(text)
+        // BreakIterator 가 한 덩어리로만 돌려주거나 실패하면 4그래핌 단위로 묶어 단어 중간 절단을 줄인다
+        if (gs.size <= 6) return gs
+        return gs.chunked(4).map { it.joinToString("") }
+    }
 
     /** 코드포인트(그래핌) 안전 절단 — `maxGraphemes` 를 넘으면 잘라내고 끝에 `…` 를 붙인다. */
     fun safeTruncate(text: String, maxGraphemes: Int, ellipsis: String = "…"): String {
@@ -214,7 +263,7 @@ object TextCut {
      * [maxWidthPx] 안에 들어가도록 줄을 나눈다. [maxLines] 를 넘으면 `truncated=true` 와 남은 글자를 돌려준다.
      * 공백 단위로 끊고, 한 토큰이 한 줄보다 길면 그래핌 단위로 끊는다.
      */
-    fun wrap(text: String, maxWidthPx: Float, sizePx: Float, maxLines: Int): WrapResult {
+    fun wrap(text: String, maxWidthPx: Float, sizePx: Float, maxLines: Int, langTag: String = ""): WrapResult {
         val clean = text.replace("\r", "").replace("\n", " ").trim()
         if (clean.isEmpty() || maxLines <= 0) return WrapResult(emptyList(), false, clean)
         val lines = ArrayList<String>(maxLines + 2)
@@ -227,22 +276,7 @@ object TextCut {
             current = StringBuilder()
         }
 
-        fun appendPiece(piece: String) {
-            // 공백으로 시작하는 토큰은 줄 첫머리에서 떼어 낸다
-            val trimmed = if (current.isEmpty()) piece.trimStart() else piece
-            if (trimmed.isEmpty()) return
-            if (TextMetrics.widthPx(current.toString() + trimmed, sizePx) <= maxWidthPx) {
-                current.append(trimmed)
-                return
-            }
-            // 현재 줄이 비어 있지 않으면 줄바꿈 후 다시 시도
-            if (current.isNotEmpty()) flushLine()
-            val t2 = trimmed.trimStart()
-            if (TextMetrics.widthPx(t2, sizePx) <= maxWidthPx) {
-                current.append(t2)
-                return
-            }
-            // 토큰이 한 줄보다 길다 — 그래핌 단위로 자른다 (금칙: 닫는 문장부호가 줄 첫머리에 오지 않게)
+        fun appendGraphemes(t2: String) {
             val gs = TextMetrics.graphemes(t2)
             for (gi in gs.indices) {
                 val g = gs[gi]
@@ -263,6 +297,56 @@ object TextCut {
                 }
                 current.append(g)
             }
+        }
+
+        fun appendPiece(piece: String) {
+            // 공백으로 시작하는 토큰은 줄 첫머리에서 떼어 낸다
+            val trimmed = if (current.isEmpty()) piece.trimStart() else piece
+            if (trimmed.isEmpty()) return
+            if (TextMetrics.widthPx(current.toString() + trimmed, sizePx) <= maxWidthPx) {
+                current.append(trimmed)
+                return
+            }
+            // 현재 줄이 비어 있지 않으면 줄바꿈 후 다시 시도
+            if (current.isNotEmpty()) flushLine()
+            val t2 = trimmed.trimStart()
+            if (TextMetrics.widthPx(t2, sizePx) <= maxWidthPx) {
+                current.append(t2)
+                return
+            }
+            // 토큰이 한 줄보다 길다
+            if (isSpacelessText(t2) && TextMetrics.graphemes(t2).size > 6) {
+                // v1.5-THAI-WRAP-01: 태국어 등 — 단어 경계로 나눠 줄바꿈(금칙 처리 포함)
+                val words = segmentSpaceless(t2, langTag)
+                for (w in words) {
+                    if (w.isEmpty()) continue
+                    if (current.isNotEmpty() && TextMetrics.widthPx(current.toString() + w, sizePx) > maxWidthPx) {
+                        val firstCh = w.firstOrNull() ?: ' '
+                        if (firstCh in NO_LINE_START && current.length > 1) {
+                            val curG = TextMetrics.graphemes(current.toString())
+                            if (curG.size > 1) {
+                                val lastG = curG.last()
+                                current = StringBuilder(curG.dropLast(1).joinToString(""))
+                                flushLine()
+                                current.append(lastG)
+                            } else {
+                                flushLine()
+                            }
+                        } else {
+                            flushLine()
+                        }
+                    }
+                    if (TextMetrics.widthPx(w, sizePx) > maxWidthPx) {
+                        appendGraphemes(w)
+                    } else {
+                        current.append(w)
+                    }
+                }
+                splitTokens.add(t2)
+                return
+            }
+            // 그 밖의 토큰은 그래핌 단위로 자른다 (금칙: 닫는 문장부호가 줄 첫머리에 오지 않게)
+            appendGraphemes(t2)
             if (t2.length > 1) splitTokens.add(t2)
         }
 
@@ -282,12 +366,12 @@ object TextCut {
     }
 
     /** 긴 글을 페이지 단위로 나눈다(안경 1탭 = 다음 페이지). 페이지마다 maxLines 줄 */
-    fun paginate(text: String, maxWidthPx: Float, sizePx: Float, maxLines: Int): List<List<String>> {
+    fun paginate(text: String, maxWidthPx: Float, sizePx: Float, maxLines: Int, langTag: String = ""): List<List<String>> {
         val pages = ArrayList<List<String>>()
         var rest = text.trim()
         var guard = 0
         while (rest.isNotEmpty() && guard++ < 12) {
-            val w = wrap(rest, maxWidthPx, sizePx, maxLines)
+            val w = wrap(rest, maxWidthPx, sizePx, maxLines, langTag)
             if (w.lines.isNotEmpty()) pages.add(w.lines)
             if (!w.truncated) break
             rest = w.remainder

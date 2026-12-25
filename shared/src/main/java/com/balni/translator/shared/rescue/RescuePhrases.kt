@@ -1,5 +1,7 @@
 package com.balni.translator.shared.rescue
 
+import java.util.Locale
+
 import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asList
 import com.balni.translator.shared.asMap
@@ -128,13 +130,44 @@ object RescuePhrasePolicy {
             "कृपया थोड़ा धीरे बोलिए" to "끄리뺘 토라 디레 볼리예",
             "कृपया यहाँ लिखिए" to "끄리뺘 야하̃ 리키예",
             "समझ गया, धन्यवाद" to "삼즈 가야, 단야바드"
+        ),
+        "nl" to listOf(
+            "Kunt u dat alstublieft herhalen?" to "퀸트 위 닷 알스트뷔블리프트 헤어할런?",
+            "Kunt u iets langzamer praten?" to "퀸트 위 이츠 랑자머 프라턴?",
+            "Kunt u het hier opschrijven?" to "퀸트 위 헛 히어 옵스크라이번?",
+            "Ik begrijp het, dank u." to "익 버그레이프 헛, 당크 위"
+        ),
+        "ms" to listOf(
+            "Boleh tolong ulang?" to "볼레 똘롱 울랑?",
+            "Boleh cakap lebih perlahan?" to "볼레 차칵 르비 펄라한?",
+            "Boleh tulis di sini?" to "볼레 뚤리스 디 시니?",
+            "Saya faham, terima kasih." to "사야 파함, 터리마 카시"
+        ),
+        "yue" to listOf(
+            "請你再講一次" to "칭 네이 짜이 꽁 얏 치",
+            "請你講慢啲" to "칭 네이 꽁 만 디",
+            "請你寫喺呢度" to "칭 네이 세 하이 니 도우",
+            "我明白喇" to "응오 밍 빠익 라"
+        ),
+        "ar" to listOf(
+            "من فضلك قل ذلك مرة أخرى" to "민 파들락 꼴 딸리카 마라 우크라",
+            "من فضلك تكلم ببطء أكثر" to "민 파들락 타깔람 비불 아크타르",
+            "من فضلك اكتبها هنا" to "민 파드라크 옥툽하 후나",
+            "فهمت، شكراً" to "파힘투 슈크란"
         )
     )
 
+    private fun builtinKey(lang: String): String {
+        val strict = com.balni.translator.shared.lang.LangRegistry.normalizeStrict(lang)
+        return if (strict != null) com.balni.translator.shared.lang.LangRegistry.baseCode(strict)
+        else lang.trim().lowercase(java.util.Locale.ROOT)
+    }
+
     fun builtin(lang: String): RescueSet? {
-        val rows = BUILTIN[lang.lowercase()] ?: return null
+        val key = builtinKey(lang)
+        val rows = BUILTIN[key] ?: return null
         return RescueSet(
-            targetLang = lang.lowercase(),
+            targetLang = key,
             phrases = KO_SOURCES.mapIndexed { i, ko ->
                 RescuePhrase(ko = ko, text = rows[i].first, pronunciation = rows[i].second)
             }
@@ -185,13 +218,13 @@ object RescuePhrasePolicy {
                     )
                 )
             }
-            if (list.size == COUNT) out[lang.lowercase()] = RescueSet(lang.lowercase(), list)
+            if (list.size == COUNT) out[lang.lowercase(Locale.ROOT)] = RescueSet(lang.lowercase(Locale.ROOT), list)
         }
         return out
     }
 
     fun lookup(lang: String, cache: Map<String, RescueSet>): RescueSet? =
-        builtin(lang) ?: cache[lang.lowercase()]
+        builtin(lang) ?: cache[lang.lowercase(Locale.ROOT)] ?: cache[builtinKey(lang)]
 
     // ── Gemini 1콜(내장이 없는 언어쌍만) ────────────────────────────
 
@@ -222,7 +255,7 @@ Output ONLY JSON matching the given schema. No commentary.
         val sb = StringBuilder(1024)
         sb.append("{\"systemInstruction\":{\"parts\":[{\"text\":").append(MiniJson.quote(SYSTEM_PROMPT)).append("}]},")
         sb.append("\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":")
-        sb.append(MiniJson.quote("Write the four rescue phrases in " + targetLangName(targetLang) + " (" + targetLang.lowercase() + ")."))
+        sb.append(MiniJson.quote("Write the four rescue phrases in " + targetLangName(targetLang) + " (" + targetLang.lowercase(Locale.ROOT) + ")."))
         sb.append("}]}],")
         sb.append("\"generationConfig\":{\"temperature\":").append(TEMPERATURE)
         sb.append(",\"maxOutputTokens\":").append(MAX_OUTPUT_TOKENS)
@@ -235,7 +268,7 @@ Output ONLY JSON matching the given schema. No commentary.
         val root = runCatching { MiniJson.parseObject(responseJson) }.getOrNull() ?: return null
         val promptBlock = root["promptFeedback"].asMap()?.str("blockReason").orEmpty().trim()
         val first = root["candidates"].asList().firstOrNull().asMap()
-        val finish = first?.str("finishReason").orEmpty().trim().uppercase()
+        val finish = first?.str("finishReason").orEmpty().trim().uppercase(Locale.ROOT)
         if (promptBlock.isNotBlank() || finish in GeminiProtocol.BLOCKED_FINISH_REASONS) return null
         val text = GeminiProtocol.extractCandidateText(responseJson) ?: return null
         val cleaned = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -254,6 +287,6 @@ Output ONLY JSON matching the given schema. No commentary.
             if (phrases.size == COUNT) break
         }
         if (phrases.size != COUNT) return null
-        return RescueSet(targetLang.lowercase(), phrases)
+        return RescueSet(targetLang.lowercase(Locale.ROOT), phrases)
     }
 }

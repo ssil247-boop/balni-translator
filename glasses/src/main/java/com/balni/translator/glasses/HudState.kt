@@ -93,6 +93,15 @@ data class HudState(
     /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 */
     fun ecoModeForHud(): Boolean = status?.eco == true
 
+    /** v1.5: 화자별 아바타 + 꼬리 말풍선 렌더러 ON (기본 ON — 예전 폰 메시지에도 버블로 표시) */
+    fun avatarBubbleForHud(): Boolean = status?.bubble ?: true
+
+    /** v1.5-BRIGHT-OUTDOOR-01: 야외·햇빛 프리셋(밝기 1.0 · 슬립 30초) */
+    fun outdoorModeForHud(): Boolean = status?.outdoor == true
+
+    /** v1.5-QUIET-MODE-01: 조용한 곳 모드 */
+    fun quietModeForHud(): Boolean = status?.quiet == true
+
     /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
     fun idlePausedForHud(): Boolean = status?.idlePaused == true
 

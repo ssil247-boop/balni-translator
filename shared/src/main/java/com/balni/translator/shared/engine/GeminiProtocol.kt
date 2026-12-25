@@ -6,8 +6,10 @@ import com.balni.translator.shared.asMap
 import com.balni.translator.shared.bool
 import com.balni.translator.shared.num
 import com.balni.translator.shared.str
+import com.balni.translator.shared.lang.LangRegistry
 import com.balni.translator.shared.text.HangulPronunciation
 import com.balni.translator.shared.text.PronunciationGuide
+import java.util.Locale
 
 /**
  * Gemini 번역 프로토콜 — 순수 Kotlin/JVM.
@@ -98,7 +100,7 @@ object TonePolicy {
     val MODES = listOf(AUTO, FORMAL, CASUAL, INTIMATE)
 
     fun normalize(mode: String?): String {
-        val m = mode?.trim()?.lowercase().orEmpty()
+        val m = mode?.trim()?.lowercase(Locale.ROOT).orEmpty()
         return if (m in MODES) m else AUTO
     }
 
@@ -113,7 +115,8 @@ object TonePolicy {
     fun instruction(mode: String?): String = when (normalize(mode)) {
         FORMAL -> "Tone = FORMAL (존댓말·격식). Use honorifics throughout: Korean 해요체/하십시오체, " +
             "Japanese 敬語(です・ます/尊敬語), French vous, German Sie, Spanish usted, Italian Lei, " +
-            "Portuguese você formal, Indonesian Anda, Thai polite particles (ครับ/ค่ะ), Vietnamese respectful pronouns (anh/chị/ông/bà)."
+            "Portuguese você formal, Indonesian Anda, Thai polite particles (ครับ/ค่ะ), Vietnamese respectful pronouns (anh/chị/ông/bà), " +
+            "Dutch u/uw, Malay Anda, Arabic polite forms."
         CASUAL -> "Tone = CASUAL (반말·편한 사이). Korean 반말/해체, Japanese タメ口(だ・よ), French tu, German du, " +
             "Spanish tú, close-friend casual register."
         INTIMATE -> "Tone = INTIMATE (가까운 사이·다정). Warm, affectionate casual register with soft endings; " +
@@ -135,10 +138,10 @@ object GeminiModelPolicy {
     private val MODEL_PATTERN = Regex("^gemini-[a-z0-9][a-z0-9.\\-]{1,48}$")
 
     fun isRetired(modelId: String?): Boolean =
-        modelId?.trim()?.lowercase() in RETIRED_MODELS
+        modelId?.trim()?.lowercase(Locale.ROOT) in RETIRED_MODELS
 
     fun isValidModelId(modelId: String?): Boolean {
-        val m = modelId?.trim()?.lowercase().orEmpty()
+        val m = modelId?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (m.isEmpty()) return false
         if (isRetired(m)) return false
         return MODEL_PATTERN.matches(m)
@@ -146,7 +149,7 @@ object GeminiModelPolicy {
 
     /** 설정에 적힌 모델 ID 정리 — 잘못된 값·종료 모델이면 기본값(`gemini-3.5-flash-lite`) */
     fun normalize(modelId: String?): String {
-        val m = modelId?.trim()?.lowercase().orEmpty()
+        val m = modelId?.trim()?.lowercase(Locale.ROOT).orEmpty()
         return if (isValidModelId(m)) m else DEFAULT_MODEL
     }
 
@@ -181,7 +184,7 @@ object GeminiSecurity {
 
     /** URL 에 키가 들어갈 수 있는 흔적이 있는가 — `key=`, `api_key=`, `x-goog-api-key` */
     fun urlContainsKey(url: String, apiKey: String = ""): Boolean {
-        val lower = url.lowercase()
+        val lower = url.lowercase(Locale.ROOT)
         if (apiKey.isNotBlank() && url.contains(apiKey)) return true
         return Regex("[?&](key|api_key|apikey|x-goog-api-key)=").containsMatchIn(lower)
     }
@@ -238,9 +241,9 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         val sb = StringBuilder(SYSTEM_PROMPT)
         sb.append("\n- ").append(TonePolicy.instruction(toneMode))
         if (targetLang.equals("auto", ignoreCase = true)) {
-            sb.append("\n- Target language: UNKNOWN (auto-detect mode). The foreign utterance may be in any language. Identify the language of the foreign utterance, translate it into natural Korean (direction=target_to_ko), and report detected_lang as its ISO code (e.g. EN, JA, ZH, TH, VI, ID, FR, DE, ES, IT, PT, RU, HI). pronunciation_hangul and pronunciation_guide stay empty in this mode.")
+            sb.append("\n- Target language: UNKNOWN (auto-detect mode). The foreign utterance may be in any language. Identify the language of the foreign utterance, translate it into natural Korean (direction=target_to_ko), and report detected_lang as its ISO code (e.g. ").append(LangRegistry.ISO_EXAMPLES).append("). For the foreign utterance in this mode pronunciation_hangul and pronunciation_guide stay empty, BUT reply_suggestions and follow_ups still include pronunciation_hangul (Hangul reading only) as usual.")
         } else {
-            sb.append("\n- Target language: ").append(targetLanguageName(targetLang)).append(" (").append(targetLang.lowercase()).append(").")
+            sb.append("\n- Target language: ").append(targetLanguageName(targetLang)).append(" (").append(targetLang.lowercase(Locale.ROOT)).append(").")
         }
         if (partnerName.isNotBlank() || partnerRelation.isNotBlank()) {
             sb.append("\n- Partner profile: ")
@@ -289,33 +292,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
             "\"pronunciation_guide\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"STRING\"}}" +
             "},\"propertyOrdering\":[\"translation_ko\",\"pronunciation_hangul\",\"target_text\",\"detected_lang\",\"confidence\",\"safety_flag\",\"meaning_note\",\"reply_suggestions\",\"follow_ups\",\"pronunciation_guide\"]}"
 
-    fun targetLanguageName(code: String): String = when (code.lowercase()) {
-        "en" -> "English"
-        "ja" -> "Japanese"
-        "zh" -> "Simplified Chinese"
-        "zh-tw", "zh_tw", "zh-hant", "zh-hk" -> "Traditional Chinese (Taiwan)"
-        "ko" -> "Korean"
-        "th" -> "Thai"
-        "vi" -> "Vietnamese"
-        "id" -> "Indonesian"
-        "fr" -> "French"
-        "de" -> "German"
-        "es" -> "Spanish"
-        "it" -> "Italian"
-        "pt" -> "Portuguese"
-        "ru" -> "Russian"
-        "hi" -> "Hindi"
-        "ms" -> "Malay"
-        "sv" -> "Swedish"
-        "nl" -> "Dutch"
-        "pl" -> "Polish"
-        "tr" -> "Turkish"
-        "uk" -> "Ukrainian"
-        "auto" -> "Auto-detect (unknown language)"
-        "tl", "fil" -> "Filipino"
-        "ar" -> "Arabic"
-        else -> code
-    }
+    fun targetLanguageName(code: String): String = LangRegistry.promptName(code)
 
     /** 최근 문맥 — 12턴/800자, 줄 경계에서 자른다(글자 중간 절단 방지) */
     fun contextLines(context: List<ContextTurn>): List<String> {
@@ -346,7 +323,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         val sb = StringBuilder()
         sb.append("[requestId=").append(request.requestId).append("]\n")
         sb.append("[direction=").append(request.direction.key).append("]\n")
-        sb.append("[target=").append(targetLanguageName(request.targetLang)).append(" (").append(request.targetLang.lowercase()).append(")]\n")
+        sb.append("[target=").append(targetLanguageName(request.targetLang)).append(" (").append(request.targetLang.lowercase(Locale.ROOT)).append(")]\n")
         sb.append("[tone=").append(TonePolicy.normalize(request.toneMode)).append("]\n")
         if (request.glossary.isNotBlank()) sb.append("[glossary=yes]\n")
         if (request.prepNote.isNotBlank()) sb.append("[situation note=yes]\n")
@@ -436,7 +413,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         val promptBlock = promptFeedback?.str("blockReason").orEmpty().trim()
         val candidates = root["candidates"].asList()
         val first = candidates.firstOrNull().asMap()
-        val finishReason = first?.str("finishReason").orEmpty().trim().uppercase()
+        val finishReason = first?.str("finishReason").orEmpty().trim().uppercase(Locale.ROOT)
         if (promptBlock.isNotBlank()) {
             return Inspection(blocked = true, blockReason = promptBlock, finishReason = finishReason)
         }
@@ -465,7 +442,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         val pronRaw = map.str("pronunciation_hangul").trim()
         // 한글 발음 가드 — 라틴 문자 전사(예: "sawasdee krub")는 발음 칸에 넣지 않는다
         val pron = HangulPronunciation.normalize(pronRaw)
-        val detected = map.str("detected_lang").trim().uppercase()
+        val detected = map.str("detected_lang").trim().uppercase(Locale.ROOT)
         val confidence = map.num("confidence").let { if (it <= 0.0 || it > 1.0) 0.8 else it }
         val safety = map.str("safety_flag").trim()
         val meaningNote = map.str("meaning_note").trim().take(120)
@@ -509,7 +486,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
 
         // v1.4 #13: 발음 강약·억양 안내 — ko_to_target 응답에만, 없으면 null(기본 발음 표시)
         val guide = if (request.direction == Direction.KO_TO_TARGET && pron.isNotBlank() && !request.targetLang.equals("auto", ignoreCase = true)) {
-            PronunciationGuide.fromGemini(map["pronunciation_guide"].asList(), pron, request.targetLang.lowercase())
+            PronunciationGuide.fromGemini(map["pronunciation_guide"].asList(), pron, request.targetLang.lowercase(Locale.ROOT))
         } else null
 
         return TranslationResult(

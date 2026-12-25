@@ -1,5 +1,7 @@
 package com.balni.translator.shared.text
 
+import com.balni.translator.shared.lang.LangRegistry
+
 /**
  * v1.4 #20 — `통역 중` 상대 안내 카드 문구 (14개 언어 정적 문구, 0원·API 0회).
  *
@@ -28,7 +30,11 @@ object PartnerNotice {
         "it" to "Questa conversazione è interpretata da un'app di traduzione. Il contenuto non viene salvato su questo dispositivo.",
         "pt" to "Esta conversa está sendo interpretada por um aplicativo de tradução. O conteúdo não é salvo neste dispositivo.",
         "ru" to "Этот разговор переводится приложением-переводчиком. Содержимое не сохраняется на этом устройстве.",
-        "hi" to "यह बातचीत एक अनुवाद ऐप से समझाई जा रही है। सामग्री इस डिवाइस पर सेव नहीं होती।"
+        "hi" to "यह बातचीत एक अनुवाद ऐप से समझाई जा रही है। सामग्री इस डिवाइस पर सेव नहीं होती।",
+        "nl" to "Dit gesprek wordt vertaald door een vertaalapp. Er wordt niets op dit apparaat opgeslagen.",
+        "ms" to "Perbualan ini diterjemahkan oleh aplikasi terjemahan. Tiada kandungan disimpan pada peranti ini.",
+        "yue" to "呢個對話由翻譯程式進行傳譯。內容唔會儲存在呢部裝置上。",
+        "ar" to "تتم ترجمة هذه المحادثة بواسطة تطبيق ترجمة. لا يتم حفظ المحتوى على هذا الجهاز."
     )
 
     private val LOGGED: Map<String, String> = mapOf(
@@ -45,10 +51,15 @@ object PartnerNotice {
         "it" to "Questa conversazione è interpretata da un'app di traduzione. Il registro viene salvato su questo dispositivo.",
         "pt" to "Esta conversa está sendo interpretada por um aplicativo de tradução. O registro é salvo neste dispositivo.",
         "ru" to "Этот разговор переводится приложением-переводчиком. Журнал разговора сохраняется на этом устройстве.",
-        "hi" to "यह बातचीत एक अनुवाद ऐप से समझाई जा रही है। बातचीत का रिकॉर्ड इस डिवाइस पर सेव होता है।"
+        "hi" to "यह बातचीत एक अनुवाद ऐप से समझाई जा रही है। बातचीत का रिकॉर्ड इस डिवाइस पर सेव होता है।",
+        "nl" to "Dit gesprek wordt vertaald door een vertaalapp. Het gesprekslogboek wordt op dit apparaat opgeslagen.",
+        "ms" to "Perbualan ini diterjemahkan oleh aplikasi terjemahan. Log perbualan disimpan pada peranti ini.",
+        "yue" to "呢個對話由翻譯程式進行傳譯。對話紀錄會儲存在呢部裝置上。",
+        "ar" to "تتم ترجمة هذه المحادثة بواسطة تطبيق ترجمة. يتم حفظ سجل المحادثة على هذا الجهاز."
     )
 
-    val LANGS: List<String> = NORMAL.keys.toList()
+    /** v1.5: 지원 18개 언어 — [LangRegistry] 파생 */
+    val LANGS: List<String> = LangRegistry.SUPPORTED_CODES
 
     /** 상대 언어 문구 — 기록 ON/OFF 에 맞춰 실제 동작과 일치시킨다. 모르는 언어는 영어 폴백. */
     fun text(targetLang: String, sessionLogOn: Boolean): String {
@@ -58,9 +69,11 @@ object PartnerNotice {
     }
 
     fun normalize(targetLang: String): String {
-        val raw = targetLang.trim().lowercase().replace('_', '-')
-        if (raw == "zh-tw" || raw == "zh-hant" || raw == "zh-hk" || raw.startsWith("zh-tw-") || raw.startsWith("zh-hant")) return "zh-tw"
+        val raw = targetLang.trim().lowercase(java.util.Locale.ROOT).replace('_', '-')
+        if (raw == "zh-tw" || raw == "zh-hant" || raw.startsWith("zh-tw-") || raw.startsWith("zh-hant")) return "zh-tw"
+        if (raw == "zh-hk" || raw == "zh-mo" || raw == "yue" || raw.startsWith("yue-")) return "yue"
         val c = raw.substringBefore('-')
-        return if (NORMAL.containsKey(c)) c else "en"
+        val base = LangRegistry.baseCode(c)
+        return if (NORMAL.containsKey(base)) base else "en"
     }
 }

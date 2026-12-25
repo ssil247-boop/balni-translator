@@ -1,5 +1,7 @@
 package com.balni.translator.shared.text
 
+import java.util.Locale
+
 /**
  * 경계·동의·고위험 표현 배지 — v1.1 P1-R3-6.
  *
@@ -21,9 +23,9 @@ object SafetyPolicy {
     )
 
     fun needsConfirm(text: String, safetyFlag: String = ""): Boolean {
-        val flag = safetyFlag.trim().lowercase()
+        val flag = safetyFlag.trim().lowercase(Locale.ROOT)
         if (flag.isNotEmpty() && FLAGS.any { flag == it || flag.contains(it) }) return true
-        val t = text.lowercase()
+        val t = text.lowercase(Locale.ROOT)
         return KEYWORDS.any { t.contains(it) }
     }
 

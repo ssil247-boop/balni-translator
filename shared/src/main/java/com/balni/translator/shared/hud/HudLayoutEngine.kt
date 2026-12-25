@@ -85,6 +85,33 @@ data class HudBox(
     val filled: Boolean = false
 )
 
+/** v1.5-AVATAR-BUBBLE-01: 단색 라인 사람 아이콘 — 머리 원 + 어깨 호 */
+data class HudAvatar(
+    val cx: Float,
+    val cy: Float,
+    val r: Float,
+    /** `left`(나) / `right`(상대) */
+    val side: String = "left",
+    val shade: HudShade = HudShade.BRIGHT,
+    val strokeWidth: Float = 1.8f
+)
+
+/** v1.5-AVATAR-BUBBLE-01: 꼬리 달린 말풍선 — 테두리 1.8px 둥근 사각형 + 삼각 꼬리 */
+data class HudBubble(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    /** 꼬리가 튀어나오는 쪽 — `left`(나, 왼쪽 아바타 방향) / `right`(상대, 오른쪽 아바타 방향) */
+    val tailSide: String = "right",
+    val tailY: Float = 0f,
+    val tailW: Float = 14f,
+    val tailH: Float = 20f,
+    val corner: Float = 14f,
+    val shade: HudShade = HudShade.BRIGHT,
+    val strokeWidth: Float = 1.8f
+)
+
 data class HudFrame(
     val width: Int,
     val height: Int,
@@ -95,11 +122,16 @@ data class HudFrame(
     val texts: List<HudText>,
     val rules: List<HudRule> = emptyList(),
     val boxes: List<HudBox> = emptyList(),
-    val background: Int = 0xFF000000.toInt()
+    val background: Int = 0xFF000000.toInt(),
+    /** v1.5-AVATAR-BUBBLE-01 */
+    val avatars: List<HudAvatar> = emptyList(),
+    val bubbles: List<HudBubble> = emptyList()
 )
 
 /** HUD 글자 겹침·화면 이탈·영역 침범 검사 — 테스트에서 "0건"을 확인한다. */
 object HudOverlapChecker {
+
+    const val BASE_OVERLAP_WIDTH = 480
 
     data class Finding(val kind: String, val a: String, val b: String = "")
 
@@ -122,7 +154,7 @@ object HudOverlapChecker {
                     out.add(Finding("하단 영역 침범", t.text, "top=${t.top} limit=${frame.bottomStripTop}"))
                 }
             }
-            if (t.sizePx < 12f || t.sizePx > 40f) {
+            if (frame.width == BASE_OVERLAP_WIDTH && (t.sizePx < 12f || t.sizePx > 40f)) {
                 out.add(Finding("글자 크기 이상", t.text, "size=${t.sizePx}"))
             }
             if (t.maxWidth > 0f && t.estimatedWidth > t.maxWidth + 2f) {
@@ -165,6 +197,33 @@ object HudOverlapChecker {
                     val overlapX = b.x < t.right - 0.5f && b.x + b.w > t.left + 0.5f
                     val overlapY = b.y < t.bottom - 0.5f && b.y + b.h > t.top + 0.5f
                     if (overlapX && overlapY) out.add(Finding("박스·글자 겹침", t.text, "box=$b"))
+                }
+            }
+        }
+
+        // v1.5-AVATAR-BUBBLE-01: 아바타는 화면 안, 말풍선 테두리는 글자와 교차하지 않는다(안쪽 글자는 완전히 안에)
+        for (a in frame.avatars) {
+            if (a.cx - a.r < -0.5f || a.cy - a.r < -0.5f || a.cx + a.r > frame.width + 0.5f || a.cy + a.r > frame.height + 0.5f) {
+                out.add(Finding("아바타 이탈", a.side, "$a"))
+            }
+            for (t in texts) {
+                val ox = a.cx - a.r < t.right - 0.5f && a.cx + a.r > t.left + 0.5f
+                val oy = a.cy - a.r < t.bottom - 0.5f && a.cy + a.r > t.top + 0.5f
+                if (ox && oy) out.add(Finding("아바타·글자 겹침", t.text, "avatar=${a.side}"))
+            }
+        }
+        for (b in frame.bubbles) {
+            if (b.x < -0.5f || b.y < -0.5f || b.x + b.w > frame.width + 0.5f || b.y + b.h > frame.height + 0.5f) {
+                out.add(Finding("말풍선 이탈", "bubble", "$b"))
+            }
+            val tailX0 = if (b.tailSide == "right") b.x + b.w else b.x - b.tailW
+            val tailX1 = if (b.tailSide == "right") b.x + b.w + b.tailW else b.x
+            for (t in texts) {
+                val inside = t.left >= b.x - 0.5f && t.right <= b.x + b.w + 0.5f && t.top >= b.y - 0.5f && t.bottom <= b.y + b.h + 0.5f
+                val hitBox = b.x - 0.75f < t.right && b.x + b.w + 0.75f > t.left && b.y - 0.75f < t.bottom && b.y + b.h + 0.75f > t.top
+                val hitTail = tailX0 < t.right && tailX1 > t.left && (b.tailY - b.tailH / 2f) < t.bottom && (b.tailY + b.tailH / 2f) > t.top
+                if ((hitBox && !inside) || (hitTail && !inside)) {
+                    out.add(Finding("말풍선 테두리·글자 겹침", t.text, "bubble=${b.tailSide}"))
                 }
             }
         }
@@ -218,6 +277,59 @@ object HudLayoutEngine {
     const val MAIN_REGION_BOTTOM_BASE = 420f
     const val BOTTOM_RULE_Y_BASE = 446f
     const val BOTTOM_STRIP_TOP_BASE = 458f
+
+    /** v1.5-AVATAR-BUBBLE-01: 화자별 아바타 + 꼬리 말풍선 치수(480×640 기준, HudView 가 화면 크기로 비례 확대) */
+    const val AVATAR_SIZE = 36f
+    const val AVATAR_GAP = 8f
+    const val BUBBLE_PAD = 12f
+    const val BUBBLE_TAIL_W = 14f
+    const val BUBBLE_TAIL_H = 20f
+    const val BUBBLE_LABEL_SIZE = 15f
+    const val BUBBLE_FONT_BIG = 28f
+    const val BUBBLE_FONT_BIG_MIN = 24f
+    const val BUBBLE_FONT_MID = 18f
+    const val BUBBLE_FONT_SMALL = 18f
+    const val BUBBLE_DIVIDER_H = 10f
+    const val BUBBLE_MAX_BIG_LINES = 5
+
+    /** v1.5-HUD-GLYPH-QA-01: 기준 화면을 다른 해상도(예: 320×480)로 비례 변환 — 겹침 검사용 */
+    fun scaleFrame(frame: HudFrame, width: Int, height: Int): HudFrame {
+        val sx = width / frame.width.toFloat()
+        val sy = height / frame.height.toFloat()
+        val sk = minOf(sx, sy)
+        return frame.copy(
+            width = width,
+            height = height,
+            mainRegionBottom = frame.mainRegionBottom * sy,
+            bottomStripTop = frame.bottomStripTop * sy,
+            texts = frame.texts.map {
+                it.copy(
+                    x = it.x * sx, baseline = it.baseline * sy, sizePx = it.sizePx * sk,
+                    maxWidth = if (it.maxWidth > 0f) it.maxWidth * sx else 0f
+                )
+            },
+            rules = frame.rules.map { it.copy(x1 = it.x1 * sx, x2 = it.x2 * sx, y1 = it.y1 * sy, y2 = it.y2 * sy) },
+            boxes = frame.boxes.map { it.copy(x = it.x * sx, y = it.y * sy, w = it.w * sx, h = it.h * sy) },
+            avatars = frame.avatars.map { it.copy(cx = it.cx * sx, cy = it.cy * sy, r = it.r * sk) },
+            bubbles = frame.bubbles.map {
+                it.copy(
+                    x = it.x * sx, y = it.y * sy, w = it.w * sx, h = it.h * sy, tailY = it.tailY * sy,
+                    tailW = it.tailW * sx, tailH = it.tailH * sy, corner = it.corner * sk
+                )
+            }
+        )
+    }
+
+    /** 뱃지에서 ISO 코드만 (`[EN → KO] 상대 말` → EN, `[KO → EN] 내 말 · 한글 발음` → EN) */
+    fun badgeIso(badge: String, fallback: String = ""): String {
+        val inside = badge.substringAfter('[', "").substringBefore(']', "")
+        if (inside.isBlank()) return fallback
+        val parts = inside.split("→", "->").map { it.trim() }
+        // 뱃지는 [원문언어 → 번역언어] — 한국어가 아닌 쪽이 상대(외국) 언어다
+        val pick = parts.firstOrNull { !it.equals("KO", ignoreCase = true) } ?: parts.lastOrNull().orEmpty()
+        val iso = pick.filter { it.isLetter() || it == '-' }.trim()
+        return iso.ifBlank { fallback }
+    }
 
     /** 글자 폭 근사 — 안경 monospace: 한글 1em, 라틴 0.58em, 숫자 0.62em, 공백 0.40em */
     fun estimateWidth(text: String, sizePx: Float): Float = TextMetrics.widthPx(text, sizePx)
@@ -429,7 +541,9 @@ object HudLayoutEngine {
         /** 이어폰 TTS 사용 중 표시 (v1.2) */
         earbudTts: Boolean = false,
         /** v1.4 #22: 배터리 절약 + 눈 피로 방지 모드 — 채움 박스 제거·여백 확대 */
-        ecoMode: Boolean = false
+        ecoMode: Boolean = false,
+        /** v1.5-AVATAR-BUBBLE-01: 화자별 사람 아이콘 + 좌우 꼬리 말풍선 렌더러(기본 OFF — 기존 레이아웃 유지) */
+        avatarBubble: Boolean = false
     ): HudFrame {
         val width = BASE_WIDTH.toInt()
         val height = BASE_HEIGHT.toInt()
@@ -443,12 +557,32 @@ object HudLayoutEngine {
         val texts = ArrayList<HudText>(20)
         val rules = ArrayList<HudRule>(2)
         val boxes = ArrayList<HudBox>(4)
+        val avatars = ArrayList<HudAvatar>(1)
+        val bubbles = ArrayList<HudBubble>(1)
 
         val replyOpts = replies.take(REPLY_MAX_OPTIONS).filter { replyHasContent(it) }
         val replyCount = replyOpts.size
         val replyHasCustom = replyOpts.any { it.isCustom }
         val replyM = replyMetrics(replyCount, replyHasCustom)
-        val replyTopBase = replyBlockTop(replyCount, replyHasCustom)
+        // v1.5-REPLY-WRAP-01: 긴 추천 답변 외국어 원문을 2줄까지 — 남는 예산만큼만 늘린다
+        val replyExtraLines = IntArray(replyOpts.size) { 0 }
+        var replyExtraH = 0f
+        if (replyCount > 0) {
+            val origSizeR = replyM.orig * scale
+            val baseBlockH = replyBlockHeight(replyCount, replyHasCustom)
+            var spare = (REPLY_BLOCK_BUDGET - baseBlockH).coerceAtLeast(0f)
+            for (i in replyOpts.indices) {
+                val opt = replyOpts[i]
+                if (opt.isCustom) continue
+                val two = TextCut.wrap("${i + 1}. " + opt.text.trim(), maxW, origSizeR, 2)
+                if (two.lines.size > 1 && spare >= origSizeR * 1.06f) {
+                    replyExtraLines[i] = 1
+                    spare -= origSizeR * 1.06f
+                    replyExtraH += origSizeR * 1.06f
+                }
+            }
+        }
+        val replyTopBase = if (replyCount > 0) replyBlockTop(replyCount, replyHasCustom) - replyExtraH else mainBottom
         val headerSize = replyM.header * scale
         val noticeSize = NOTE_SIZE_BASE * scale
         // 안내(notice)는 자막이 있어도 보여 준다(P1-08) — 답장 블록이 있으면 그 위, 없으면 메인 영역 끝에
@@ -564,6 +698,211 @@ object HudLayoutEngine {
             if (sub.isNotBlank()) {
                 val noteSize = NOTE_SIZE_BASE * scale
                 addMain(fitTextToWidth(sub, maxW, noteSize), cursorY + noteSize * 0.82f, noteSize, bold = false, shade = HudShade.NORMAL)
+            }
+        } else if (avatarBubble) {
+            // ── v1.5-AVATAR-BUBBLE-01: 화자별 라인 아바타 + 꼬리 말풍선 ───────────────
+            //  오른쪽 = 상대방(`듣는 중` + 한국어 번역 크게 + 원문 작게)
+            //  왼쪽  = 나(`나 · 실시간` + 외국어 번역 크게 + 한글 발음 + 한국어 원문 작게)
+            val rtlPolicy = com.balni.translator.shared.text.RtlPolicy
+            val isMine = subtitle.mode == HudMode.MY_PRON
+            val iso = badgeIso(subtitle.badge, fallback = "")
+            // 뱃지 줄 — 기존 정보(지원·감지·긴급) 유지, 말풍선 위에 작게
+            val badgeSize = 15f * scale
+            val badgeText = buildString {
+                if (subtitle.badge.isNotBlank()) append(subtitle.badge)
+                if (subtitle.pages > 1) {
+                    if (isNotEmpty()) append("  ")
+                    append("${subtitle.page}/${subtitle.pages}")
+                }
+            }
+            if (badgeText.isNotBlank()) {
+                addMain(fitTextToWidth(badgeText, maxW, badgeSize), cursorY + badgeSize * 0.82f, badgeSize, bold = true, shade = HudShade.DIM)
+                cursorY += badgeSize * 1.06f + 6f
+            }
+            val avatarSize = AVATAR_SIZE * scale
+            val gap = AVATAR_GAP * scale
+            val bpad = BUBBLE_PAD * scale
+            val tailW = BUBBLE_TAIL_W * scale
+            val tailH = BUBBLE_TAIL_H * scale
+            val labelSize = BUBBLE_LABEL_SIZE * scale
+            val bubbleLeft = if (isMine) pad + avatarSize + gap else pad
+            val bubbleRight = if (isMine) width - pad else width - pad - avatarSize - gap
+            val bubbleW = bubbleRight - bubbleLeft
+            val innerW = (bubbleW - 2 * bpad).coerceAtLeast(40f)
+            val labelH = labelSize * 1.15f
+            // 화자 라벨 줄(말풍선 위) — 왼쪽: 듣는 중(파형) / 나 · 실시간, 오른쪽: 상대방 · 언어 / 언어
+            val labelBaseline = cursorY + labelSize * 0.82f
+            val leftLabel: String
+            val rightLabel: String
+            if (isMine) {
+                leftLabel = "나 · 실시간"
+                rightLabel = subtitle.langName.ifBlank { iso }
+            } else {
+                leftLabel = "듣는 중"
+                rightLabel = "상대방" + when {
+                    subtitle.langName.isNotBlank() -> " · ${subtitle.langName}"
+                    iso.isNotBlank() -> " · $iso"
+                    else -> ""
+                }
+            }
+            val waveW = if (isMine) 0f else 30f * scale
+            if (!isMine) {
+                // 파형 막대 4개(라인 아이콘 근사) — 작은 채움 박스
+                val heights = floatArrayOf(6f, 11f, 14f, 8f)
+                var wx = bubbleLeft
+                val waveTop = labelBaseline - labelSize * 0.82f + 2f * scale
+                for (hgt in heights) {
+                    val hh = hgt * scale
+                    boxes.add(HudBox(wx, waveTop + (labelH - hh) / 2f - 2f * scale, 2.6f * scale, hh, HudShade.BRIGHT, 1f, filled = true))
+                    wx += 5.2f * scale
+                }
+            }
+            addMain(
+                fitTextToWidth(leftLabel, bubbleW - 120f * scale, labelSize),
+                labelBaseline, labelSize, bold = true, shade = HudShade.BRIGHT,
+                x = bubbleLeft + waveW + (if (isMine) 0f else 4f * scale)
+            )
+            if (rightLabel.isNotBlank()) {
+                addMain(
+                    fitTextToWidth(rightLabel, 170f * scale, labelSize), labelBaseline, labelSize,
+                    bold = false, shade = HudShade.NORMAL, align = HudAlign.RIGHT, x = bubbleRight, maxWidth = 170f * scale
+                )
+            }
+            val bubbleTop = cursorY + labelH + 3f * scale
+            val available = (contentLimit - bubbleTop).coerceAtLeast(48f)
+
+            // 본문 — 상대(오른쪽): 한국어 번역 크게 + 원문 작게 / 나(왼쪽): 외국어 번역 크게 + 한글 발음 + 한국어 원문 작게
+            val bigRaw: String
+            val midRaw: String
+            val smallRaw: String
+            if (isMine) {
+                val foreign = subtitle.original.trim().ifBlank { subtitle.main.replace("\n", " ").trim() }
+                val mainFlat = subtitle.main.replace("\n", " ").trim()
+                val pron = subtitle.pronunciation.trim().let {
+                    if (it.isNotBlank() && it != foreign) it else if (mainFlat.isNotBlank() && mainFlat != foreign) mainFlat else ""
+                }
+                bigRaw = foreign
+                midRaw = pron
+                smallRaw = subtitle.koSource.trim()
+            } else {
+                bigRaw = subtitle.main.replace("\n", " ").trim()
+                midRaw = ""
+                smallRaw = subtitle.original.trim()
+            }
+            val rtlBig = rtlPolicy.alignRight(bigRaw, null)
+            val rtlSmall = rtlPolicy.alignRight(smallRaw, null)
+            // 원문 태그 폭을 먼저 빼고 작은 줄을 줄바꿈한다(태그가 글자를 밀어 잘리지 않게)
+            val smallTag = "원문 · " + (if (isMine) "KO" else iso.ifBlank { subtitle.langName.ifBlank { "-" } })
+            val smallTagSize = 12f * scale
+            val tagW = estimateWidth(smallTag, smallTagSize) + 8f * scale
+            val smallMaxW = (innerW - tagW).coerceAtLeast(40f)
+            fun bubbleHeight(bigFont: Float, bN: Int, mN: Int, sN: Int): Float {
+                var h = bpad + bN * bigFont * 1.22f
+                if (mN > 0) h += mN * BUBBLE_FONT_MID * scale * 1.2f + 4f * scale
+                if (sN > 0) h += BUBBLE_DIVIDER_H * scale + sN * BUBBLE_FONT_SMALL * scale * 1.2f
+                return h + bpad
+            }
+            fun bubbleWrapped(bigFont: Float, maxBig: Int, maxSmall: Int): Triple<List<String>, List<String>, List<String>> {
+                val b = TextCut.wrap(bigRaw, innerW, bigFont, maxBig, "th").lines.ifEmpty { listOf("") }
+                val m = if (midRaw.isBlank()) emptyList() else TextCut.wrap(midRaw, innerW, BUBBLE_FONT_MID * scale, 2, "th").lines
+                val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else TextCut.wrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall, "th").lines
+                return Triple(b, m, s)
+            }
+            var bigFont = BUBBLE_FONT_BIG * scale
+            var t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2)
+            var bLines = t.first; var mLines = t.second; var sLines = t.third
+            while (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available && bigFont > BUBBLE_FONT_BIG_MIN * scale + 0.01f) {
+                bigFont = (bigFont - 2f * scale).coerceAtLeast(BUBBLE_FONT_BIG_MIN * scale)
+                t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2); bLines = t.first; mLines = t.second; sLines = t.third
+            }
+            if (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available) {
+                t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 1); bLines = t.first; mLines = t.second; sLines = t.third
+            }
+            if (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available) {
+                t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 0); bLines = t.first; mLines = t.second; sLines = t.third
+            }
+            while (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available && bLines.size > 1) {
+                t = bubbleWrapped(bigFont, bLines.size - 1, sLines.size); bLines = t.first; mLines = t.second; sLines = t.third
+            }
+            val bubbleH = bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size).coerceAtMost(available).coerceAtLeast(bpad * 2f + bigFont)
+            // 말풍선 · 꼬리 · 아바타
+            val avatarCx = if (isMine) pad + avatarSize / 2f else width - pad - avatarSize / 2f
+            val avatarCy = bubbleTop + avatarSize / 2f
+            avatars.add(
+                HudAvatar(
+                    cx = avatarCx, cy = avatarCy, r = avatarSize / 2f - 1f,
+                    side = if (isMine) "left" else "right", shade = HudShade.BRIGHT, strokeWidth = 1.8f * scale
+                )
+            )
+            bubbles.add(
+                HudBubble(
+                    x = bubbleLeft, y = bubbleTop, w = bubbleW, h = bubbleH,
+                    tailSide = if (isMine) "left" else "right",
+                    tailY = (bubbleTop + 26f * scale).coerceIn(bubbleTop + tailH / 2f + 2f, bubbleTop + bubbleH - tailH / 2f - 2f),
+                    tailW = tailW, tailH = tailH, corner = 14f * scale, shade = HudShade.BRIGHT, strokeWidth = 1.8f * scale
+                )
+            )
+            // 본문 글자
+            var y = bubbleTop + bpad
+            val bigLH = bigFont * 1.22f
+            for (line in bLines) {
+                val base = y + bigFont * 0.82f
+                addMain(
+                    text = fitTextToWidth(line, innerW, bigFont), baseline = base, sizePx = bigFont,
+                    bold = true, shade = HudShade.BRIGHT, align = if (rtlBig) HudAlign.RIGHT else HudAlign.LEFT,
+                    x = if (rtlBig) bubbleRight - bpad else bubbleLeft + bpad, maxWidth = innerW
+                )
+                y += bigLH
+            }
+            if (mLines.isNotEmpty()) {
+                y += 2f * scale
+                val midFont = BUBBLE_FONT_MID * scale
+                for (line in mLines) {
+                    addMain(
+                        text = fitTextToWidth(line, innerW, midFont), baseline = y + midFont * 0.82f, sizePx = midFont,
+                        bold = false, shade = HudShade.NORMAL, x = bubbleLeft + bpad, maxWidth = innerW
+                    )
+                    y += midFont * 1.2f
+                }
+            }
+            if (sLines.isNotEmpty()) {
+                val divY = y + BUBBLE_DIVIDER_H * scale * 0.45f
+                rules.add(HudRule(bubbleLeft + bpad, divY, bubbleRight - bpad, divY, HudShade.DIM, 1f))
+                y += BUBBLE_DIVIDER_H * scale
+                val smallFont = BUBBLE_FONT_SMALL * scale
+                val tagSize = smallTagSize
+                val tag = smallTag
+                for ((idx, line) in sLines.withIndex()) {
+                    val base = y + smallFont * 0.82f
+                    if (rtlSmall) {
+                        addMain(
+                            text = fitTextToWidth(line, smallMaxW, smallFont), baseline = base, sizePx = smallFont,
+                            bold = false, shade = HudShade.NORMAL, align = HudAlign.RIGHT,
+                            x = bubbleRight - bpad, maxWidth = smallMaxW
+                        )
+                        if (idx == 0) addMain(tag, base - (smallFont - tagSize) * 0.6f, tagSize, false, HudShade.DIM, x = bubbleLeft + bpad, maxWidth = tagW)
+                    } else {
+                        addMain(
+                            text = fitTextToWidth(line, smallMaxW, smallFont), baseline = base, sizePx = smallFont,
+                            bold = false, shade = HudShade.NORMAL, x = bubbleLeft + bpad, maxWidth = smallMaxW
+                        )
+                        if (idx == 0) addMain(tag, base - (smallFont - tagSize) * 0.6f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = tagW)
+                    }
+                    y += smallFont * 1.2f
+                }
+            }
+            // 상태 메모(읽는 중 · 마이크 꺼짐 등) — 말풍선 아래, 남는 자리만
+            val noteSizeB = NOTE_SIZE_BASE * scale
+            val noteTextB = when {
+                subtitle.state.isNotBlank() -> subtitle.state
+                subtitle.mode == HudMode.MY_PRON -> "읽는 동안 마이크 꺼짐 · 안경 1탭 = 재개"
+                else -> ""
+            }
+            if (noteTextB.isNotBlank()) {
+                val nb = bubbleTop + bubbleH + 6f * scale + noteSizeB * 0.82f
+                if (nb + noteSizeB * 0.24f <= contentLimit) {
+                    addMain(fitTextToWidth(noteTextB, maxW, noteSizeB), nb, noteSizeB, bold = false, shade = HudShade.DIM)
+                }
             }
         } else {
             // 뱃지 줄
@@ -786,8 +1125,17 @@ object HudLayoutEngine {
                     }
                     y += meanSize * 1.06f
                 } else {
-                    addMain(fitTextToWidth(prefix + row.text.trim(), maxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain)
-                    y += origSize * 1.06f + pad1
+                    // v1.5-REPLY-WRAP-01: 남는 예산이 있으면 외국어 원문을 2줄까지 보여 준다
+                    val origFull = prefix + row.text.trim()
+                    val origLines = if (replyExtraLines.getOrElse(i) { 0 } > 0) {
+                        TextCut.wrap(origFull, maxW, origSize, 2, "th").lines.ifEmpty { listOf(origFull) }
+                    } else listOf(fitTextToWidth(origFull, maxW, origSize))
+                    for (ln in origLines) {
+                        val cut = if (ln == origLines.last()) ln else ln
+                        addMain(fitTextToWidth(cut, maxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain)
+                        y += origSize * 1.06f
+                    }
+                    y += pad1
                     val pron = HangulPronunciation.normalize(row.pronunciation)
                     if (pron.isNotBlank()) {
                         addMain(fitTextToWidth(pron, maxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel || isPicked, shade = shadeMain)
@@ -855,6 +1203,8 @@ object HudLayoutEngine {
             texts.clear()
             rules.clear()
             boxes.clear()
+            avatars.clear()
+            bubbles.clear()
             val cs = 22f
             texts.add(
                 HudText(
@@ -868,6 +1218,8 @@ object HudLayoutEngine {
         val finalTexts = if (nightMode) texts.map { it.copy(shade = it.shade.night()) } else texts
         val finalRules = if (nightMode) rules.map { it.copy(shade = it.shade.night()) } else rules
         val finalBoxes = if (nightMode) boxes.map { it.copy(shade = it.shade.night()) } else boxes
+        val finalAvatars = if (nightMode) avatars.map { it.copy(shade = it.shade.night()) } else avatars
+        val finalBubbles = if (nightMode) bubbles.map { it.copy(shade = it.shade.night()) } else bubbles
 
         return HudFrame(
             width = width,
@@ -876,7 +1228,9 @@ object HudLayoutEngine {
             bottomStripTop = stripTop,
             texts = finalTexts,
             rules = finalRules,
-            boxes = finalBoxes
+            boxes = finalBoxes,
+            avatars = finalAvatars,
+            bubbles = finalBubbles
         )
     }
 }

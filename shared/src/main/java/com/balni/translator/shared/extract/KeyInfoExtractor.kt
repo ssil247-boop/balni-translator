@@ -1,5 +1,7 @@
 package com.balni.translator.shared.extract
 
+import java.util.Locale
+
 /**
  * 대화에서 **숫자 · 금액 · 시간 · 게이트 · 코드** 만 뽑아 안경 하단 고정 스트립으로 만든다.
  *
@@ -34,22 +36,29 @@ object KeyInfoExtractor {
     const val MAX_ITEMS = 4
     const val MAX_CHARS = 44
 
-    /** 천단위 점/쉼표와 소수점을 모두 담는 숫자 토큰 */
-    private const val NUM = "(?:\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d+)?)"
+    /** 천단위 점/쉼표/공백(1 234,56 — NBSP·좁은 NBSP 포함)과 소수점을 모두 담는 숫자 토큰 (v1.5-KEYINFO-INTL-01) */
+    private const val NUM = "(?:\\d{1,3}(?:[.,\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d+)?)"
 
-    private val AMOUNT_PREFIX_SYMBOL = Regex("([₩$€£¥₹฿])\\s?($NUM)")
+    /** 브라질 R$ — $ 50(말락) 오독 방지: 다른 금액보다 먼저 소비한다 */
+    private val AMOUNT_BRL = Regex("(?i)R\\$\\s?($NUM)")
+    private val AMOUNT_PREFIX_SYMBOL = Regex("([₩$€£¥₹฿₺₽₱₪₴])\\s?($NUM)")
     private val AMOUNT_SUFFIX_EURO = Regex("($NUM)\\s?€")
+    private val AMOUNT_SUFFIX_LOCAL = Regex("($NUM)\\s?(zł|kr|Kč|₺|₽|₱)")
     private val AMOUNT_SUFFIX_DONG = Regex("($NUM)\\s?(₫|đ)")
     private val AMOUNT_RP = Regex("(?i)\\bRp\\.?\\s?($NUM)")
-    private val AMOUNT_CODE = Regex("(?i)\\b(KRW|USD|JPY|CNY|EUR|THB|IDR|VND|SGD|MYR|PHP|GBP|AUD|HKD|TWD|CHF|CAD)\\s?($NUM)")
+    private val AMOUNT_CODE = Regex(
+        "(?i)\\b(KRW|USD|JPY|CNY|EUR|THB|IDR|VND|SGD|MYR|PHP|GBP|AUD|HKD|TWD|CHF|CAD" +
+            "|INR|RUB|TRY|PLN|SEK|NOK|DKK|BRL|MXN|ARS|COP|CLP|PEN|ZAR|KES|AED|SAR|ILS|NZD|CZK|HUF|RON|BGN|UAH|PKR|BDT|LKR|NPR)\\s?($NUM)"
+    )
     private val AMOUNT_KO_BIG = Regex("(?<!\\d)($NUM)\\s?(만|억)\\s?(?:($NUM)\\s?(천|백|십)?\\s?)?원")
     private val AMOUNT_KO_SMALL = Regex("(?<!\\d)($NUM)\\s?(천|백)\\s?원")
     private val AMOUNT_WORD = Regex(
-        "(?i)($NUM)\\s?(원|달러|엔|유로|위안|바트|동|링깃|페소|루피아|루피|円|원화|달러화|엔화|유로화" +
-            "|won|dollars?|yen|euros?|baht|yuan|dong|ringgit|pesos?|rupiah|rupees?)"
+        "(?i)($NUM)\\s?(원|달러|엔|유로|위안|바트|동|링깃|페소|루피아|루피|리라|루블|円|원화|달러화|엔화|유로화" +
+            "|won|dollars?|yen|euros?|baht|yuan|dong|ringgit|pesos?|rupiah|rupees?|lira|zloty|zł|koruna|krona|krone|ruble|rubles)"
     )
 
-    private val DATE = Regex("(?<!\\d)\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}(?!\\d)")
+    /** YYYY-MM-DD · DD/MM/YYYY · DD.MM.YYYY — v1.5 유럽·영국·호주 표기 추가 */
+    private val DATE = Regex("(?<!\\d)(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4})(?!\\d)")
     private val PHONE = Regex("(?<!\\d)\\d{2,3}-\\d{3,4}-\\d{4}(?!\\d)")
     private val CONTRACT_CODE = Regex("(?i)\\b[A-Za-z]{1,4}-\\d{1,4}(?:-[A-Za-z0-9]{1,4}){0,2}\\b")
 
@@ -62,7 +71,8 @@ object KeyInfoExtractor {
     private val TIME_JA = Regex("(?<![\\d])(\\d{1,2})時(?:\\s?(\\d{1,2})分)?")
 
     private val UNIT = Regex(
-        "(?<![\\d.])($NUM)\\s?(mg|㎎|kg|mL|ml|km|cm|mm|g|L|m²|°C|℃|℉|%|개월|시간|분|초|일|박|개|명|회차|회|차|세|살|년|주|달|번째|층|호|번)"
+        "(?<![\\d.])($NUM)\\s?(mg|㎎|kg|mL|ml|km|cm|mm|g|L|m²|°C|℃|℉|%|개월|시간|분|초|일|박|개|명|회차|회|차|세|살|년|주|달|번째|층|호|번" +
+            "|น\\.|ชั่วโมง|giờ|phút|ngày|mois|heure|heures|semaines?|min|Std\\.|Tage?)(?![A-Za-z\\u00C0-\\u024F\\u1E00-\\u1EFF])"
     )
     private val PLUS_CODE = Regex("(?<!\\d)\\d+\\+\\d+(?!\\d)")
     private val DECIMAL = Regex("(?<![\\d.,])\\d+\\.\\d+(?![\\d.])")
@@ -74,7 +84,7 @@ object KeyInfoExtractor {
     private data class Hit(val start: Int, val end: Int, val value: String, val priority: Int)
     private data class Span(var start: Int, var end: Int)
 
-    private fun mapWordUnit(u: String): String = when (u.lowercase()) {
+    private fun mapWordUnit(u: String): String = when (u.lowercase(Locale.ROOT)) {
         "won", "원", "원화" -> "원"
         "dollar", "dollars", "달러", "달러화" -> "달러"
         "yen", "엔", "円", "엔화" -> "엔"
@@ -86,13 +96,41 @@ object KeyInfoExtractor {
         "peso", "pesos" -> "페소"
         "rupiah" -> "루피아"
         "rupee", "rupees" -> "루피"
+        "lira" -> "리라"
+        "ruble", "rubles" -> "루블"
         else -> u
+    }
+
+    /** 유니코드 숫자(태국 ๐-๙ · 아랍-인도 ٠-٩ · 데바나가리 ०-९)를 ASCII 로 옮긴다 */
+    private fun normalizeDigits(text: String): String {
+        var needs = false
+        for (c in text) {
+            val code = c.code
+            if (code in 0x0660..0x0669 || code in 0x06F0..0x06F9 || code in 0x0966..0x096F || code in 0x0E50..0x0E59) {
+                needs = true; break
+            }
+        }
+        if (!needs) return text
+        val sb = StringBuilder(text.length)
+        for (c in text) {
+            val code = c.code
+            val d = when (code) {
+                in 0x0660..0x0669 -> code - 0x0660
+                in 0x06F0..0x06F9 -> code - 0x06F0
+                in 0x0966..0x096F -> code - 0x0966
+                in 0x0E50..0x0E59 -> code - 0x0E50
+                else -> -1
+            }
+            if (d >= 0) sb.append(('0' + d)) else sb.append(c)
+        }
+        return sb.toString()
     }
 
     /** 원문·번역문에서 키 정보를 뽑아 스트립으로 */
     fun extract(vararg texts: String): KeyStrip {
         val hits = ArrayList<Hit>()
-        for (text in texts) {
+        for (rawText in texts) {
+            val text = normalizeDigits(rawText)
             if (text.isBlank()) continue
             val spans = ArrayList<Span>()
             fun occupied(a: Int, b: Int): Boolean = spans.any { a < it.end && b > it.start }
@@ -104,12 +142,14 @@ object KeyInfoExtractor {
             }
             fun accept(m: MatchResult, value: String, priority: Int) = accept(m.range.first, m.range.last + 1, value, priority)
 
-            // 1) 금액 — 기호/코드/한국어 큰 단위/단어 단위
+            // 1) 금액 — R$ 먼저(달러 오독 방지) · 기호/코드/현지 통화/한국어 큰 단위/단어 단위
+            for (m in AMOUNT_BRL.findAll(text)) accept(m, "R\$ " + m.groupValues[1], 1)
             for (m in AMOUNT_PREFIX_SYMBOL.findAll(text)) accept(m, m.groupValues[1] + m.groupValues[2], 1)
             for (m in AMOUNT_SUFFIX_EURO.findAll(text)) accept(m, "€" + m.groupValues[1], 1)
+            for (m in AMOUNT_SUFFIX_LOCAL.findAll(text)) accept(m, m.groupValues[1].replace(" ", " ") + m.groupValues[2], 1)
             for (m in AMOUNT_SUFFIX_DONG.findAll(text)) accept(m, m.groupValues[1] + "₫", 1)
             for (m in AMOUNT_RP.findAll(text)) accept(m, "Rp " + m.groupValues[1], 1)
-            for (m in AMOUNT_CODE.findAll(text)) accept(m, "${m.groupValues[1].uppercase()} ${m.groupValues[2]}", 1)
+            for (m in AMOUNT_CODE.findAll(text)) accept(m, "${m.groupValues[1].uppercase(java.util.Locale.ROOT)} ${m.groupValues[2]}", 1)
             for (m in AMOUNT_KO_BIG.findAll(text)) {
                 val v = m.value.replace(Regex("\\s+"), "")
                 accept(m, v, 1)
@@ -128,7 +168,7 @@ object KeyInfoExtractor {
 
             // 3) 게이트
             for (m in GATE.findAll(text)) {
-                val code = m.groupValues[1].replace(" ", "").uppercase()
+                val code = m.groupValues[1].replace(" ", "").uppercase(Locale.ROOT)
                 accept(m, "Gate $code", 2)
             }
             for (m in GATE_SHORT.findAll(text)) accept(m, "Gate ${m.groupValues[1]}", 2)
@@ -144,7 +184,7 @@ object KeyInfoExtractor {
                 accept(m, "%02d:%02d".format(h, min), 3)
             }
             for (m in TIME_AMPM.findAll(text)) {
-                val h = to24(if (m.groupValues[3].lowercase().startsWith("p")) "오후" else "오전", m.groupValues[1].toInt())
+                val h = to24(if (m.groupValues[3].lowercase(Locale.ROOT).startsWith("p")) "오후" else "오전", m.groupValues[1].toInt())
                 val min = m.groupValues[2].ifBlank { "00" }.toInt()
                 accept(m, "%02d:%02d".format(h, min), 3)
             }
@@ -188,7 +228,7 @@ object KeyInfoExtractor {
         val values = ArrayList<String>()
         val seen = HashSet<String>()
         for (h in ordered) {
-            val key = h.value.lowercase()
+            val key = h.value.lowercase(java.util.Locale.ROOT)
             if (seen.add(key) && values.size < MAX_ITEMS) values.add(h.value)
         }
         return limitWidth(values)

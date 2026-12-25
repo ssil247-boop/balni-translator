@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -32,10 +33,16 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.balni.translator.shared.emergency.EmergencyCardPolicy
+import com.balni.translator.shared.emergency.MedicalCard
 import com.balni.translator.shared.engine.Direction
+import com.balni.translator.shared.hud.QuietModePolicy
+import com.balni.translator.shared.lang.LangRegistry
+import com.balni.translator.shared.offline.OfflinePhrasePack
 import com.balni.translator.shared.protocol.ReplyOption
 import com.balni.translator.shared.engine.TranslationResult
 import com.balni.translator.shared.text.PartnerNotice
+import com.balni.translator.shared.turn.CallTranslationPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import java.util.Locale
 
@@ -105,6 +112,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvPartnerNotice: TextView
     private lateinit var btnPartnerNoticeShow: Button
     private lateinit var btnPartnerNoticeDismiss: Button
+
+    // v1.5: 조용한 곳 · 야외 · 전화 통역 · 응급 카드 · 오프라인 필수 문장 팩 · 상태줄
+    private lateinit var btnQuietMode: Button
+    private lateinit var btnOutdoorMode: Button
+    private lateinit var btnCallMode: Button
+    private lateinit var btnEmergency: Button
+    private lateinit var btnOfflinePack: Button
+    private lateinit var tvV15Note: TextView
 
     private var popup: PopupWindow? = null
     private var partnerDialog: AlertDialog? = null
@@ -205,10 +220,36 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
         applyEdgeInsets()
         refreshUi()
+        // v1.5-SHARE-IN-01: 다른 앱(위챗·알리페이·메신저)에서 공유한 글을 바로 번역 입력으로 받는다
+        handleSharedTextIntent(intent)
         if (!TranslatorRuntime.prefs.onboardingAccepted) showOnboardingDialog()
         // v1.2 P0-05: 첫 설치에는 권한 허용 뒤에 SPP 서버를 기동한다(권한 없이 먼저 띄우면 SecurityException 으로 영구 실패)
         if (TranslatorRuntime.prefs.glassesLinkOn && missingRuntimePermissions().isEmpty()) TranslatorRuntime.startLink()
         root.post { requestStartupPermissions() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedTextIntent(intent)
+    }
+
+    /** v1.5-SHARE-IN-01: ACTION_SEND(`text/plain`) 공유 글 → 직접 입력 칸 + 바로 번역 */
+    private fun handleSharedTextIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent.type?.startsWith("text/") != true) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (shared.isBlank()) return
+        val text = shared.take(2000)
+        if (::etDirectInput.isInitialized) {
+            etDirectInput.setText(text)
+            etDirectInput.setSelection(etDirectInput.text?.length ?: 0)
+        }
+        TranslatorRuntime.notice = "공유한 글을 받았어요 — 바로 번역합니다"
+        ensureRuntimePermissions {
+            TranslatorRuntime.submitText(text)
+            refreshUi()
+        }
     }
 
     override fun onResume() {
@@ -894,6 +935,60 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(favRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        // v1.5: 원탭 모드 · 응급 카드 · 오프라인 필수 문장 팩
+        val v15Row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun v15Button(id: Int, label: String, onClick: () -> Unit): Button = Button(this).apply {
+            this.id = id
+            text = label
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 13.5f
+            maxLines = 2
+            minHeight = dp(48)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { onClick() }
+        }
+        btnQuietMode = v15Button(R.id.btnQuietMode, QuietModePolicy.ONE_TOUCH) {
+            TranslatorRuntime.setQuietMode(!TranslatorRuntime.prefs.quietMode)
+            refreshUi()
+        }
+        btnOutdoorMode = v15Button(R.id.btnOutdoorMode, "☀️ 야외 · 햇빛") {
+            TranslatorRuntime.prefs.outdoorMode = !TranslatorRuntime.prefs.outdoorMode
+            TranslatorRuntime.onOutdoorChanged()
+            refreshUi()
+        }
+        btnCallMode = v15Button(R.id.btnCallMode, "☎ 전화 통역") {
+            TranslatorRuntime.setCallTranslationMode(!TranslatorRuntime.prefs.callTranslationMode)
+            refreshUi()
+        }
+        v15Row1.addView(btnQuietMode, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        v15Row1.addView(btnOutdoorMode, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+        v15Row1.addView(btnCallMode, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        content.addView(sectionLabel("v1.5 원탭 모드"), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        content.addView(v15Row1)
+        val v15Row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        btnEmergency = v15Button(R.id.btnEmergency, "🚨 응급 카드 · 전화") { showEmergencyCard() }
+        btnOfflinePack = v15Button(R.id.btnOfflinePack, "📴 오프라인 문장 팩") {
+            if (TranslatorRuntime.offlinePackVisible) TranslatorRuntime.closeOfflinePack() else TranslatorRuntime.requestOfflinePack()
+            refreshUi()
+            if (TranslatorRuntime.offlinePackVisible) showOfflinePackDialog()
+        }
+        v15Row2.addView(btnEmergency, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        v15Row2.addView(btnOfflinePack, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        content.addView(v15Row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        tvV15Note = textView("", 12.5f, R.color.dim).apply {
+            id = R.id.tvV15Note
+            setPadding(0, dp(6), 0, 0)
+            setLineSpacing(0f, 1.15f)
+        }
+        content.addView(tvV15Note)
+
         // ⑦ 상대에게 보여주기 카드
         btnPartnerCard = Button(this).apply {
             id = R.id.btnPartnerCard
@@ -1036,7 +1131,8 @@ class MainActivity : AppCompatActivity() {
             else -> "🌐 더"
         }
         tvAutoDetect.text = when {
-            prefs.autoLangMode -> "🌐 자동 감지 켜짐 — 상대 말의 언어를 감지해 번역합니다 · 방향은 턴으로만 · 내 말은 ${UiPolicy.langLabel(targetLang)}"
+            prefs.autoLangMode -> "🌐 자동 감지 켜짐 — 상대 말의 언어를 감지해 번역합니다 · 방향은 턴으로만 · " +
+                (if (rt.autoDetectedLang.isNotBlank()) "지금 상대 언어: ${UiPolicy.langLabel(rt.autoDetectedLang)} (내 말도 이 언어로)" else "내 말은 ${UiPolicy.langLabel(targetLang)}")
             prefs.autoDetect -> "자동 감지 켜짐 — 방향은 턴(나/상대)으로만 정합니다 · 상대 언어 뱃지 참고용"
             else -> "언어: ${UiPolicy.langPairText(targetLang)} · 마이크: ${prefs.micPath.label}"
         } + " · 톤: ${UiPolicy.toneLabel(prefs.toneMode)}"
@@ -1262,7 +1358,25 @@ class MainActivity : AppCompatActivity() {
 
         tvUsage.text = rt.usageTracker.badgeText(now, prefs.modelId)
         val warn = rt.usageTracker.warningText(now, prefs.modelId)
-        tvUsageWarn.text = warn.ifBlank { UsageMeter.resetNote() }
+        tvUsageWarn.text = warn.ifBlank { UsageMeter.resetNote(now) }
+        // v1.5: 원탭 모드 · 데이터 절약 · 기록함 · 오프라인 팩 상태
+        if (::btnQuietMode.isInitialized) {
+            styleChip(btnQuietMode, prefs.quietMode)
+            styleChip(btnOutdoorMode, prefs.outdoorMode)
+            styleChip(btnCallMode, prefs.callTranslationMode)
+            btnQuietMode.text = if (prefs.quietMode) "🤫 조용한 곳 ON" else "🤫 조용한 곳"
+            btnOutdoorMode.text = if (prefs.outdoorMode) "☀️ 야외 100% ON" else "☀️ 야외 · 햇빛"
+            btnCallMode.text = if (prefs.callTranslationMode) "☎ 전화 통역 ON" else "☎ 전화 통역"
+            btnOfflinePack.text = if (rt.offlinePackVisible) "📴 오프라인 팩 닫기" else if (rt.offlinePackBusy) "📴 오프라인 팩 받는 중…" else "📴 오프라인 문장 팩"
+            tvV15Note.text = buildString {
+                if (prefs.quietMode) append("조용한 곳 모드 ON — 무음 · 이어폰 전용 · TTS OFF · 슬립 9초 · ")
+                if (prefs.outdoorMode) append("야외 100% · 슬립 30초 · ")
+                if (prefs.dataSaverOn) append("데이터 절약 ON — 글자 우선·발화 15초 상한 · ")
+                if (prefs.archiveOn) append("대화 기록함 ${rt.archiveCount}건 · ")
+                if (rt.dataSaverNote.isNotBlank()) append(rt.dataSaverNote).append(" · ")
+                append("오프라인 팩 ").append(if (rt.hasOfflinePack(rt.prefs.targetLang)) "준비됨" else "없음")
+            }
+        }
         // v1.2 P1-04: 통역 중·보여주기 카드 동안 화면 꺼짐 방지
         if (rt.sessionActive || partnerDialog?.isShowing == true) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1305,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         container.addView(autoChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
-        container.addView(textView("상대가 어느 언어로 말해도 감지해 한국어로 번역합니다. 방향은 턴으로만 정하고, 14개 지원 언어 밖이면 원문만 보여 줍니다.", 12.5f, R.color.dim).apply { setPadding(0, dp(6), 0, dp(4)) })
+        container.addView(textView("상대가 어느 언어로 말해도 감지해 한국어로 번역합니다. 방향은 턴으로만 정하고, 18개 지원 언어 밖이어도 한국어 번역은 그대로 보여 드립니다.", 12.5f, R.color.dim).apply { setPadding(0, dp(6), 0, dp(4)) })
         var row: LinearLayout? = null
         codes.forEachIndexed { i, code ->
             if (i % 2 == 0) {
@@ -1338,7 +1452,199 @@ class MainActivity : AppCompatActivity() {
             if (i % 2 == 0) lp.marginEnd = dp(4) else lp.marginStart = dp(4)
             row?.addView(b, lp)
         }
+        // v1.5-LANG-NL-MY-01 / TTS-LOCALE-02: 지역 변이(선택) — 영국 영어 · 중남미 스페인어 · 브라질 포르투갈어
+        val variants = Prefs.VARIANT_TARGET_LANGS
+        if (variants.isNotEmpty()) {
+            container.addView(textView("지역 변이 (선택) — TTS 억양·표현을 현지에 맞춥니다", 12.5f, R.color.dim).apply { setPadding(0, dp(10), 0, dp(4)) })
+            var vrow: LinearLayout? = null
+            variants.forEachIndexed { i, code ->
+                if (i % 2 == 0) {
+                    vrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    container.addView(vrow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+                }
+                val b = Button(this).apply {
+                    text = "${UiPolicy.langChipText(code)} ${UiPolicy.langLabel(code)}\nTTS ${LangRegistry.ttsLocale(code)}"
+                    isAllCaps = false
+                    stateListAnimator = null
+                    textSize = 13.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 2
+                    minimumHeight = 0
+                    minHeight = dp(56)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    styleChip(this, !TranslatorRuntime.prefs.autoLangMode && code == current)
+                    setOnClickListener {
+                        TranslatorRuntime.prefs.autoLangMode = false
+                        TranslatorRuntime.prefs.targetLang = code
+                        TranslatorRuntime.onTargetLangChanged()
+                        dialog.dismiss()
+                        refreshUi()
+                    }
+                }
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                if (i % 2 == 0) lp.marginEnd = dp(4) else lp.marginStart = dp(4)
+                vrow?.addView(b, lp)
+            }
+        }
         dialog.show()
+    }
+
+    // ── v1.5-OFFLINE-CARDS-01: 오프라인 필수 문장 팩 보여주기 ─────
+
+    private fun showOfflinePackDialog() {
+        val rt = TranslatorRuntime
+        val phrases = rt.offlinePackPhrases
+        if (phrases.isEmpty()) {
+            Toast.makeText(this, "오프라인 팩이 아직 없어요 — [📴 오프라인 문장 팩]을 눌러 온라인일 때 한 번 받으세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val lang = rt.offlinePackLang.ifBlank { rt.prefs.targetLang }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        list.addView(textView("${UiPolicy.langLabel(lang)} · ${phrases.size}문장 · API 0회 · 저장된 문장", 13f, R.color.dim))
+        val dialogRef = arrayOfNulls<AlertDialog>(1)
+        phrases.forEachIndexed { i, p ->
+            val b = Button(this).apply {
+                text = "${p.category} · ${p.ko}\n→ ${p.text}" + (if (p.pronunciation.isNotBlank()) "\n🔊 ${p.pronunciation}" else "")
+                isAllCaps = false
+                stateListAnimator = null
+                textSize = 14f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                minHeight = dp(56)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(col(R.color.surface_2))
+                    setStroke(dp(1), col(R.color.primary_dark))
+                }
+                setTextColor(col(R.color.text))
+                setOnClickListener {
+                    TranslatorRuntime.sendOfflinePhrase(i)
+                    dialogRef[0]?.dismiss()
+                    refreshUi()
+                }
+            }
+            list.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("📴 오프라인 필수 문장 팩").setView(ScrollView(this).apply { addView(list) }).setNegativeButton("닫기", null).create()
+        dialogRef[0] = dialog
+        dialog.show()
+    }
+
+    // ── v1.5-EMERGENCY-CARD-01: 세계 응급번호 원탭 다이얼 + 의료 카드 180° ──
+
+    private fun dialNumber(number: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(EmergencyCardPolicy.dialUri(number))))
+        } catch (e: Exception) {
+            Toast.makeText(this, "전화 앱을 열지 못했습니다", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showEmergencyCard() {
+        val rt = TranslatorRuntime
+        val lang = if (rt.prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else rt.prefs.targetLang
+        val numbers = EmergencyCardPolicy.forLang(lang)
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        container.addView(textView("${numbers.nameKo} (${numbers.code}) · 현지어 ${UiPolicy.langLabel(lang)}", 14f, R.color.primary, bold = true))
+        val dialRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        numbers.dials().take(4).forEachIndexed { i, (label, num) ->
+            val b = Button(this).apply {
+                text = "$label\n$num"
+                isAllCaps = false
+                stateListAnimator = null
+                textSize = 13.5f
+                maxLines = 2
+                minHeight = dp(52)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(col(R.color.primary))
+                }
+                setTextColor(col(R.color.on_primary))
+                setOnClickListener { dialNumber(num) }
+            }
+            dialRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i == 0) 0 else dp(4) })
+        }
+        container.addView(dialRow)
+        container.addView(textView(EmergencyCardPolicy.SAFETY_NOTE, 12f, R.color.dim).apply { setPadding(0, dp(4), 0, dp(6)) })
+
+        // 의료 카드 — 로컬 · 오프라인 · 180° 회전 보여주기
+        val card = rt.medicalCard()
+        val cardView = textView(if (card.isEmpty) "저장된 의료 카드가 없어요 — [수정]에서 알레르기·복용약·보험을 적어 두세요" else EmergencyCardPolicy.medicalCardText(card), 15f, R.color.text, bold = true).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setLineSpacing(0f, 1.25f)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(col(R.color.surface_2))
+                setStroke(dp(1), col(R.color.primary_dark))
+            }
+        }
+        container.addView(textView(EmergencyCardPolicy.MEDICAL_TITLE, 14f, R.color.primary, bold = true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        container.addView(cardView)
+        var rotated = false
+        val cardRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        val btnRotate = Button(this).apply {
+            text = "🔄 180° 회전"
+            isAllCaps = false
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(col(R.color.surface_2)); setStroke(dp(1), col(R.color.primary_dark)) }
+            setTextColor(col(R.color.primary))
+            setOnClickListener {
+                rotated = !rotated
+                cardView.rotation = if (rotated) 180f else 0f
+                text = if (rotated) "🔄 원래대로" else "🔄 180° 회전"
+            }
+        }
+        val btnEdit = Button(this).apply {
+            text = "✏️ 의료 카드 수정"
+            isAllCaps = false
+            textSize = 13.5f
+            minHeight = dp(48)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(col(R.color.surface_2)); setStroke(dp(1), col(R.color.primary_dark)) }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { showMedicalCardEdit() }
+        }
+        cardRow.addView(btnRotate, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        cardRow.addView(btnEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        container.addView(cardRow)
+        container.addView(textView(EmergencyCardPolicy.MEDICAL_WARNING + "\n" + EmergencyCardPolicy.NO_CALL_PERMISSION_NOTE, 12f, R.color.dim).apply { setPadding(0, dp(4), 0, 0) })
+        AlertDialog.Builder(this).setTitle("🚨 " + EmergencyCardPolicy.TITLE).setView(ScrollView(this).apply { addView(container) }).setNegativeButton("닫기", null).show()
+    }
+
+    private fun showMedicalCardEdit() {
+        val card = TranslatorRuntime.medicalCard()
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        fun field(hint: String, value: String): EditText = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            textSize = 14.5f
+            setSingleLine(true)
+        }
+        val etBlood = field("혈액형 (예: A+)", card.bloodType)
+        val etAllergy = field("알레르기 (예: 페니실린)", card.allergies)
+        val etMeds = field("복용 중인 약", card.medications)
+        val etCond = field("기저질환 (예: 천식)", card.conditions)
+        val etIns = field("보험 (회사·번호)", card.insurance)
+        val etContact = field("비상 연락처", card.emergencyContact)
+        for (e in listOf(etBlood, etAllergy, etMeds, etCond, etIns, etContact)) container.addView(e)
+        AlertDialog.Builder(this)
+            .setTitle("✏️ 의료 카드 수정")
+            .setView(ScrollView(this).apply { addView(container) })
+            .setPositiveButton("저장") { _, _ ->
+                TranslatorRuntime.saveMedicalCard(
+                    MedicalCard(
+                        bloodType = etBlood.text?.toString().orEmpty(),
+                        allergies = etAllergy.text?.toString().orEmpty(),
+                        medications = etMeds.text?.toString().orEmpty(),
+                        conditions = etCond.text?.toString().orEmpty(),
+                        insurance = etIns.text?.toString().orEmpty(),
+                        emergencyContact = etContact.text?.toString().orEmpty()
+                    )
+                )
+                refreshUi()
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun showSettingsPopup() {

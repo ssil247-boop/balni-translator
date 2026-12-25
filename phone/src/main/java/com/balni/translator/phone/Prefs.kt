@@ -58,17 +58,25 @@ class Prefs(context: Context) {
         const val DEFAULT_TTS_VOICE = "default"
         /** v1.4 #18: 자동 언어 감지 모드 — 기본 OFF(수동 언어 선택 유지) */
         const val DEFAULT_AUTO_LANG_MODE = false
+        /** v1.5: 명시적 전화 통역 모드 — 기본 OFF(v1.4처럼 통화 중 차단 유지) */
+        const val DEFAULT_CALL_TRANSLATION_MODE = false
+        /** v1.5: 데이터 절약 (로밍·미터드) — 기본 OFF */
+        const val DEFAULT_DATA_SAVER = false
+        /** v1.5: 대화 기록함(6개월 보관) — 기본 OFF(옵트인) */
+        const val DEFAULT_ARCHIVE_ON = false
+        const val DEFAULT_ARCHIVE_RETENTION_DAYS = 90
+        /** v1.5: 야외·햇빛 프리셋 — 기본 OFF(eco 0.5 유지) */
+        const val DEFAULT_OUTDOOR_MODE = false
+        /** v1.5: 조용한 곳 모드 — 기본 OFF */
+        const val DEFAULT_QUIET_MODE = false
 
-        /** v1.1 지원 여행 언어 — 번체(zh-tw)를 간체(zh)와 분리한다. 미지원 언어를 en 으로 몰래 바꾸지 않는다 */
-        val SUPPORTED_TARGET_LANGS = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi")
+        /** v1.5: 지원 18개 언어 — [LangRegistry] 단일 표에서 파생 (nl·ms·yue·ar 추가) */
+        val SUPPORTED_TARGET_LANGS: List<String> = com.balni.translator.shared.lang.LangRegistry.SUPPORTED_CODES
 
-        fun normalizeTargetLang(code: String?): String {
-            val raw = code?.trim()?.lowercase()?.replace('_', '-').orEmpty()
-            if (raw.isEmpty()) return DEFAULT_TARGET_LANG
-            if (raw == "zh-tw" || raw == "zh-hant" || raw == "zh-hk" || raw == "zh-mo" || raw.startsWith("zh-tw-") || raw.startsWith("zh-hant")) return "zh-tw"
-            val c = raw.substringBefore('-')
-            return if (c in SUPPORTED_TARGET_LANGS) c else DEFAULT_TARGET_LANG
-        }
+        /** v1.5: 지역 변이(선택) — en-GB · es-419 · pt-BR */
+        val VARIANT_TARGET_LANGS: List<String> = com.balni.translator.shared.lang.LangRegistry.VARIANT_CODES
+
+        fun normalizeTargetLang(code: String?): String = com.balni.translator.shared.lang.LangRegistry.normalize(code)
 
         fun normalizeFontSizeKey(key: String?): String = when (key) {
             "auto", "small", "medium", "large" -> key!!
@@ -254,6 +262,85 @@ class Prefs(context: Context) {
     var rescueCacheJson: String
         get() = sp.getString("rescue_cache_json", "") ?: ""
         set(value) { sp.edit().putString("rescue_cache_json", value).apply() }
+
+    // ── v1.5 설정 ─────────────────────────────────────────────────
+
+    /** v1.5-CALL-MODE-01: 전화 통역 모드 — 사용자가 직접 켠 세션만, 통화 끝나면 자동 OFF */
+    var callTranslationMode: Boolean
+        get() = sp.getBoolean("call_translation_mode", DEFAULT_CALL_TRANSLATION_MODE)
+        set(value) { sp.edit().putBoolean("call_translation_mode", value).apply() }
+
+    /** v1.5-DATA-SAVER-01: 데이터 절약 — 글자 우선 전송·25초→15초 상한·WAV 재전송 금지 */
+    var dataSaverOn: Boolean
+        get() = sp.getBoolean("data_saver_on", DEFAULT_DATA_SAVER)
+        set(value) { sp.edit().putBoolean("data_saver_on", value).apply() }
+
+    /** v1.5-HISTORY-ARCHIVE-01: 대화 기록함(날짜별 영구 보관) — 기본 OFF(옵트인) */
+    var archiveOn: Boolean
+        get() = sp.getBoolean("archive_on", DEFAULT_ARCHIVE_ON)
+        set(value) { sp.edit().putBoolean("archive_on", value).apply() }
+
+    var archiveRetentionDays: Int
+        get() = com.balni.translator.shared.session.ConversationArchivePolicy.normalizeRetention(sp.getInt("archive_retention_days", DEFAULT_ARCHIVE_RETENTION_DAYS))
+        set(value) { sp.edit().putInt("archive_retention_days", com.balni.translator.shared.session.ConversationArchivePolicy.normalizeRetention(value)).apply() }
+
+    /** v1.5-EMERGENCY-CARD-01: 알레르기·복용약·보험 카드(로컬 전용) */
+    var medicalCardJson: String
+        get() = sp.getString("medical_card_json", "") ?: ""
+        set(value) { sp.edit().putString("medical_card_json", value).apply() }
+
+    /** v1.5-PROFILE-PACK-01: 연락처·주소·기관 프로필 팩(여러 개) */
+    var profilePackJson: String
+        get() = sp.getString("profile_pack_json", "[]") ?: "[]"
+        set(value) { sp.edit().putString("profile_pack_json", value).apply() }
+
+    var activeProfileId: String
+        get() = sp.getString("active_profile_id", "") ?: ""
+        set(value) { sp.edit().putString("active_profile_id", value).apply() }
+
+    /** v1.5-OFFLINE-CARDS-01: 오프라인 필수 문장 팩 캐시(언어별) */
+    var offlinePackCacheJson: String
+        get() = sp.getString("offline_pack_cache_json", "") ?: ""
+        set(value) { sp.edit().putString("offline_pack_cache_json", value).apply() }
+
+    /** v1.5-BRIGHT-OUTDOOR-01: 야외·햇빛 프리셋(밝기 1.0 · 슬립 30초) */
+    var outdoorMode: Boolean
+        get() = sp.getBoolean("outdoor_mode", DEFAULT_OUTDOOR_MODE)
+        set(value) { sp.edit().putBoolean("outdoor_mode", value).apply() }
+
+    /** v1.5-QUIET-MODE-01: 조용한 곳 모드(원탭) — 켰을 때 이전 TTS/이어폰/eco 값을 보관한다 */
+    var quietMode: Boolean
+        get() = sp.getBoolean("quiet_mode", DEFAULT_QUIET_MODE)
+        set(value) { sp.edit().putBoolean("quiet_mode", value).apply() }
+
+    var quietPrevTtsOn: Boolean
+        get() = sp.getBoolean("quiet_prev_tts_on", DEFAULT_TTS_ON)
+        set(value) { sp.edit().putBoolean("quiet_prev_tts_on", value).apply() }
+
+    var quietPrevEarbudOnly: Boolean
+        get() = sp.getBoolean("quiet_prev_earbud_only", DEFAULT_EARBUD_ONLY)
+        set(value) { sp.edit().putBoolean("quiet_prev_earbud_only", value).apply() }
+
+    var quietPrevEcoOn: Boolean
+        get() = sp.getBoolean("quiet_prev_eco_on", DEFAULT_ECO_MODE)
+        set(value) { sp.edit().putBoolean("quiet_prev_eco_on", value).apply() }
+
+    /**
+     * v1.5-TRIP-WIPE-01: 여행 전 · 국경 통과 **일괄 비우기** — 기기에 남은 대화·메모·카드 저장값을 모두 지운다.
+     * 설정(언어·모델·API 키)은 유지한다. 지운 항목 수를 돌려준다.
+     */
+    fun wipeAllForTrip(): Int {
+        val keys = listOf(
+            "last_original", "last_korean", "last_pron", "last_badge", "last_engine", "last_at", "last_direction",
+            "session_json", "session_summary_json", "favorite_phrases_json", "rescue_cache_json",
+            "prep_note", "prep_note_persist", "offline_pack_cache_json", "medical_card_json",
+            "profile_pack_json", "active_profile_id"
+        )
+        val e = sp.edit()
+        for (k in keys) e.remove(k)
+        e.apply()
+        return keys.size
+    }
 
     /** v1.2: 마지막 번역 방향 — ML Kit ‘내 말’(발음 빈 값)도 재시작 복원 시 방향을 바로 안다 */
     var lastDirection: String

@@ -1,5 +1,7 @@
 package com.balni.translator.shared.text
 
+import java.util.Locale
+
 import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asList
 import com.balni.translator.shared.num
@@ -227,7 +229,7 @@ data class PronunciationGuide(
                 }
             }
             while (out.isNotEmpty() && out.last().isSpace) out.removeAt(out.size - 1)
-            return PronunciationGuide(lang.lowercase(), out)
+            return PronunciationGuide(lang.lowercase(Locale.ROOT), out)
         }
 
         fun decode(wire: String?): PronunciationGuide? {
@@ -248,7 +250,7 @@ data class PronunciationGuide(
                 if (list.size >= MAX_SYLLABLES) break
             }
             if (list.isEmpty()) return null
-            return PronunciationGuide(lang.lowercase(), list)
+            return PronunciationGuide(lang.lowercase(Locale.ROOT), list)
         }
     }
 }

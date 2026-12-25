@@ -26,6 +26,25 @@ object SessionLogExporter {
     const val VTT_EXT = "vtt"
     const val CSV_EXT = "csv"
 
+    /** 이 값 이상이면 세션 상대시간이 아니라 epoch ms 로 본다(1일 = 86,400,000ms) */
+    const val EPOCH_THRESHOLD_MS = 86_400_000L
+
+    /**
+     * v1.5-LOG-TIME-01: epoch ms 타임코드가 그대로 들어오면(예: v1.4 `appendSessionLog` 버그) 첫 기록 시작을
+     * 세션 시작(0)으로 삼아 상대시간으로 바꿔 준다. 이미 상대시간이면 그대로 둔다.
+     */
+    fun relativize(entries: List<SessionLogEntry>): List<SessionLogEntry> {
+        if (entries.isEmpty()) return entries
+        val minStart = entries.minOf { if (it.startMs > 0L) it.startMs else Long.MAX_VALUE }
+        if (minStart == Long.MAX_VALUE || minStart < EPOCH_THRESHOLD_MS) return entries
+        return entries.map {
+            it.copy(
+                startMs = (it.startMs - minStart).coerceAtLeast(0L),
+                endMs = (it.endMs - minStart).coerceAtLeast(0L)
+            )
+        }
+    }
+
     private fun pad(n: Long, w: Int = 2): String = n.toString().padStart(w, '0')
 
     /** `HH:MM:SS,mmm` (SRT) 또는 `HH:MM:SS.mmm` (VTT) */
@@ -56,7 +75,7 @@ object SessionLogExporter {
     /** SubRip (.srt) — 순번 · 타임코드 · 원문/번역 2줄 */
     fun srt(entries: List<SessionLogEntry>): String {
         val sb = StringBuilder()
-        entries.forEachIndexed { i, e ->
+        relativize(entries).forEachIndexed { i, e ->
             sb.append(i + 1).append('\n')
             sb.append(timecode(e.startMs, vtt = false)).append(" --> ").append(timecode(endOf(e), vtt = false)).append('\n')
             val t = cueText(e)
@@ -69,7 +88,7 @@ object SessionLogExporter {
     /** WebVTT (.vtt) */
     fun vtt(entries: List<SessionLogEntry>): String {
         val sb = StringBuilder("WEBVTT\n\n")
-        entries.forEachIndexed { i, e ->
+        relativize(entries).forEachIndexed { i, e ->
             sb.append(i + 1).append('\n')
             sb.append(timecode(e.startMs, vtt = true)).append(" --> ").append(timecode(endOf(e), vtt = true)).append('\n')
             val t = cueText(e)
@@ -88,7 +107,7 @@ object SessionLogExporter {
     fun csv(entries: List<SessionLogEntry>): String {
         val sb = StringBuilder()
         sb.append("index,start,end,speaker,direction,target_lang,source,translated,pronunciation,engine\n")
-        entries.forEachIndexed { i, e ->
+        relativize(entries).forEachIndexed { i, e ->
             val idx = if (e.index > 0) e.index else i + 1
             sb.append(idx).append(',')
             sb.append(csvCell(timecode(e.startMs))).append(',')
@@ -104,7 +123,7 @@ object SessionLogExporter {
         return sb.toString()
     }
 
-    fun format(entries: List<SessionLogEntry>, ext: String): String = when (ext.lowercase()) {
+    fun format(entries: List<SessionLogEntry>, ext: String): String = when (ext.lowercase(Locale.ROOT)) {
         VTT_EXT -> vtt(entries)
         CSV_EXT -> csv(entries)
         else -> srt(entries)
@@ -112,6 +131,6 @@ object SessionLogExporter {
 
     fun fileName(nowMs: Long, ext: String): String {
         // 로컬 시각 없이 epoch 기반 — 파일명 충돌 방지
-        return String.format(Locale.US, "balni-translator-session-%d.%s", nowMs, ext.lowercase())
+        return String.format(Locale.US, "balni-translator-session-%d.%s", nowMs, ext.lowercase(Locale.ROOT))
     }
 }

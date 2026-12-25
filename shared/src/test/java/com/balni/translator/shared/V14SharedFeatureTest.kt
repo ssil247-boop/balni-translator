@@ -207,7 +207,7 @@ class V14SharedFeatureTest {
                 assertTrue("$lang#$i 한글 발음", p.pronunciation.isNotBlank())
             }
         }
-        assertTrue("14개 언어", RescuePhrasePolicy.builtinLangs().size >= 14)
+        assertTrue("18개 언어", RescuePhrasePolicy.builtinLangs().size >= 18)
         // 내장에 없는 언어는 캐시에서
         assertNull(RescuePhrasePolicy.lookup("sv", emptyMap()))
         val sv = RescueSet("sv", RescuePhrasePolicy.KO_SOURCES.map { com.balni.translator.shared.rescue.RescuePhrase(it, "text-$it", "발음") })
@@ -372,8 +372,8 @@ class V14SharedFeatureTest {
 
     // ── ⑳ 상대 안내 카드 ──────────────────────────────────────────────
 
-    @Test fun `⑳ 상대 안내 카드 - 14개 언어 정적 문구 · 기록 ON-OFF 분기 · 미지원은 영어`() {
-        assertEquals(14, PartnerNotice.LANGS.size)
+    @Test fun `⑳ 상대 안내 카드 - 18개 언어 정적 문구 · 기록 ON-OFF 분기 · 미지원은 영어`() {
+        assertEquals(18, PartnerNotice.LANGS.size)
         for (lang in Prefs.SUPPORTED) {
             val normal = PartnerNotice.text(lang, sessionLogOn = false)
             val logged = PartnerNotice.text(lang, sessionLogOn = true)
@@ -386,7 +386,7 @@ class V14SharedFeatureTest {
     }
 
     private object Prefs {
-        val SUPPORTED = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi")
+        val SUPPORTED = listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi", "nl", "ms", "yue", "ar")
     }
 
     // ── ㉑ 무음 자동 일시정지 ───────────────────────────────────────────

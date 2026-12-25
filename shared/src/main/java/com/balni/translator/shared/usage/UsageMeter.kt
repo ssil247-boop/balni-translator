@@ -93,8 +93,16 @@ object UsageMeter {
     /** PT 기준 날짜의 달 키(yyyy-MM) */
     fun pacificMonthKey(dayKey: String): String = dayKey.take(7)
 
-    /** v1.2 무료 사용 안내 (60대 평문) */
-    fun resetNote(): String = "무료 사용은 오후 4~5시에 다시 채워져요."
+    /** v1.5-RESET-LOCAL-01: 기기 현재 시간대 기준으로 무료 한도 초기화 시각을 안내한다(고정 KST 문구 제거) */
+    fun resetNote(nowMs: Long = 0L, tz: TimeZone = TimeZone.getDefault()): String {
+        if (nowMs <= 0L) return "무료 사용은 오후 4~5시에 다시 채워져요."
+        val remain = msUntilPacificMidnight(nowMs)
+        val resetAt = nowMs + remain
+        val fmt = SimpleDateFormat("a h:mm", Locale.KOREA).apply { timeZone = tz }
+        val resetText = fmt.format(Date(resetAt)).replace("AM", "오전").replace("PM", "오후")
+        val span = fmt.format(Date(resetAt - 60 * 60_000L)).replace("AM", "오전").replace("PM", "오후")
+        return "무료 사용은 이 기기 시간으로 약 $span~$resetText 에 다시 채워져요."
+    }
 }
 
 /** 하루 사용량 추적기 — 메모리(또는 SharedPreferences 스냅샷)로 날짜별 횟수·토큰만 센다 */
@@ -184,9 +192,9 @@ class UsageTracker(initial: DailyUsage = DailyUsage()) {
     /** 80% 경고 줄 — 경고 전이면 빈 문자열 */
     fun warningText(nowMs: Long, modelId: String?): String = when {
         isExhausted(nowMs, modelId) ->
-            "오늘 무료 한도(${limit(modelId)}회)를 다 썼어요 — 오프라인 번역(ML Kit)으로 진행합니다. ${UsageMeter.resetNote()}"
+            "오늘 무료 한도(${limit(modelId)}회)를 다 썼어요 — 오프라인 번역(ML Kit)으로 진행합니다. ${UsageMeter.resetNote(nowMs)}"
         shouldWarn(nowMs, modelId) ->
-            "무료 한도의 ${percent(nowMs, modelId)}% 를 썼어요 — 남은 ${remaining(nowMs, modelId)}회. ${UsageMeter.resetNote()}"
+            "무료 한도의 ${percent(nowMs, modelId)}% 를 썼어요 — 남은 ${remaining(nowMs, modelId)}회. ${UsageMeter.resetNote(nowMs)}"
         else -> ""
     }
 }

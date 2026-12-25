@@ -31,6 +31,12 @@ object EcoModePolicy {
     const val BRIGHTNESS_ECO = 0.5f
     const val BRIGHTNESS_SLEEP = 0.02f
 
+    /** v1.5-BRIGHT-OUTDOOR-01: 야외/햇빛 프리셋 — eco 0.5 와 별도로 밝기 1.0 · 슬립 30초 */
+    const val BRIGHTNESS_OUTDOOR = 1.0f
+    const val SLEEP_AFTER_OUTDOOR_MS = 30_000L
+    const val OUTDOOR_NAME = "야외 · 햇빛 모드"
+    const val OUTDOOR_NOTE = "밝기 100% · 슬립 30초 · eco 0.5 위의 별도 프리셋 (야간 DIM 과도 분리)"
+
     const val ECO_PADDING = 20f
     const val ECO_SLEEPING_LINE = "화면 절전 — 말하거나 1탭하면 다시 켜집니다"
 
@@ -38,6 +44,7 @@ object EcoModePolicy {
 
     /**
      * 지금 잠들어도 되는가 — 자막·답장·안내·잠금(TTS/통역 대기)·종료 안내 중에는 잠들지 않는다.
+     * v1.5: [outdoor] 프리셋이면 슬립 기준 30초(밝기 1.0 유지 시간이 길다).
      */
     fun canSleep(
         ecoOn: Boolean,
@@ -46,12 +53,16 @@ object EcoModePolicy {
         hasReply: Boolean,
         hasNotice: Boolean,
         locked: Boolean,
-        closing: Boolean
+        closing: Boolean,
+        outdoor: Boolean = false
     ): Boolean {
-        if (!ecoOn) return false
+        if (!ecoOn && !outdoor) return false
         if (hasSubtitle || hasReply || hasNotice || locked || closing) return false
-        return idleMs >= SLEEP_AFTER_MS
+        return idleMs >= sleepAfterMs(outdoor)
     }
+
+    /** v1.5: 슬립 기준 — 야외 프리셋은 30초, 기본은 9초 */
+    fun sleepAfterMs(outdoor: Boolean = false): Long = if (outdoor) SLEEP_AFTER_OUTDOOR_MS else SLEEP_AFTER_MS
 
     /** 20분 연속 사용 — 20분마다 한 번씩만 배지 */
     fun shouldShowRest(continuousMs: Long, alreadyShownCount: Int): Boolean {
@@ -61,9 +72,11 @@ object EcoModePolicy {
 
     fun restCountDue(continuousMs: Long): Int = (continuousMs / REST_INTERVAL_MS).toInt()
 
-    /** 현재 밝기 — 저전력(≤15%)이 가장 우선, 그 다음 이 모드(잠들면 최저), 아니면 기본(-1) */
-    fun screenBrightness(ecoOn: Boolean, sleeping: Boolean, lowBattery: Boolean): Float = when {
+    /** 현재 밝기 — 저전력(≤15%)이 가장 우선, 그 다음 야외 프리셋(잠들면 최저), 이 모드(잠들면 최저), 아니면 기본(-1) */
+    fun screenBrightness(ecoOn: Boolean, sleeping: Boolean, lowBattery: Boolean, outdoor: Boolean = false): Float = when {
         lowBattery -> BRIGHTNESS_LOW_BATTERY
+        outdoor && sleeping -> BRIGHTNESS_SLEEP
+        outdoor -> BRIGHTNESS_OUTDOOR
         ecoOn && sleeping -> BRIGHTNESS_SLEEP
         ecoOn -> BRIGHTNESS_ECO
         else -> -1f

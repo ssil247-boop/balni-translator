@@ -46,9 +46,10 @@ class GeminiClient(
         val fromCache: Boolean = false
     )
 
-    fun call(request: TranslationRequest, nowMs: Long = System.currentTimeMillis()): CallResult {
+    fun call(request: TranslationRequest, nowMs: Long = System.currentTimeMillis(), maxAttempts: Int = BackoffPolicy.MAX_ATTEMPTS): CallResult {
         val key = apiKey.trim()
         if (key.isBlank()) return CallResult(null, FallbackPolicy.KIND_NO_KEY, "API 키가 없습니다")
+        val attempts = maxAttempts.coerceIn(1, BackoffPolicy.MAX_ATTEMPTS)
 
         idempotency.get(request.requestId, nowMs)?.let { cached ->
             return CallResult(cached.copy(elapsedMs = 0L), fromCache = true)
@@ -69,7 +70,7 @@ class GeminiClient(
         var lastKind: String? = null
         var lastMessage = ""
         var lastCode = 0
-        while (attempt < BackoffPolicy.MAX_ATTEMPTS) {
+        while (attempt < attempts) {
             val started = System.currentTimeMillis()
             try {
                 val (code, responseText) = post(url, body, headers)
@@ -118,6 +119,7 @@ class GeminiClient(
                 lastMessage = e.message ?: "요청 실패"
             }
             Log.w(TAG, "Gemini 시도 ${attempt + 1} 실패: $lastKind (HTTP $lastCode)")
+            if (attempt + 1 >= attempts) break
             if (!BackoffPolicy.shouldRetry(attempt, lastCode)) break
             try {
                 Thread.sleep(BackoffPolicy.delayMs(attempt))

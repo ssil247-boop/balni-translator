@@ -1,5 +1,7 @@
 package com.balni.translator.shared.text
 
+import com.balni.translator.shared.lang.LangRegistry
+
 /**
  * v1.4 #5 — 현지어 TTS(상대에게 현지어로 들려주기) + 목소리·속도.
  *
@@ -39,42 +41,10 @@ object TtsVoice {
         else -> 1.0f
     }
 
-    /** 대상 언어 → TTS 로케일 태그 (`en-US`, `ja-JP`, …) */
-    fun localeTag(targetLang: String): String = when (targetLang.lowercase()) {
-        "en" -> "en-US"
-        "ja" -> "ja-JP"
-        "zh" -> "zh-CN"
-        "zh-tw" -> "zh-TW"
-        "th" -> "th-TH"
-        "vi" -> "vi-VN"
-        "id" -> "id-ID"
-        "fr" -> "fr-FR"
-        "de" -> "de-DE"
-        "es" -> "es-ES"
-        "it" -> "it-IT"
-        "pt" -> "pt-PT"
-        "ru" -> "ru-RU"
-        "hi" -> "hi-IN"
-        else -> "en-US"
-    }
+    /** 대상 언어 → TTS 로케일 태그 (`en-US`, `ja-JP`, `nl-NL`, `ms-MY`, `yue-HK`, `ar-SA`, …) — v1.5: LangRegistry 파생 */
+    fun localeTag(targetLang: String): String = LangRegistry.ttsLocale(targetLang)
 
-    fun localeName(targetLang: String): String = when (targetLang.lowercase()) {
-        "en" -> "영어"
-        "ja" -> "일본어"
-        "zh" -> "중국어(간체)"
-        "zh-tw" -> "중국어(번체·대만)"
-        "th" -> "태국어"
-        "vi" -> "베트남어"
-        "id" -> "인도네시아어"
-        "fr" -> "프랑스어"
-        "de" -> "독일어"
-        "es" -> "스페인어"
-        "it" -> "이탈리아어"
-        "pt" -> "포르투갈어"
-        "ru" -> "러시아어"
-        "hi" -> "힌디어"
-        else -> targetLang
-    }
+    fun localeName(targetLang: String): String = LangRegistry.ttsName(targetLang)
 
     /** 내 말일 때 TTS 로 읽을 문장 — 대상 언어 문장 우선(현지어 TTS), 없으면 한글 발음 */
     fun textForMine(targetText: String, pronunciationHangul: String): String =

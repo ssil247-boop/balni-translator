@@ -48,7 +48,19 @@ import com.balni.translator.shared.text.TextCut
 import com.balni.translator.shared.text.TtsVoice
 import com.balni.translator.shared.engine.AutoLangDetect
 import com.balni.translator.shared.audio.ListenRangePolicy
+import com.balni.translator.shared.audio.DataSaverPolicy
+import com.balni.translator.shared.emergency.EmergencyCardPolicy
+import com.balni.translator.shared.emergency.MedicalCard
 import com.balni.translator.shared.hud.EcoModePolicy
+import com.balni.translator.shared.hud.QuietModePolicy
+import com.balni.translator.shared.lang.LangRegistry
+import com.balni.translator.shared.offline.OfflinePack
+import com.balni.translator.shared.offline.OfflinePhrase
+import com.balni.translator.shared.offline.OfflinePhrasePack
+import com.balni.translator.shared.session.ArchiveEntry
+import com.balni.translator.shared.session.ConversationArchivePolicy
+import com.balni.translator.shared.session.TripWipePolicy
+import com.balni.translator.shared.turn.CallTranslationPolicy
 import com.balni.translator.shared.turn.IdlePausePolicy
 import com.balni.translator.shared.turn.EchoGuard
 import com.balni.translator.shared.turn.SilenceClearPolicy
@@ -218,6 +230,33 @@ object TranslatorRuntime {
         private set
     private const val MAX_BUBBLES = 20
 
+    // ── v1.5 상태 ─────────────────────────────────────────────────
+
+    /** v1.5-OFFLINE-CARDS-01: 오프라인 필수 문장 팩(언어별 캐시 · API 0회 재생) */
+    @Volatile var offlinePackPhrases: List<OfflinePhrase> = emptyList()
+        private set
+    @Volatile var offlinePackVisible: Boolean = false
+        private set
+    @Volatile var offlinePackBusy: Boolean = false
+        private set
+    @Volatile var offlinePackLang: String = ""
+        private set
+
+    /** v1.5-DATA-SAVER-01: 이번 발화 전송량 표시 */
+    @Volatile var dataSaverNote: String = ""
+        private set
+
+    /** v1.5-LOG-TIME-01: 세션 시작 epoch ms — 기록 타임코드를 상대시간으로 저장 */
+    @Volatile var sessionLogOriginMs: Long = 0L
+        private set
+
+    /** v1.5-HISTORY-ARCHIVE-01: 기록함 건수(설정 표시용) */
+    @Volatile var archiveCount: Int = 0
+        private set
+
+    /** v1.5-CALL-MODE-01: 통화 중 전화 통역 모드가 실제로 쓰였는지 — 통화 끝나면 자동 OFF */
+    private var callModeSawCall: Boolean = false
+
     private var retainedStrip: KeyStrip = KeyStrip()
     private var pendingPages: List<SubtitleMessage> = emptyList()
     private var pageIndex: Int = 0
@@ -372,6 +411,7 @@ object TranslatorRuntime {
     private val idleCheckRunnable = object : Runnable {
         override fun run() {
             try { checkIdlePause() } catch (_: Exception) {}
+            try { checkCallModeAutoOff() } catch (_: Exception) {}
             main.postDelayed(this, 5_000L)
         }
     }
@@ -407,6 +447,8 @@ object TranslatorRuntime {
                 lastResultAt = prefs.lastAt
             }
             initialized = true
+            // v1.5: 보존 기간이 지난 기록함 파일 자동 정리 + 건수 갱신
+            try { archiveCleanupExpired() } catch (_: Exception) {}
             main.postDelayed(silenceCheckRunnable, 5_000L)
             main.postDelayed(idleCheckRunnable, 5_000L)
         }
@@ -505,6 +547,15 @@ object TranslatorRuntime {
         lastActivityAtMs = System.currentTimeMillis()
         prepNote = if (prefs.prepNotePersist) prefs.prepNote else ""
         partnerNoticePending = prefs.partnerNoticeOn
+        // v1.5: 기록 타임코드 기준 시각 · 오프라인 팩 · 전화 통역 모드(명시적으로 켯 세션만) · 기록함 정리
+        sessionLogOriginMs = lastActivityAtMs
+        offlinePackVisible = false
+        offlinePackPhrases = emptyList()
+        offlinePackLang = ""
+        dataSaverNote = ""
+        callModeSawCall = false
+        echoGuard.setCallTranslationMode(prefs.callTranslationMode, lastActivityAtMs)
+        try { archiveCleanupExpired() } catch (_: Exception) {}
         scheduleRestTimer()
         turnMachine.handle(TurnEvent.START)
         TranslatorService.startSession(appContext)
@@ -540,6 +591,13 @@ object TranslatorRuntime {
         rescueLang = ""
         idlePaused = false
         partnerNoticePending = false
+        // v1.5: 세션 종료 시 전화 통역 모드·오프라인 팩 표시도 함께 끔(다음 통화는 다시 명시적으로)
+        echoGuard.setCallTranslationMode(false, System.currentTimeMillis())
+        prefs.callTranslationMode = false
+        callModeSawCall = false
+        offlinePackVisible = false
+        offlinePackPhrases = emptyList()
+        offlinePackLang = ""
         updateGlassesMicRequest()
         glassesLink?.broadcast(TranslatorCodec.encodeClear())
         sendStatus()
@@ -703,7 +761,9 @@ object TranslatorRuntime {
             contextTurns = context,
             nowMs = now,
             autoLang = prefs.autoLangMode,
-            prepNote = prepNote
+            autoDetectedLang = autoDetectedLang,
+            prepNote = effectivePrepNote(),
+            offlinePackReady = hasOfflinePack(activeTargetLang())
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
     }
 
@@ -731,7 +791,9 @@ object TranslatorRuntime {
             contextTurns = context,
             nowMs = now,
             autoLang = prefs.autoLangMode,
-            prepNote = prepNote
+            autoDetectedLang = autoDetectedLang,
+            prepNote = effectivePrepNote(),
+            offlinePackReady = hasOfflinePack(activeTargetLang())
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
     }
 
@@ -758,7 +820,8 @@ object TranslatorRuntime {
         touchActivity()
         notice = outcome.notice
         val isMine = r.direction == Direction.KO_TO_TARGET
-        var lang = prefs.targetLang
+        // v1.5-AUTO-DETECT-02: 내 말도 자동 감지 모드에서는 감지된 언어로 번역·TTS
+        var lang = if (prefs.autoLangMode && autoDetectedLang.isNotBlank()) autoDetectedLang else prefs.targetLang
         // v1.4 #18: 자동 언어 감지 모드 — 상대 턴 응답의 detected_lang·confidence 로 지원 언어면 그 언어로
         if (prefs.autoLangMode && !isMine) {
             val fromText = pendingUtteranceMs == 0L
@@ -768,13 +831,14 @@ object TranslatorRuntime {
                     lang = d.targetLang
                 }
                 is AutoLangDetect.Decision.Unsupported -> {
-                    notice = d.notice
-                    // 지원 밖 언어 — 원문만 보여 준다(번역·답장 제안 없음)
-                    r = r.copy(translationKo = "", replySuggestions = emptyList(), followUps = emptyList())
+                    // v1.5: 지원 밖이라도 Gemini 한국어 번역은 버리지 않는다 — 원문과 함께 그대로 표시(답장 제안만 비움)
+                    notice = if (r.translationKo.isNotBlank()) AutoLangDetect.unsupportedNoticeKeptTranslation(d.detected) else d.notice
+                    r = r.copy(replySuggestions = emptyList(), followUps = emptyList())
                 }
                 is AutoLangDetect.Decision.Keep -> { /* 직전 언어 유지 */ }
             }
         }
+        dataSaverNote = if (prefs.dataSaverOn) outcome.notice else ""
         pickFeedbackGen++
         lastResult = r
         lastResultAt = now
@@ -938,13 +1002,13 @@ object TranslatorRuntime {
         urgent: Boolean,
         now: Long
     ): List<SubtitleMessage> {
-        val lang = prefs.targetLang
+        val lang = activeTargetLang()
         val isMine = r.direction == Direction.KO_TO_TARGET
         // v1.3 ⑧: 안경 글자 크기설정(자동/작게 24px·4줄/보통 30px·3줄/크게 36px·2줄)
         val fontKey = prefs.fontSizeKey
         val sizeForWrap = Prefs.wrapFontPx(fontKey, urgent)
         val lineCount = Prefs.linesForFontKey(fontKey)
-        val pagesLines = TextCut.paginate(mainRaw, 448f, sizeForWrap, lineCount)
+        val pagesLines = TextCut.paginate(mainRaw, 448f, sizeForWrap, lineCount, "th")
         // v1.4 #13: 발음 강약·억양 안내 — 설정 ON · 내 말 · 가이드 있을 때 첫 페이지에 싣는다(추가 API 호출 0)
         val guide = r.pronunciationGuide
         val guideWire = if (isMine && prefs.pronGuideOn && guide != null && guide.hasMarkers) {
@@ -955,7 +1019,7 @@ object TranslatorRuntime {
                 id = "${r.requestId}-p${idx + 1}",
                 mode = if (isMine) HudMode.MY_PRON else HudMode.OTHER_KO,
                 main = lines.joinToString("\n"),
-                original = if (idx == 0) TextCut.safeTruncate(r.targetText, 90) else "",
+                original = if (idx == 0) TextCut.safeTruncate(r.targetText, 120) else "",
                 pronunciation = r.pronunciationHangul,
                 badge = badge,
                 fontSize = fontKey,
@@ -969,7 +1033,9 @@ object TranslatorRuntime {
                 page = idx + 1,
                 pages = pagesLines.size,
                 sentAtMillis = now,
-                pronGuide = if (idx == 0) guideWire else ""
+                pronGuide = if (idx == 0) guideWire else "",
+                langName = if (idx == 0) LangRegistry.ttsName(lang) else "",
+                koSource = if (idx == 0 && isMine) r.translationKo else ""
             )
         }
     }
@@ -988,24 +1054,48 @@ object TranslatorRuntime {
     }
 
     private fun appendSessionLog(r: TranslationResult, isMine: Boolean, lang: String, now: Long) {
-        if (!prefs.sessionLogOn) return
-        synchronized(logEntries) {
-            val start = if (lastRequestAtMs > 0L) lastRequestAtMs else (now - r.elapsedMs).coerceAtLeast(0L)
-            logEntries.add(
-                SessionLogEntry(
-                    index = logEntries.size + 1,
-                    startMs = start,
-                    endMs = maxOf(now, start + 500L),
-                    speaker = if (isMine) "me" else "other",
-                    direction = r.direction.key,
-                    targetLang = lang,
-                    sourceText = if (isMine) r.translationKo else r.targetText,
-                    translatedText = if (isMine) r.targetText else r.translationKo,
-                    pronunciation = r.pronunciationHangul,
-                    engine = r.engine
+        val origin = if (sessionLogOriginMs > 0L) sessionLogOriginMs else now
+        // v1.5-LOG-TIME-01: epoch ms → 세션 시작 기준 상대시간(00:00:00,000)
+        if (prefs.sessionLogOn) {
+            synchronized(logEntries) {
+                val absStart = if (lastRequestAtMs > 0L) lastRequestAtMs else (now - r.elapsedMs).coerceAtLeast(0L)
+                val relStart = (absStart - origin).coerceAtLeast(0L)
+                val relEnd = maxOf(now - origin, relStart + 500L)
+                logEntries.add(
+                    SessionLogEntry(
+                        index = logEntries.size + 1,
+                        startMs = relStart,
+                        endMs = relEnd,
+                        speaker = if (isMine) "me" else "other",
+                        direction = r.direction.key,
+                        targetLang = lang,
+                        sourceText = if (isMine) r.translationKo else r.targetText,
+                        translatedText = if (isMine) r.targetText else r.translationKo,
+                        pronunciation = r.pronunciationHangul,
+                        engine = r.engine
+                    )
                 )
-            )
-            while (logEntries.size > MAX_LOG_ENTRIES) logEntries.removeAt(0)
+                while (logEntries.size > MAX_LOG_ENTRIES) logEntries.removeAt(0)
+            }
+        }
+        // v1.5-HISTORY-ARCHIVE-01: 옵트인 대화 기록함 — 날짜별 파일(filesDir/archive/yyyy-MM-dd.json)에 영구 보관
+        if (prefs.archiveOn) {
+            try {
+                HistoryArchiveStore.append(
+                    appContext,
+                    ArchiveEntry(
+                        tsMs = now,
+                        speaker = if (isMine) "me" else "other",
+                        direction = r.direction.key,
+                        targetLang = LangRegistry.baseCode(lang),
+                        source = if (isMine) r.translationKo else r.targetText,
+                        translated = if (isMine) r.targetText else r.translationKo,
+                        pronunciation = r.pronunciationHangul,
+                        engine = r.engine
+                    )
+                )
+                archiveCount = HistoryArchiveStore.count(appContext)
+            } catch (_: Exception) {}
         }
     }
 
@@ -1166,7 +1256,9 @@ object TranslatorRuntime {
             contextTurns = context,
             nowMs = now,
             autoLang = prefs.autoLangMode,
-            prepNote = prepNote
+            autoDetectedLang = autoDetectedLang,
+            prepNote = effectivePrepNote(),
+            offlinePackReady = hasOfflinePack(activeTargetLang())
         ) { outcome ->
             main.post {
                 pendingRequest = false
@@ -1626,7 +1718,9 @@ object TranslatorRuntime {
             contextTurns = context,
             nowMs = now,
             autoLang = prefs.autoLangMode,
-            prepNote = prepNote
+            autoDetectedLang = autoDetectedLang,
+            prepNote = effectivePrepNote(),
+            offlinePackReady = hasOfflinePack(activeTargetLang())
         ) { outcome -> main.post { handleCustomReplyOutcome(outcome) } }
         sendStatus(); notifyListeners()
     }
@@ -1645,7 +1739,9 @@ object TranslatorRuntime {
             contextTurns = context,
             nowMs = now,
             autoLang = prefs.autoLangMode,
-            prepNote = prepNote
+            autoDetectedLang = autoDetectedLang,
+            prepNote = effectivePrepNote(),
+            offlinePackReady = hasOfflinePack(activeTargetLang())
         ) { outcome -> main.post { handleCustomReplyOutcome(outcome) } }
         sendStatus(); notifyListeners()
     }
@@ -2070,7 +2166,10 @@ object TranslatorRuntime {
             earbudTts = prefs.ttsOn && TranslatorService.earbudReady,
             eco = prefs.ecoMode,
             rest = restBadgeFlip,
-            idlePaused = idlePaused
+            idlePaused = idlePaused,
+            outdoor = prefs.outdoorMode,
+            bubble = true,
+            quiet = prefs.quietMode
         )
     }
 
@@ -2141,5 +2240,282 @@ object TranslatorRuntime {
         val r = lastResult ?: return
         val text = if (r.direction == Direction.KO_TO_TARGET) r.pronunciationHangul.ifBlank { r.targetText } else r.translationKo
         if (text.isNotBlank()) TranslatorService.speak(appContext, text, rate = 0.75f)
+    }
+
+    // ── v1.5-PROFILE-PACK-01: 활성 프로필 문맥 ──────────────────────────
+
+    private fun activeProfileCard(): com.balni.translator.shared.engine.ProfileEntry? {
+        val id = prefs.activeProfileId
+        if (id.isBlank()) return null
+        val list = com.balni.translator.shared.engine.ProfilePackPolicy.decode(prefs.profilePackJson)
+        return list.firstOrNull { it.id == id }
+    }
+
+    /** 준비 메모 + 활성 프로필 카드 한 줄 — 요청 문맥에만 쓴다 */
+    private fun effectivePrepNote(): String {
+        val line = com.balni.translator.shared.engine.ProfilePackPolicy.contextLine(activeProfileCard())
+        if (line.isBlank()) return prepNote
+        return (prepNote.trim() + " " + line).trim().take(PrepNotes.MAX_CHARS)
+    }
+
+    fun profiles(): List<com.balni.translator.shared.engine.ProfileEntry> =
+        com.balni.translator.shared.engine.ProfilePackPolicy.decode(prefs.profilePackJson)
+
+    fun addProfile(entry: com.balni.translator.shared.engine.ProfileEntry) {
+        val next = com.balni.translator.shared.engine.ProfilePackPolicy.add(profiles(), entry, System.currentTimeMillis())
+        prefs.profilePackJson = com.balni.translator.shared.engine.ProfilePackPolicy.encode(next)
+        notifyListeners()
+    }
+
+    fun removeProfile(id: String) {
+        prefs.profilePackJson = com.balni.translator.shared.engine.ProfilePackPolicy.encode(com.balni.translator.shared.engine.ProfilePackPolicy.remove(profiles(), id))
+        if (prefs.activeProfileId == id) prefs.activeProfileId = ""
+        notifyListeners()
+    }
+
+    fun setActiveProfile(id: String) {
+        prefs.activeProfileId = if (prefs.activeProfileId == id) "" else id
+        notifyListeners()
+    }
+
+    // ── v1.5-OFFLINE-CARDS-01: 오프라인 필수 문장 팩 ────────────────────
+
+    private fun offlinePackCache(): Map<String, OfflinePack> = OfflinePhrasePack.decodeCache(prefs.offlinePackCacheJson)
+
+    private fun offlineKey(lang: String): String = LangRegistry.baseCode(lang)
+
+    fun hasOfflinePack(lang: String = activeTargetLang()): Boolean =
+        offlinePackCache()[offlineKey(lang)]?.isComplete == true
+
+    fun cachedOfflinePack(lang: String = activeTargetLang()): OfflinePack? = offlinePackCache()[offlineKey(lang)]
+
+    fun closeOfflinePack() {
+        if (offlinePackVisible) { offlinePackVisible = false; notifyListeners() }
+    }
+
+    /** 설정 버튼 `이 나라 오프라인 팩 받기` — 캐시 있으면 바로 열고, 없으면 Gemini 텍스트 1콜 */
+    fun requestOfflinePack() {
+        val lang = offlineKey(activeTargetLang())
+        val cache = offlinePackCache()
+        cache[lang]?.takeIf { it.isComplete }?.let { pack ->
+            offlinePackLang = lang
+            offlinePackPhrases = pack.phrases
+            offlinePackVisible = true
+            notice = ""
+            notifyListeners(); return
+        }
+        if (offlinePackBusy) return
+        val apiKey = prefs.geminiApiKey
+        if (apiKey.isBlank()) {
+            notice = "API 키를 입력하면 오프라인 필수 문장 팩을 한 번만 받아 둘게요"
+            notifyListeners(); return
+        }
+        if (!repository.isOnline()) {
+            notice = "인터넷이 없어 오프라인 팩을 받지 못했어요 — 온라인일 때 한 번만 받으면 계속 수 있어요"
+            notifyListeners(); return
+        }
+        offlinePackBusy = true
+        notice = "오프라인 필수 문장 팩을 받는 중이에요…"
+        notifyListeners()
+        val model = prefs.modelId
+        Thread {
+            val call = runCatching {
+                GeminiClient(apiKey, model, idempotency).callRaw(OfflinePhrasePack.buildBody(lang, model), readTimeoutMs = 15_000)
+            }.getOrElse { e ->
+                GeminiClient.RawResult(false, errorKind = FallbackPolicy.KIND_SERVER, message = e.message ?: "요청 실패")
+            }
+            main.post {
+                offlinePackBusy = false
+                val now = System.currentTimeMillis()
+                val set = if (call.ok) OfflinePhrasePack.parseResponse(call.text, lang, now) else null
+                if (set != null) {
+                    val merged = cache + (lang to set)
+                    prefs.offlinePackCacheJson = OfflinePhrasePack.encodeCache(merged)
+                    offlinePackLang = lang
+                    offlinePackPhrases = set.phrases
+                    offlinePackVisible = true
+                    notice = "오프라인 필수 문장 ${set.phrases.size}개를 받아 뒀어요 — 통신 없이도 바로 보여 줄 수 있어요"
+                    usageTracker.record(now, model, UsageMeter.estimateInputTokens(0.0, 0, 0), UsageMeter.estimateOutputTokens(set.phrases.joinToString("") { it.text }))
+                    prefs.saveUsage(usageTracker.usage)
+                } else {
+                    notice = if (call.ok) "오프라인 팩을 해석하지 못했어요 — 잠시 뒤 다시 시도해 주세요"
+                    else "오프라인 팩을 받지 못했어요 (${call.message.ifBlank { "네트워크 오류" }})"
+                }
+                notifyListeners()
+            }
+        }.start()
+    }
+
+    /** 오프라인 필수 문장 1탭 전송 — API 0회 · 180° 보여주기·HUD 경로 재사용 */
+    fun sendOfflinePhrase(index: Int) {
+        val phrase = offlinePackPhrases.getOrNull(index) ?: return
+        if (!sessionActive) startSession()
+        if (pendingRequest) return
+        val now = System.currentTimeMillis()
+        val lang = offlinePackLang.ifBlank { offlineKey(activeTargetLang()) }
+        val r = TranslationResult(
+            requestId = "offline-$now-$index",
+            direction = Direction.KO_TO_TARGET,
+            translationKo = phrase.ko,
+            targetText = phrase.text,
+            pronunciationHangul = phrase.pronunciation,
+            confidence = 1.0,
+            model = prefs.modelId,
+            engine = TranslationResult.ENGINE_GEMINI
+        )
+        cancelLockTimeout(); cancelDisplayDone(); cancelAutoContinue()
+        clearPendingRepliesOnGlasses()
+        echoGuard.releaseReadingLock(now)
+        deliverMineStored(
+            r,
+            "오프라인 필수 문장 · ${UiPolicy.langLabel(lang)}",
+            now,
+            "오프라인 필수 문장을 보여 드려요 — 소리내어 읽어 보세요"
+        )
+    }
+
+    // ── v1.5-CALL-MODE-01: 전화 통역 모드(명시적 옵트인) ───────────────
+
+    fun setCallTranslationMode(on: Boolean) {
+        val now = System.currentTimeMillis()
+        prefs.callTranslationMode = on
+        echoGuard.setCallTranslationMode(on, now)
+        callModeSawCall = false
+        notice = if (on) CallTranslationPolicy.NOTICE else ""
+        updateGlassesMicRequest()
+        sendStatus()
+        notifyListeners()
+    }
+
+    /** 통화가 끝났으면(통화 중에 켜 둔 경우) 자동으로 끈다 */
+    private fun checkCallModeAutoOff() {
+        if (echoGuard.callActive) {
+            if (prefs.callTranslationMode) callModeSawCall = true
+            return
+        }
+        if (prefs.callTranslationMode && (callModeSawCall || echoGuard.callTranslationMode)) {
+            prefs.callTranslationMode = false
+            echoGuard.setCallTranslationMode(false, System.currentTimeMillis())
+            callModeSawCall = false
+            notice = CallTranslationPolicy.ENDED_NOTICE
+            updateGlassesMicRequest()
+            sendStatus()
+            notifyListeners()
+        }
+    }
+
+    // ── v1.5-QUIET-MODE-01: 조용한 곳 모드(원탭) ──────────────────────
+
+    fun setQuietMode(on: Boolean) {
+        if (on == prefs.quietMode) return
+        if (on) {
+            prefs.quietPrevTtsOn = prefs.ttsOn
+            prefs.quietPrevEarbudOnly = prefs.earbudOnly
+            prefs.quietPrevEcoOn = prefs.ecoMode
+            val st = QuietModePolicy.applyOn()
+            prefs.ttsOn = st.ttsOn
+            prefs.earbudOnly = st.earbudOnly
+            prefs.ecoMode = st.ecoOn
+            prefs.quietMode = true
+            TranslatorService.instance?.stopServiceTts()
+            notice = QuietModePolicy.ON_NOTICE
+        } else {
+            val st = QuietModePolicy.applyOff(prefs.quietPrevTtsOn, prefs.quietPrevEarbudOnly, prefs.quietPrevEcoOn)
+            prefs.ttsOn = st.ttsOn
+            prefs.earbudOnly = st.earbudOnly
+            prefs.ecoMode = st.ecoOn
+            prefs.quietMode = false
+            notice = QuietModePolicy.OFF_NOTICE
+        }
+        onEcoSettingChanged()
+    }
+
+    // ── v1.5-DATA-SAVER-01 / BRIGHT-OUTDOOR-01 설정 변경 ───────────────
+
+    fun onDataSaverChanged() {
+        if (!prefs.dataSaverOn) dataSaverNote = ""
+        sendStatus()
+        notifyListeners()
+    }
+
+    fun onOutdoorChanged() {
+        sendStatus()
+        notifyListeners()
+    }
+
+    // ── v1.5-TRIP-WIPE-01: 여행 전 · 국경 통과 일괄 비우기 ────────────────
+
+    /** 기기에 남은 대화·메모·카드 저장값을 모두 지운다(설정·API 키는 유지) */
+    fun wipeAllForTrip() {
+        if (sessionActive) stopSession()
+        wipeRecentData()
+        clearSessionLog()
+        clearSessionSummary()
+        favorites = emptyList()
+        rescueVisible = false
+        rescuePhrases = emptyList()
+        rescueLang = ""
+        prepNote = ""
+        quickGist = null
+        followUps = emptyList()
+        historyBubbles = emptyList()
+        offlinePackVisible = false
+        offlinePackPhrases = emptyList()
+        offlinePackLang = ""
+        pendingPages = emptyList()
+        pageIndex = 0
+        lastSubtitle = null
+        try { HistoryArchiveStore.wipe(appContext) } catch (_: Exception) {}
+        archiveCount = 0
+        prefs.wipeAllForTrip()
+        glassesLink?.broadcast(TranslatorCodec.encodeClear())
+        notice = TripWipePolicy.DONE_MESSAGE
+        lastError = ""
+        sendStatus()
+        notifyListeners()
+    }
+
+    // ── v1.5-HISTORY-ARCHIVE-01: 대화 기록함 ───────────────────────────
+
+    fun archiveCleanupExpired() {
+        if (!prefs.archiveOn) { archiveCount = 0; return }
+        try {
+            HistoryArchiveStore.cleanupExpired(appContext, prefs.archiveRetentionDays)
+            archiveCount = HistoryArchiveStore.count(appContext)
+        } catch (_: Exception) {}
+    }
+
+    fun archiveEntries(query: String = "", dateKey: String = "", lang: String = ""): List<ArchiveEntry> {
+        return try { HistoryArchiveStore.search(appContext, query, dateKey, lang) } catch (_: Exception) { emptyList() }
+    }
+
+    fun refreshArchiveCount() {
+        archiveCount = try { HistoryArchiveStore.count(appContext) } catch (_: Exception) { 0 }
+        notifyListeners()
+    }
+
+    fun archiveWipeAll() {
+        try { HistoryArchiveStore.wipe(appContext) } catch (_: Exception) {}
+        archiveCount = 0
+        notice = "대화 기록함을 모두 비웠습니다"
+        notifyListeners()
+    }
+
+    fun archiveExportText(entries: List<ArchiveEntry>, ext: String): String =
+        ConversationArchivePolicy.export(entries, ext)
+
+    // ── v1.5-EMERGENCY-CARD-01: 의료 카드 ────────────────────────────────
+
+    fun medicalCard(): MedicalCard = EmergencyCardPolicy.decodeMedical(prefs.medicalCardJson)
+
+    fun saveMedicalCard(card: MedicalCard) {
+        prefs.medicalCardJson = EmergencyCardPolicy.encodeMedical(card)
+        notice = "응급 의료 카드를 저장했어요 — 이 휴대폰에만 남습니다"
+        notifyListeners()
+    }
+
+    fun clearMedicalCard() {
+        prefs.medicalCardJson = ""
+        notifyListeners()
     }
 }

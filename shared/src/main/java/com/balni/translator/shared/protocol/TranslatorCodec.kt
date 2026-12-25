@@ -47,6 +47,16 @@ object Protocol {
     const val REST = "rest"
     /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
     const val IDLE = "idle"
+    /** v1.5: 상대 언어 표시 이름(예: English · 영어) */
+    const val LANG_NAME = "lang"
+    /** v1.5: 내 말의 한국어 원문(말풍선 작은 줄) */
+    const val KO_SOURCE = "ko"
+    /** v1.5: 야외·햇빛 프리셋 ON (밝기 1.0 · 슬립 30초) */
+    const val OUTDOOR = "out"
+    /** v1.5: 화자별 아바타 + 말풍선 렌더러 ON (기본 ON) */
+    const val BUBBLE = "bub"
+    /** v1.5: 조용한 곳 모드 ON */
+    const val QUIET = "q"
 
     const val STATUS_TEXT = "text"
     const val CONNECTED = "conn"
@@ -147,7 +157,11 @@ data class SubtitleMessage(
     val pages: Int = 1,
     val sentAtMillis: Long = 0L,
     /** v1.4 #13: 발음 강약·억양 안내 — 없으면 ""(기존 표시) */
-    val pronGuide: String = ""
+    val pronGuide: String = "",
+    /** v1.5: 대상 언어 표시 이름 (상대방 · 영어 / 나 · 실시간 옆) */
+    val langName: String = "",
+    /** v1.5: 내 말의 한국어 원문 — 말풍선 작은 줄 */
+    val koSource: String = ""
 )
 
 /** 폰 → 안경: 상태 한 줄 + 하단 스트립 상태 */
@@ -173,7 +187,13 @@ data class StatusMessage(
     /** v1.4 #22: 20분 연속 사용 휴식 배지 1회 표시 */
     val rest: Boolean = false,
     /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
-    val idlePaused: Boolean = false
+    val idlePaused: Boolean = false,
+    /** v1.5: 야외 · 햇빛 프리셋(밝기 1.0 · 슬립 30초) */
+    val outdoor: Boolean = false,
+    /** v1.5: 화자별 아바타 + 꼬리 말풍선 렌더러 ON (기본 ON) */
+    val bubble: Boolean = true,
+    /** v1.5: 조용한 곳 모드 ON */
+    val quiet: Boolean = false
 )
 
 /**
@@ -272,6 +292,8 @@ object TranslatorCodec {
         sb.append(q(Protocol.PAGES)).append(':').append(m.pages).append(',')
         sb.append(q(Protocol.SENT_AT)).append(':').append(m.sentAtMillis)
         if (m.pronGuide.isNotBlank()) sb.append(',').append(q(Protocol.PRON_GUIDE)).append(':').append(q(m.pronGuide))
+        if (m.langName.isNotBlank()) sb.append(',').append(q(Protocol.LANG_NAME)).append(':').append(q(m.langName))
+        if (m.koSource.isNotBlank()) sb.append(',').append(q(Protocol.KO_SOURCE)).append(':').append(q(m.koSource))
         sb.append('}')
         return sb.toString()
     }
@@ -299,7 +321,9 @@ object TranslatorCodec {
             page = map.num(Protocol.PAGE).toInt().takeIf { it >= 1 } ?: 1,
             pages = map.num(Protocol.PAGES).toInt().takeIf { it >= 1 } ?: 1,
             sentAtMillis = map.num(Protocol.SENT_AT).toLong(),
-            pronGuide = map.str(Protocol.PRON_GUIDE)
+            pronGuide = map.str(Protocol.PRON_GUIDE),
+            langName = map.str(Protocol.LANG_NAME),
+            koSource = map.str(Protocol.KO_SOURCE)
         )
     }
 
@@ -321,7 +345,10 @@ object TranslatorCodec {
         sb.append(q(Protocol.EARBUD_TTS)).append(':').append(s.earbudTts).append(',')
         sb.append(q(Protocol.ECO)).append(':').append(s.eco).append(',')
         sb.append(q(Protocol.REST)).append(':').append(s.rest).append(',')
-        sb.append(q(Protocol.IDLE)).append(':').append(s.idlePaused)
+        sb.append(q(Protocol.IDLE)).append(':').append(s.idlePaused).append(',')
+        sb.append(q(Protocol.OUTDOOR)).append(':').append(s.outdoor).append(',')
+        sb.append(q(Protocol.BUBBLE)).append(':').append(s.bubble).append(',')
+        sb.append(q(Protocol.QUIET)).append(':').append(s.quiet)
         sb.append('}')
         return sb.toString()
     }
@@ -344,7 +371,10 @@ object TranslatorCodec {
             earbudTts = map.bool(Protocol.EARBUD_TTS),
             eco = map.bool(Protocol.ECO),
             rest = map.bool(Protocol.REST),
-            idlePaused = map.bool(Protocol.IDLE)
+            idlePaused = map.bool(Protocol.IDLE),
+            outdoor = map.bool(Protocol.OUTDOOR),
+            bubble = if (map.containsKey(Protocol.BUBBLE)) map.bool(Protocol.BUBBLE) else true,
+            quiet = map.bool(Protocol.QUIET)
         )
     }
 

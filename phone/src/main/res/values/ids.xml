@@ -89,6 +89,43 @@
     <item name="btnDonate" type="id" />
     <item name="btnDonateLink" type="id" />
     <item name="tvDonateLink" type="id" />
+    <!-- v1.5 -->
+    <item name="btnQuietMode" type="id" />
+    <item name="btnOutdoorMode" type="id" />
+    <item name="btnCallMode" type="id" />
+    <item name="btnEmergency" type="id" />
+    <item name="btnOfflinePack" type="id" />
+    <item name="tvV15Note" type="id" />
+    <item name="swCallTranslation" type="id" />
+    <item name="swDataSaver" type="id" />
+    <item name="swArchive" type="id" />
+    <item name="swOutdoor" type="id" />
+    <item name="swQuiet" type="id" />
+    <item name="archiveChip30" type="id" />
+    <item name="archiveChip90" type="id" />
+    <item name="archiveChip180" type="id" />
+    <item name="archiveChipForever" type="id" />
+    <item name="btnOfflinePackSetting" type="id" />
+    <item name="btnTripWipe" type="id" />
+    <item name="etArchiveSearch" type="id" />
+    <item name="btnArchiveSearch" type="id" />
+    <item name="tvArchiveResult" type="id" />
+    <item name="btnArchiveCsv" type="id" />
+    <item name="btnArchiveWipe" type="id" />
+    <item name="etMedicalBlood" type="id" />
+    <item name="etMedicalAllergy" type="id" />
+    <item name="etMedicalMeds" type="id" />
+    <item name="etMedicalCond" type="id" />
+    <item name="etMedicalIns" type="id" />
+    <item name="etMedicalContact" type="id" />
+    <item name="btnSaveMedical" type="id" />
+    <item name="etProfileLabel" type="id" />
+    <item name="etProfileName" type="id" />
+    <item name="etProfileAddr" type="id" />
+    <item name="etProfileNote" type="id" />
+    <item name="btnAddProfile" type="id" />
+    <item name="profileList" type="id" />
+    <item name="tvProfileSummary" type="id" />
     <!-- v1.4 -->
     <item name="btnRescue" type="id" />
     <item name="rescueBox" type="id" />

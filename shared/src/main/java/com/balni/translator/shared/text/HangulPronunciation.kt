@@ -87,7 +87,32 @@ object HangulPronunciation {
         // 한국어
         "도와", "응급", "병원", "의사", "경찰", "구급", "알레르기", "위급", "분실", "여권", "약국", "약을", "긴급",
         "쓰러", "흉통", "가슴 통증", "호흡곤란", "숨을 못", "출산", "양수", "진통", "경련", "출혈",
-        "아기 열", "발열", "고열", "실신", "의식", "화재", "불이야", "조난", "도둑", "강도"
+        "아기 열", "발열", "고열", "실신", "의식", "화재", "불이야", "조난", "도둑", "강도",
+        // v1.5-EMERGENCY-CARD-01: 현지어 원문 응급 키워드 (번역 전 원문에서 바로 잡는다)
+        // 일본어
+        "病院", "助けて", "救急", "救急車", "警察", "薬局", "倒れ", "息ができない", "息苦しい", "出血",
+        // 중국어(간체·번체)
+        "医院", "醫院", "救命", "救护车", "救護車", "警察", "药店", "藥局", "昏倒", "呼吸困难", "呼吸困難", "流血", "急救",
+        // 태국어
+        "โรงพยาบาล", "ช่วยด้วย", "รถพยาบาล", "ตำรวจ", "ร้านขายยา", "หมดสติ", "หายใจไม่ออก", "เลือดออก",
+        // 베트남어
+        "bệnh viện", "cứu", "cấp cứu", "cảnh sát", "nhà thuốc", "ngất", "khó thở", "chảy máu",
+        // 프랑스어
+        "hôpital", "secours", "ambulance", "police", "urgences", "pharmacie", "évanoui", "respirer", "saignement",
+        // 스페인어
+        "hospital", "socorro", "ambulancia", "policía", "urgencias", "farmacia", "desmayo", "sangrado", "dolor",
+        // 이탈리아어·포르투갈어
+        "ospedale", "aiuto", "ambulanza", "pronto soccorso", "farmácia", "socorro", "sangue",
+        // 독일어
+        "krankenhaus", "notarzt", "polizei", "apotheke", "ohnmacht", "starke blutung",
+        // 네덜란드어
+        "ziekenhuis", "ambulance", "politie", "apotheek", "flauwgevallen", "bloedverlies",
+        // 말레이어
+        "kecemasan", "ambulans", "polisi", "farmasi", "pengsan", "sesak nafas", "pendarahan",
+        // 아랍어
+        "مستشفى", "ساعدني", "إسعاف", "شرطة", "صيدلية", "أغمي", "أتنفس", "ألم شديد",
+        // 러시아어·힌디어
+        "больница", "скорая", "помогите", "аптека", "кровь", "अस्पताल", "मदद", "खून", "दवा"
     )
 
     private val PRICE_PATTERN = Regex(
@@ -96,7 +121,7 @@ object HangulPronunciation {
 
     /** 응급 키워드가 있는가 — 단순 금액은 여기 포함하지 않는다(v1.1 분리) */
     fun isEmergency(text: String): Boolean {
-        val t = text.lowercase()
+        val t = text.lowercase(java.util.Locale.ROOT)
         return EMERGENCY_KEYWORDS.any { t.contains(it) }
     }
 

@@ -53,48 +53,14 @@ object UiPolicy {
     val QUICK_LANGS: List<String> = listOf("en", "ja", "zh")
     val LANG_CHIPS: List<String> = Prefs.SUPPORTED_TARGET_LANGS
 
-    fun langLabel(code: String): String = when (code.lowercase()) {
-        "en" -> "영어"
-        "ja" -> "일본어"
-        "zh" -> "중국어(간체)"
-        "zh-tw" -> "중국어(번체·대만)"
-        "th" -> "태국어"
-        "vi" -> "베트남어"
-        "id" -> "인도네시아어"
-        "fr" -> "프랑스어"
-        "de" -> "독일어"
-        "es" -> "스페인어"
-        "it" -> "이탈리아어"
-        "pt" -> "포르투갈어"
-        "ru" -> "러시아어"
-        "hi" -> "힌디어"
-        else -> code
-    }
+    /** v1.5: [LangRegistry] 단일 표에서 파생 — 18개 언어 + 3개 변이 */
+    fun langLabel(code: String): String = com.balni.translator.shared.lang.LangRegistry.label(code)
 
     fun langPairText(targetLang: String): String = "한국어 ↔ ${langLabel(targetLang)}"
 
-    fun langChipText(targetLang: String): String = when (targetLang.lowercase()) {
-        "en" -> "한↔영"
-        "ja" -> "한↔일"
-        "zh" -> "한↔중"
-        "zh-tw" -> "한↔번체"
-        "th" -> "한↔태"
-        "vi" -> "한↔베"
-        "id" -> "한↔인"
-        "fr" -> "한↔프"
-        "de" -> "한↔독"
-        "es" -> "한↔스"
-        "it" -> "한↔이"
-        "pt" -> "한↔포"
-        "ru" -> "한↔러"
-        "hi" -> "한↔힌"
-        else -> "한↔영"
-    }
+    fun langChipText(targetLang: String): String = com.balni.translator.shared.lang.LangRegistry.chip(targetLang)
 
-    fun langCodeUpper(targetLang: String): String = when (targetLang.lowercase()) {
-        "zh-tw" -> "ZH-TW"
-        else -> targetLang.uppercase().take(2)
-    }
+    fun langCodeUpper(targetLang: String): String = com.balni.translator.shared.lang.LangRegistry.iso(targetLang)
 
     /** 상대 말 번역 뱃지 — `[EN → KO] 상대 말` */
     fun otherBadge(targetLang: String): String = "[${langCodeUpper(targetLang)} → KO] 상대 말"

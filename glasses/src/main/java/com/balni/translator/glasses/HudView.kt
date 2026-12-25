@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.GestureDetector
@@ -54,6 +56,12 @@ class HudView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val bgPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+    // v1.5-AVATAR-BUBBLE-01: 꼬리 말풍선 둥근 테두리 · 삼각 꼬리 · 라인 사람 아이콘
+    private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val tailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val avatarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val tailPath = Path()
+    private val avatarRect = RectF()
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         // v1.2 P0-04: DOWN 을 소비해야 ViewGroup 이 UP/MOVE 를 뷰로 전달한다
@@ -107,7 +115,8 @@ class HudView @JvmOverloads constructor(
             toneLabel = state.status?.tone.orEmpty(),
             autoContinue = state.status?.autoContinue == true,
             earbudTts = state.status?.earbudTts == true,
-            ecoMode = state.ecoModeForHud()
+            ecoMode = state.ecoModeForHud(),
+            avatarBubble = state.avatarBubbleForHud()
         )
     }
 
@@ -131,6 +140,34 @@ class HudView @JvmOverloads constructor(
             paint.color = b.shade.argb
             if (!b.filled) paint.strokeWidth = b.strokeWidth
             canvas.drawRect(b.x, b.y, b.x + b.w, b.y + b.h, paint)
+        }
+        // v1.5-AVATAR-BUBBLE-01: 말풍선(둥근 사각형 테두리 + 삼각 꼬리) → 아바타(머리 원 + 어깨 호)
+        for (b in frame.bubbles) {
+            bubblePaint.color = b.shade.argb
+            bubblePaint.strokeWidth = b.strokeWidth
+            canvas.drawRoundRect(b.x, b.y, b.x + b.w, b.y + b.h, b.corner, b.corner, bubblePaint)
+            tailPaint.color = b.shade.argb
+            tailPath.reset()
+            if (b.tailSide == "right") {
+                val bx = b.x + b.w
+                tailPath.moveTo(bx - 0.5f, b.tailY - b.tailH / 2f)
+                tailPath.lineTo(bx + b.tailW, b.tailY)
+                tailPath.lineTo(bx - 0.5f, b.tailY + b.tailH / 2f)
+            } else {
+                val bx = b.x
+                tailPath.moveTo(bx + 0.5f, b.tailY - b.tailH / 2f)
+                tailPath.lineTo(bx - b.tailW, b.tailY)
+                tailPath.lineTo(bx + 0.5f, b.tailY + b.tailH / 2f)
+            }
+            tailPath.close()
+            canvas.drawPath(tailPath, tailPaint)
+        }
+        for (a in frame.avatars) {
+            avatarPaint.color = a.shade.argb
+            avatarPaint.strokeWidth = a.strokeWidth
+            canvas.drawCircle(a.cx, a.cy - a.r * 0.26f, a.r * 0.32f, avatarPaint)
+            avatarRect.set(a.cx - a.r * 0.72f, a.cy + a.r * 0.42f - a.r * 0.62f, a.cx + a.r * 0.72f, a.cy + a.r * 0.42f + a.r * 0.62f)
+            canvas.drawArc(avatarRect, 196f, 148f, false, avatarPaint)
         }
         for (t in frame.texts) {
             val paint = paintFor(t.shade, t.bold)

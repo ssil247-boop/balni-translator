@@ -32,7 +32,7 @@ class PhonePolicyTest {
         assertFalse(Prefs.DEFAULT_AUTO_DETECT)
         assertEquals("other", Prefs.DEFAULT_TURN)
         assertEquals(
-            listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi"),
+            listOf("en", "ja", "zh", "zh-tw", "th", "vi", "id", "fr", "de", "es", "it", "pt", "ru", "hi", "nl", "ms", "yue", "ar"),
             Prefs.SUPPORTED_TARGET_LANGS
         )
         assertEquals("auto", Prefs.DEFAULT_TONE_MODE)

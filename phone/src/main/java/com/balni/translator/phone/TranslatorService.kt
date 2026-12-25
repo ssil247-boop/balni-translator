@@ -91,7 +91,8 @@ class TranslatorService : Service() {
         ) {
             val svc = instance ?: return
             val rt = TranslatorRuntime
-            if (!rt.prefs.ttsOn || rt.echoGuard.callActive || text.isBlank()) return
+            // v1.5-CALL-MODE-01: 통화 중에는 기본 차단 — 전화 통역 모드를 명시적으로 켠 세션만 허용
+            if (!rt.prefs.ttsOn || (rt.echoGuard.callActive && !rt.echoGuard.callTranslationMode) || text.isBlank()) return
             // v1.2: 이어폰 전용 — 블루투스 이어폰이 없으면 스피커로 내보내지 않는다
             val btOut = svc.hasBluetoothAudioOutput()
             earbudReady = btOut
@@ -300,6 +301,8 @@ class TranslatorService : Service() {
     private fun buildNotification(): Notification {
         val rt = TranslatorRuntime
         val text = if (rt.idlePaused) com.balni.translator.shared.turn.IdlePausePolicy.NOTIFICATION_PAUSED
+        else if (rt.prefs.quietMode) "🤫 조용한 곳 모드 · ${rt.prefs.micPath.label} · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
+        else if (rt.echoGuard.callActive && rt.echoGuard.callTranslationMode) "☎ 전화 통역 모드 · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
         else "● 통역 중 · ${rt.prefs.micPath.label} · ${UiPolicy.turnLabel(rt.turnMachine.turn)}"
         val pending = PendingIntent.getActivity(
             this, 0,
@@ -424,7 +427,8 @@ class TranslatorService : Service() {
             noiseMultiplier = range.noiseMultiplier,
             endSilenceMs = range.endSilenceMs,
             minSpeechMs = range.minSpeechMs,
-            maxUtteranceMs = range.maxUtteranceMs
+            // v1.5-DATA-SAVER-01: 데이터 절약 중에는 발화 상한을 15초로 줄인다
+            maxUtteranceMs = com.balni.translator.shared.audio.DataSaverPolicy.maxUtteranceMs(rt.prefs.dataSaverOn, range.maxUtteranceMs)
         )
         val buf = ByteArray(3200) // 100ms
         val drainBuf = ByteArray(3200)

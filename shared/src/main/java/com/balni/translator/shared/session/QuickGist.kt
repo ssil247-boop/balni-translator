@@ -1,5 +1,7 @@
 package com.balni.translator.shared.session
 
+import java.util.Locale
+
 import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asList
 import com.balni.translator.shared.asMap
@@ -95,7 +97,7 @@ Keep numbers, times, amounts exactly as spoken. Do not invent anything. Output O
         val root = runCatching { MiniJson.parseObject(responseJson) }.getOrNull() ?: return null
         val promptBlock = root["promptFeedback"].asMap()?.str("blockReason").orEmpty().trim()
         val first = root["candidates"].asList().firstOrNull().asMap()
-        val finish = first?.str("finishReason").orEmpty().trim().uppercase()
+        val finish = first?.str("finishReason").orEmpty().trim().uppercase(Locale.ROOT)
         if (promptBlock.isNotBlank() || finish in GeminiProtocol.BLOCKED_FINISH_REASONS) return null
         val text = GeminiProtocol.extractCandidateText(responseJson) ?: return null
         val cleaned = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()

@@ -1,5 +1,19 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.5 (2026-12-25) — versionCode 6
+
+### 대기 목록 전부 반영 (`"전부반영하는쪽"`) — 23건
+- **🗨 화자별 아바타 + 꼬리 말풍선 HUD (`AVATAR-BUBBLE-01`)**: 안경 단색 `#00FF66` HUD — 상대(오른쪽: `듣는 중`·`상대방 · 언어`·한국어 크게+원문 작게·`원문 · EN`), 나(왼쪽: `나 · 실시간`·외국어 크게+한글 발음+한국어 원문 작게·`원문 · KO`). 사람 라인 아이콘(머리+어깨)+둥근 말풍선+삼각 꼬리, 글자 자동 축소(28→24), 480×640·320×480 겹침 0px. `avatarBubble` 옵션(기본 ON, 구버전 폰은 기존 레이아웃).
+- **P0**: `LANG-REGISTRY-01` `LangRegistry` 단일 표(8곳 중복 제거+회귀 테스트) · `LANG-NL-MY-01` nl·ms·yue·ar 추가(18개+변이 en-GB/es-419/pt-BR) · `AUTO-DETECT-02` 지원 밖 감지에도 한국어 번역 보존·감지 언어로 내 말/TTS·프롬프트 충돌 수정·ISO 예시 확장 · `NET-VALIDATED-02` VALIDATED=false 캡티브 오판 제거(INTERNET 있으면 시도, 실패 시만 차단망·VPN 안내) · `OFFLINE-CARDS-01` 오프라인 필수 문장 10문장 팩(1콜 캐시·API 0회 재생·설정 버튼).
+- **P1**: `CALL-MODE-01` 명시적 전화 통역 모드(기본 차단 유지·통화 종료 자동 OFF) · `DATA-SAVER-01` 로밍·미터드 감지 + 온디바이스 STT 글자 우선·15초 상한·WAV 1회 시도·전송량 표시 · `LOG-TIME-01` SRT/VTT/CSV epoch ms → 세션 상대시간 · `HISTORY-ARCHIVE-01` 옵트인 6개월 기록함(날짜별 파일·검색·내보내기·보존 자동 정리) · `EMERGENCY-CARD-01` 40개국 응급번호 원탭 다이얼(ACTION_DIAL)+의료 카드 180°+현지어 응급 키워드 · `TTS-LOCALE-02` 세분 로케일+Locale.forLanguageTag 폴백 · `BRIGHT-OUTDOOR-01` 야외 밝기 1.0·슬립 30초 분리.
+- **P2**: `QUIET-MODE-01` 조용한 곳 원탭 · `THAI-WRAP-01` 공백 없는 문자 단어 경계 줄바꿈·금칙·charWeight · `RTL-01` 아랍어+히브리/페르시아 메타·문단 방향/오른쪽 정렬/격리문자 · `KEYINFO-INTL-01` dd/mm/yyyy·공백 천단위·R$ 오독 수정·각국 통화·현지 숫자/단위 · `RESET-LOCAL-01` 초기화 시각 기기 시간대 · `REPLY-WRAP-01` 답장 원문 2줄·HUD 원문 120자 · `SHARE-IN-01` ACTION_SEND(text/plain) 공유 글 바로 번역 · `ONDEVICE-NOTE-01` 온디바이스 지원 범위 표시 · `PROFILE-PACK-01` 프로필 팩(12건)+장기체류 프리셋 9종 · `TRIP-WIPE-01` 여행 전 일괄 비우기+보존 자동 정리 · `LOCALE-ROOT-01` 로캘 없는 대소문자 제거 · `HUD-GLYPH-QA-01` 글리프/폭 정책+실기기 QA 문서.
+- 신규 파일: `LangRegistry.kt`, `OfflinePhrasePack.kt`, `DataSaverPolicy.kt`, `EmergencyCardPolicy.kt`, `ConversationArchive.kt`, `ProfilePack.kt`, `TripWipePolicy.kt`, `CallTranslationPolicy.kt`, `QuietModePolicy.kt`, `RtlPolicy.kt`, `HudGlyphPolicy.kt`, `HistoryArchiveStore.kt`, `docs/hud-glyph-qa-v1.5.md`.
+
+### 검증
+- JVM 테스트 **262건(debug) / 524건(debug+release) 통과, 실패 0** — 신규 `V15SharedFeatureTest`·`V15PhoneAuditTest`·`V15GlassesTest` (+36), 기존 452건 계약 갱신 후 유지.
+- 480×640·320×480 HUD `HudOverlapChecker` 0건. 서명 `e1044484…7a8462` 유지. 새 권한 0 · 유료 API 0 · 키 하드코딩 0.
+- 실기기(adb 0대) 미확인 항목은 `docs/hud-glyph-qa-v1.5.md` 로 인계.
+
 ## v1.4 (2026-12-24) — versionCode 5
 
 ### 후보 13~22 반영 (+1~12 중 ④·⑤)

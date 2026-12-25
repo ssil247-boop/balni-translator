@@ -118,6 +118,30 @@ class SettingsActivity : AppCompatActivity() {
     private val ttsSpeedButtons = LinkedHashMap<String, Button>()
     private val ttsVoiceButtons = LinkedHashMap<String, Button>()
 
+    // v1.5: 전화 통역 · 데이터 절약 · 기록함 · 야외 · 조용한 곳 · 오프라인 팩 · 일괄 비우기 · 의료 카드 · 프로필 팩
+    private lateinit var swCallTranslation: Switch
+    private lateinit var swDataSaver: Switch
+    private lateinit var swArchive: Switch
+    private lateinit var swOutdoor: Switch
+    private lateinit var swQuiet: Switch
+    private val archiveButtons = LinkedHashMap<Int, Button>()
+    private lateinit var etArchiveSearch: EditText
+    private lateinit var tvArchiveResult: TextView
+    private lateinit var btnOfflinePackSetting: Button
+    private lateinit var etMedicalBlood: EditText
+    private lateinit var etMedicalAllergy: EditText
+    private lateinit var etMedicalMeds: EditText
+    private lateinit var etMedicalCond: EditText
+    private lateinit var etMedicalIns: EditText
+    private lateinit var etMedicalContact: EditText
+    private lateinit var etProfileLabel: EditText
+    private lateinit var etProfileName: EditText
+    private lateinit var etProfileAddr: EditText
+    private lateinit var etProfileNote: EditText
+    private lateinit var profileList: LinearLayout
+    private lateinit var tvProfileSummary: TextView
+    private var archiveQuery: String = ""
+
     // ── 🔑 API 입력 ─────────────────────────────────────────────────
     private lateinit var tvKeyMask: TextView
     private lateinit var etApiKey: EditText
@@ -677,7 +701,9 @@ class SettingsActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         swOnDeviceOnly = newSwitch(R.id.swOnDeviceOnly)
-        privacyCard.addView(switchRow(textView("인터넷 없이 폰 안에서만 번역", 15f, R.color.text), swOnDeviceOnly))
+        // v1.5-ONDEVICE-NOTE-01: 지원 범위를 토글 옆에 명시
+        privacyCard.addView(switchRow(textView("인터넷 없이 폰 안에서만 번역 (한↔영/일/중(간체)만 지원)", 15f, R.color.text), swOnDeviceOnly))
+        privacyCard.addView(note("이 토글을 켜면 Gemini 를 부르지 않고 기기 안 ML Kit 로만 번역합니다. ML Kit 은 한국어↔영어/일본어/중국어(간체)만 지원합니다 — 지금 고른 언어가 그 밖이면 '오프라인 번역 미지원' 안내만 나옵니다. 그 밖의 언어는 아래 `오프라인 필수 문장 팩`을 받아 두면 통신 없이도 보여 줄 수 있어요."))
         swSecureFlag = newSwitch(R.id.swSecureFlag)
         privacyCard.addView(switchRow(textView("화면 캡처 가리기", 15f, R.color.text), swSecureFlag))
         swNightMode = newSwitch(R.id.swNightMode)
@@ -749,6 +775,246 @@ class SettingsActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         privacyCard.addView(note("세션 기록은 직접 켰을 때만 이 기기 메모리에 쌓고(최대 500건), 종료하면 문맥·최근 번역은 자동으로 지웁니다. ML Kit 폴백은 문맥 없음·발음 없음으로 표시됩니다."))
         content.addView(privacyCard)
+
+        // ⑧ v1.5 — 전화 통역 · 데이터 절약 · 야외 · 조용한 곳 · 오프라인 팩
+        val v15Card = newCard()
+        v15Card.addView(sectionTitle("v1.5 — 통화 · 데이터 · 야외 · 조용한 곳"))
+        swCallTranslation = newSwitch(R.id.swCallTranslation)
+        v15Card.addView(switchRow(textView("☎ 전화 통역 모드 (기본 차단 · 직접 켠 세션만)", 15f, R.color.text), swCallTranslation))
+        v15Card.addView(note(com.balni.translator.shared.turn.CallTranslationPolicy.SETTING_NOTE))
+        swDataSaver = newSwitch(R.id.swDataSaver)
+        v15Card.addView(switchRow(textView("📶 데이터 절약 (로밍 · 글자 우선 전송)", 15f, R.color.text), swDataSaver))
+        v15Card.addView(note("켜면 온디바이스 음성인식으로 받아쓴 글자만 보내고(음성 약 1MB → 글자 약 1KB), 발화 상한을 25초→15초로 줄이며, 타임아웃 때 같은 음성을 다시 보내지 않습니다. 로밍·데이터 요금망이면 앱이 먼저 제안합니다."))
+        swOutdoor = newSwitch(R.id.swOutdoor)
+        v15Card.addView(switchRow(textView("☀️ 야외 · 햇빛 모드 (밝기 100% · 슬립 30초)", 15f, R.color.text), swOutdoor))
+        v15Card.addView(note(com.balni.translator.shared.hud.EcoModePolicy.OUTDOOR_NOTE))
+        swQuiet = newSwitch(R.id.swQuiet)
+        v15Card.addView(switchRow(textView("🤫 " + com.balni.translator.shared.hud.QuietModePolicy.NAME + " — " + com.balni.translator.shared.hud.QuietModePolicy.DESCRIPTION, 15f, R.color.text), swQuiet))
+        v15Card.addView(note(com.balni.translator.shared.hud.QuietModePolicy.NOTE))
+        btnOfflinePackSetting = newButton("📴 오프라인 필수 문장 팩 받기", primary = true, small = true).apply {
+            id = R.id.btnOfflinePackSetting
+            setOnClickListener {
+                TranslatorRuntime.requestOfflinePack()
+                refreshV15Status()
+            }
+        }
+        v15Card.addView(btnOfflinePackSetting, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        content.addView(v15Card)
+
+        // ⑨ v1.5 — 대화 기록함(6개월 보관) · 여행 전 일괄 비우기
+        val archiveCard = newCard()
+        archiveCard.addView(sectionTitle("대화 기록함 (6개월 보관) · 일괄 비우기"))
+        swArchive = newSwitch(R.id.swArchive)
+        archiveCard.addView(switchRow(textView("🗂 대화 기록함에 저장 (기본 꺼둠 · 옵트인)", 15f, R.color.text), swArchive))
+        archiveCard.addView(note("켜면 대화 원문과 번역을 날짜별 파일로 이 휴대폰에만 보관합니다(최대 186일). 키워드·날짜·언어로 검색하고 CSV/SRT/VTT 로 내보낼 수 있습니다. 보존 기간이 지난 파일은 자동으로 지웁니다."))
+        archiveCard.addView(label("보존 기간"))
+        for (days in com.balni.translator.shared.session.ConversationArchivePolicy.RETENTION_OPTIONS) {
+            val b = makeChip(com.balni.translator.shared.session.ConversationArchivePolicy.retentionLabel(days))
+            b.id = when (days) {
+                com.balni.translator.shared.session.ConversationArchivePolicy.RETENTION_30 -> R.id.archiveChip30
+                com.balni.translator.shared.session.ConversationArchivePolicy.RETENTION_90 -> R.id.archiveChip90
+                com.balni.translator.shared.session.ConversationArchivePolicy.RETENTION_180 -> R.id.archiveChip180
+                else -> R.id.archiveChipForever
+            }
+            archiveButtons[days] = b
+        }
+        archiveCard.addView(chipRow(archiveButtons.values.toList()))
+        etArchiveSearch = newEditText("기록함 검색 — 키워드 (날짜 yyyy-MM · 언어 코드는 비우면 전체)").apply { id = R.id.etArchiveSearch }
+        archiveCard.addView(etArchiveSearch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        val btnSearch = newButton("🔍 검색", primary = true, small = true).apply {
+            id = R.id.btnArchiveSearch
+            setOnClickListener {
+                archiveQuery = etArchiveSearch.text?.toString().orEmpty()
+                refreshArchiveResult()
+            }
+        }
+        val btnCsv = newButton("내보내기 CSV", small = true).apply {
+            id = R.id.btnArchiveCsv
+            setOnClickListener { exportArchive(com.balni.translator.shared.session.SessionLogExporter.CSV_EXT) }
+        }
+        searchRow.addView(btnSearch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+        searchRow.addView(btnCsv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        archiveCard.addView(searchRow)
+        tvArchiveResult = note("")
+        tvArchiveResult.id = R.id.tvArchiveResult
+        tvArchiveResult.textSize = 14f
+        tvArchiveResult.setTextColor(col(R.color.text))
+        archiveCard.addView(tvArchiveResult)
+        archiveCard.addView(newButton("기록함 전체 비우기", small = true).apply {
+            id = R.id.btnArchiveWipe
+            setOnClickListener { TranslatorRuntime.archiveWipeAll(); refreshV15Status() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        archiveCard.addView(newButton(com.balni.translator.shared.session.TripWipePolicy.BUTTON_TEXT, small = true, danger = true).apply {
+            id = R.id.btnTripWipe
+            setOnClickListener { confirmTripWipe() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        archiveCard.addView(note(com.balni.translator.shared.session.TripWipePolicy.CONFIRM_BODY))
+        content.addView(archiveCard)
+
+        // ⑩ v1.5 — 응급 의료 카드(로컬 전용)
+        val medicalCard = newCard()
+        medicalCard.addView(sectionTitle("응급 의료 카드 (로컬 · 오프라인 · 180° 보여주기)"))
+        val mc = TranslatorRuntime.medicalCard()
+        etMedicalBlood = newEditText("혈액형 (예: A+)").apply { id = R.id.etMedicalBlood; setText(mc.bloodType) }
+        etMedicalAllergy = newEditText("알레르기 (예: 페니실린)").apply { id = R.id.etMedicalAllergy; setText(mc.allergies) }
+        etMedicalMeds = newEditText("복용 중인 약").apply { id = R.id.etMedicalMeds; setText(mc.medications) }
+        etMedicalCond = newEditText("기저질환 (예: 천식)").apply { id = R.id.etMedicalCond; setText(mc.conditions) }
+        etMedicalIns = newEditText("보험 (회사 · 번호)").apply { id = R.id.etMedicalIns; setText(mc.insurance) }
+        etMedicalContact = newEditText("비상 연락처").apply { id = R.id.etMedicalContact; setText(mc.emergencyContact) }
+        for (e in listOf(etMedicalBlood, etMedicalAllergy, etMedicalMeds, etMedicalCond, etMedicalIns, etMedicalContact)) medicalCard.addView(e)
+        medicalCard.addView(newButton("응급 카드 저장", primary = true, small = true).apply {
+            id = R.id.btnSaveMedical
+            setOnClickListener {
+                TranslatorRuntime.saveMedicalCard(
+                    com.balni.translator.shared.emergency.MedicalCard(
+                        bloodType = etMedicalBlood.text?.toString().orEmpty(),
+                        allergies = etMedicalAllergy.text?.toString().orEmpty(),
+                        medications = etMedicalMeds.text?.toString().orEmpty(),
+                        conditions = etMedicalCond.text?.toString().orEmpty(),
+                        insurance = etMedicalIns.text?.toString().orEmpty(),
+                        emergencyContact = etMedicalContact.text?.toString().orEmpty()
+                    )
+                )
+                Toast.makeText(this@SettingsActivity, "응급 의료 카드를 저장했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        medicalCard.addView(note(com.balni.translator.shared.emergency.EmergencyCardPolicy.MEDICAL_WARNING + " 국가별 응급번호 원탭 다이얼은 메인 `🚨 응급 카드`에\u0020있습니다."))
+        content.addView(medicalCard)
+
+        // ⑪ v1.5 — 연락처·주소·기관 프로필 팩(여러 개) + 장기체류 프리셋
+        val packCard = newCard()
+        packCard.addView(sectionTitle("연락처 · 주소 · 기관 프로필 팩"))
+        packCard.addView(note("집주인·은행·병원·보험·회사·시청 등 여러 사람/기관을 저장합니다(최대 12건 · 이 휴대폰에만). 활성으로 고른 카드는 번역 요청 문맥에만 쓰이고 저장되지 않습니다. 아래 프리셋(비자·은행·임대·약국·공공서·공과금)으로 준비 메모를 빠르게 채울 수 있습니다."))
+        etProfileLabel = newEditText("이름표 (예: 집주인 · 은행 · 병원)").apply { id = R.id.etProfileLabel }
+        etProfileName = newEditText("이름 / 기관명").apply { id = R.id.etProfileName }
+        etProfileAddr = newEditText("주소").apply { id = R.id.etProfileAddr }
+        etProfileNote = newEditText("메모 (계좌·예약번호·담당자)").apply { id = R.id.etProfileNote }
+        for (e in listOf(etProfileLabel, etProfileName, etProfileAddr, etProfileNote)) packCard.addView(e)
+        packCard.addView(newButton("프로필 카드 추가", primary = true, small = true).apply {
+            id = R.id.btnAddProfile
+            setOnClickListener {
+                TranslatorRuntime.addProfile(
+                    com.balni.translator.shared.engine.ProfileEntry(
+                        label = etProfileLabel.text?.toString().orEmpty(),
+                        name = etProfileName.text?.toString().orEmpty(),
+                        address = etProfileAddr.text?.toString().orEmpty(),
+                        note = etProfileNote.text?.toString().orEmpty()
+                    )
+                )
+                etProfileLabel.setText(""); etProfileName.setText(""); etProfileAddr.setText(""); etProfileNote.setText("")
+                refreshProfiles()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        tvProfileSummary = note("")
+        tvProfileSummary.id = R.id.tvProfileSummary
+        packCard.addView(tvProfileSummary)
+        profileList = LinearLayout(this).apply { id = R.id.profileList; orientation = LinearLayout.VERTICAL }
+        packCard.addView(profileList)
+        // 장기체류 프리셋 칩 — 누르면 준비 메모 칸에 채운다
+        packCard.addView(label("장기체류 프리셋 (준비 메모에 채우기)"))
+        val worldRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val worldRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val world = com.balni.translator.shared.engine.PrepNotes.WORLD_PRESETS
+        world.forEachIndexed { i, preset ->
+            val b = makeChip(preset.label)
+            b.setOnClickListener {
+                if (::etPrepNote.isInitialized) {
+                    etPrepNote.setText(preset.note)
+                    etPrepNote.setSelection(etPrepNote.text?.length ?: 0)
+                    Toast.makeText(this@SettingsActivity, "준비 메모에 채웠습니다 — 저장을 누르면 기기에 남습니다", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val target = if (i < 5) worldRow1 else worldRow2
+            target.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i % 5 == 0) 0 else dp(3) })
+        }
+        packCard.addView(worldRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        packCard.addView(worldRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        content.addView(packCard)
+    }
+
+    /** v1.5-TRIP-WIPE-01: 여행 전 · 국경 통과 일괄 비우기 — 확인 후 실행 */
+    private fun confirmTripWipe() {
+        AlertDialog.Builder(this)
+            .setTitle(com.balni.translator.shared.session.TripWipePolicy.CONFIRM_TITLE)
+            .setMessage(com.balni.translator.shared.session.TripWipePolicy.CONFIRM_BODY + "\n\n" + com.balni.translator.shared.session.TripWipePolicy.summary())
+            .setPositiveButton("모두 비우기") { _, _ ->
+                TranslatorRuntime.wipeAllForTrip()
+                refreshV15Status()
+                Toast.makeText(this, com.balni.translator.shared.session.TripWipePolicy.DONE_MESSAGE, Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun refreshV15Status() {
+        if (!::swCallTranslation.isInitialized) return
+        val prefs = TranslatorRuntime.prefs
+        swCallTranslation.isChecked = prefs.callTranslationMode
+        swDataSaver.isChecked = prefs.dataSaverOn
+        swOutdoor.isChecked = prefs.outdoorMode
+        swQuiet.isChecked = prefs.quietMode
+        swArchive.isChecked = prefs.archiveOn
+        if (::btnOfflinePackSetting.isInitialized) {
+            val lang = TranslatorRuntime.prefs.targetLang
+            btnOfflinePackSetting.text = com.balni.translator.shared.offline.OfflinePhrasePack.buttonLabel(UiPolicy.langLabel(lang))
+            btnOfflinePackSetting.isEnabled = !TranslatorRuntime.offlinePackBusy
+        }
+        for ((days, b) in archiveButtons) styleChip(b, days == prefs.archiveRetentionDays)
+        if (::tvArchiveResult.isInitialized) refreshArchiveResult()
+        refreshProfiles()
+    }
+
+    private fun refreshArchiveResult() {
+        val prefs = TranslatorRuntime.prefs
+        val entries = TranslatorRuntime.archiveEntries(archiveQuery, "", "")
+        tvArchiveResult.text = com.balni.translator.shared.session.ConversationArchivePolicy.countLabel(TranslatorRuntime.archiveCount, prefs.archiveRetentionDays) +
+            (if (!prefs.archiveOn) " · 기록함 꺼짐" else "") +
+            "\n검색 결과 ${entries.size}건" +
+            (entries.takeLast(3).joinToString("\n") { e -> "· ${com.balni.translator.shared.session.ConversationArchivePolicy.dayKey(e.tsMs)} [${e.targetLang}] ${e.source.take(28)} → ${e.translated.take(28)}" }.let { if (it.isBlank()) "" else "\n" + it })
+    }
+
+    private fun refreshProfiles() {
+        if (!::profileList.isInitialized) return
+        val list = TranslatorRuntime.profiles()
+        val activeId = TranslatorRuntime.prefs.activeProfileId
+        tvProfileSummary.text = com.balni.translator.shared.engine.ProfilePackPolicy.summary(list) + (if (activeId.isNotBlank()) " · 활성: ${com.balni.translator.shared.engine.ProfilePackPolicy.labelOf(list.firstOrNull { it.id == activeId } ?: com.balni.translator.shared.engine.ProfileEntry())}" else "")
+        profileList.removeAllViews()
+        for (e in list) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, 0) }
+            val active = e.id == activeId
+            val b = makeChip((if (active) "✓ " else "") + com.balni.translator.shared.engine.ProfilePackPolicy.labelOf(e) + " · " + e.name.take(12))
+            b.setOnClickListener { TranslatorRuntime.setActiveProfile(e.id); refreshProfiles() }
+            val del = makeChip("삭제")
+            del.setOnClickListener { TranslatorRuntime.removeProfile(e.id); refreshProfiles() }
+            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f))
+            row.addView(del, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+            profileList.addView(row)
+        }
+    }
+
+    private fun exportArchive(ext: String) {
+        val entries = TranslatorRuntime.archiveEntries(archiveQuery, "", "")
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "내보낼 기록함 항목이 없습니다 — `대화 기록함에 저장`을 켜고 통역하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val text = TranslatorRuntime.archiveExportText(entries, ext)
+            val dir = File(cacheDir, "logs").apply { if (!exists()) mkdirs() }
+            val file = File(dir, SessionLogExporter.fileName(System.currentTimeMillis(), ext))
+            file.writeText(text, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = if (ext == SessionLogExporter.CSV_EXT) "text/csv" else "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "대화 기록함 내보내기"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "내보내지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** v1.3 ⑥ 자주 쓰는 문장(즐겨찾기) 목록 — 검색 · 보내기 · 삭제 · 순서 변경 */
@@ -1087,6 +1353,39 @@ class SettingsActivity : AppCompatActivity() {
                     TranslatorRuntime.prefs.sessionLogOn = checked
                     refreshCaption()
                 }
+                // v1.5: 전화 통역 · 데이터 절약 · 야외 · 조용한 곳 · 기록함 · 보존 기간
+                swCallTranslation.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.setCallTranslationMode(checked)
+                    refreshV15Status()
+                }
+                swDataSaver.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.dataSaverOn = checked
+                    TranslatorRuntime.onDataSaverChanged()
+                    refreshV15Status()
+                }
+                swOutdoor.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.outdoorMode = checked
+                    TranslatorRuntime.onOutdoorChanged()
+                    refreshV15Status()
+                }
+                swQuiet.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.setQuietMode(checked)
+                    refreshV15Status()
+                }
+                swArchive.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.archiveOn = checked
+                    TranslatorRuntime.archiveCleanupExpired()
+                    TranslatorRuntime.refreshArchiveCount()
+                    refreshV15Status()
+                }
+                for ((days, b) in archiveButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.archiveRetentionDays = days
+                        TranslatorRuntime.archiveCleanupExpired()
+                        TranslatorRuntime.refreshArchiveCount()
+                        refreshV15Status()
+                    }
+                }
             }
             PANEL_PHRASES -> {
                 if (::etFavSearch.isInitialized) {
@@ -1185,6 +1484,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         refreshCrashSummary()
+        refreshV15Status()
     }
 
     private fun keepApiKeyHiding() {
