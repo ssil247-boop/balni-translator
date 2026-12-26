@@ -128,6 +128,12 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etArchiveSearch: EditText
     private lateinit var tvArchiveResult: TextView
     private lateinit var btnOfflinePackSetting: Button
+    /** v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 버튼 아래 상태 안내(받는 중… → 완료/실패) */
+    private lateinit var tvOfflinePackStatus: TextView
+    private var offlinePackWasBusy: Boolean = false
+    private val offlinePackListener: () -> Unit = {
+        runOnUiThread { refreshOfflinePackUi() }
+    }
     private lateinit var etMedicalBlood: EditText
     private lateinit var etMedicalAllergy: EditText
     private lateinit var etMedicalMeds: EditText
@@ -200,11 +206,15 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 런타임 알림(notice·offlinePackBusy·offlinePackVisible)을 받는다
+        if (panel == PANEL_CAPTION) TranslatorRuntime.addListener(offlinePackListener)
         refreshAll()
         if (panel == PANEL_UPDATE) checkForUpdate(force = false)
     }
 
     override fun onPause() {
+        // v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 화면을 벗어나면 리스너를 해제한다
+        if (panel == PANEL_CAPTION) TranslatorRuntime.removeListener(offlinePackListener)
         // 화면을 벗어나면 API 키를 다시 가린다 (다른 앱·최근 앱 화면에 평문 노출 방지)
         setApiKeyVisible(false)
         super.onPause()
@@ -798,12 +808,16 @@ class SettingsActivity : AppCompatActivity() {
         v15Card.addView(note(com.balni.translator.shared.hud.QuietModePolicy.NOTE))
         btnOfflinePackSetting = newButton("📴 오프라인 필수 문장 팩 받기", primary = true, small = true).apply {
             id = R.id.btnOfflinePackSetting
-            setOnClickListener {
-                TranslatorRuntime.requestOfflinePack()
-                refreshV15Status()
-            }
+            setOnClickListener { onOfflinePackSettingClick() }
         }
         v15Card.addView(btnOfflinePackSetting, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        // v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 버튼 아래 진행 상태 안내(받는 중… → 완료/실패)
+        tvOfflinePackStatus = note("")
+        tvOfflinePackStatus.id = R.id.tvOfflinePackStatus
+        tvOfflinePackStatus.textSize = 14.5f
+        tvOfflinePackStatus.setTextColor(col(R.color.text))
+        v15Card.addView(tvOfflinePackStatus)
+        v15Card.addView(note("인사·가격·천천히·병원·약국·화장실·택시·집주인·은행·응급 10문장을 이 나라 말로 미리 받아 둡니다. 버튼을 누르면 진행 상태가 아래에 표시되고, 받아 둔 팩이 있으면 10문장 미리보기·다시 받기 창이 열립니다."))
         content.addView(v15Card)
 
         // ⑨ v1.5 — 대화 기록함(6개월 보관) · 여행 전 일괄 비우기
@@ -960,14 +974,111 @@ class SettingsActivity : AppCompatActivity() {
         swOutdoor.isChecked = prefs.outdoorMode
         swQuiet.isChecked = prefs.quietMode
         swArchive.isChecked = prefs.archiveOn
-        if (::btnOfflinePackSetting.isInitialized) {
-            val lang = TranslatorRuntime.prefs.targetLang
-            btnOfflinePackSetting.text = com.balni.translator.shared.offline.OfflinePhrasePack.buttonLabel(UiPolicy.langLabel(lang))
-            btnOfflinePackSetting.isEnabled = !TranslatorRuntime.offlinePackBusy
-        }
+        if (::btnOfflinePackSetting.isInitialized) refreshOfflinePackUi()
         for ((days, b) in archiveButtons) styleChip(b, days == prefs.archiveRetentionDays)
         if (::tvArchiveResult.isInitialized) refreshArchiveResult()
         refreshProfiles()
+    }
+
+    // ── v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: `이 나라 오프라인 팩 받기` 버튼 무반응 수정 ──
+
+    /** 버튼 아래 상태 안내 — 받는 중… → 받아 둔 팩 있음 / 아직 받지 않음 */
+    private fun offlinePackUiState(): String {
+        val rt = TranslatorRuntime
+        val label = UiPolicy.langLabel(rt.prefs.targetLang)
+        val hasPack = rt.hasOfflinePack(rt.prefs.targetLang)
+        val visibleCount = if (rt.offlinePackVisible) rt.offlinePackPhrases.size else 0
+        return com.balni.translator.shared.offline.OfflinePhrasePack.settingStatusLine(
+            langLabel = label,
+            busy = rt.offlinePackBusy,
+            hasPack = hasPack || visibleCount > 0,
+            phraseCount = visibleCount
+        )
+    }
+
+    /** 버튼·상태줄을 지금 런타임 상태로 맞춘다 — 진행이 막 끝났으면 Toast + (성공) 미리보기 다이얼로그 */
+    private fun refreshOfflinePackUi() {
+        if (!::btnOfflinePackSetting.isInitialized) return
+        val rt = TranslatorRuntime
+        val busy = rt.offlinePackBusy
+        val label = UiPolicy.langLabel(rt.prefs.targetLang)
+        btnOfflinePackSetting.text = com.balni.translator.shared.offline.OfflinePhrasePack.buttonLabel(label) +
+            if (busy) " · 받는 중…" else ""
+        btnOfflinePackSetting.isEnabled = !busy
+        btnOfflinePackSetting.alpha = if (busy) 0.6f else 1f
+        if (::tvOfflinePackStatus.isInitialized) tvOfflinePackStatus.text = offlinePackUiState()
+        // v1.7.1: 받는 중 → 끝 전이에서만 결과 안내(완료/실패) + 성공이면 10문장 미리보기 다이얼로그
+        if (offlinePackWasBusy && !busy) {
+            val msg = rt.notice.ifBlank { "오프라인 팩 요청이 끝났습니다" }
+            Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
+            if (rt.offlinePackVisible && rt.offlinePackPhrases.isNotEmpty()) showOfflinePackSettingDialog()
+        }
+        offlinePackWasBusy = busy
+    }
+
+    /** 설정 화면 `이 나라 오프라인 팩 받기` 버튼 클릭 — 캐시 있으면 미리보기/재다운로드, 없으면 받기 시작 */
+    private fun onOfflinePackSettingClick() {
+        val rt = TranslatorRuntime
+        if (rt.offlinePackBusy) {
+            Toast.makeText(this, "오프라인 팩을 받는 중이에요… 잠시만 기다려 주세요", Toast.LENGTH_SHORT).show()
+            refreshOfflinePackUi()
+            return
+        }
+        val hadCache = rt.hasOfflinePack(rt.prefs.targetLang)
+        TranslatorRuntime.requestOfflinePack()
+        if (rt.offlinePackBusy) {
+            offlinePackWasBusy = true
+            refreshOfflinePackUi()
+            Toast.makeText(this, rt.notice.ifBlank { "오프라인 팩을 받는 중이에요…" }, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (rt.offlinePackVisible && rt.offlinePackPhrases.isNotEmpty()) {
+            refreshOfflinePackUi()
+            Toast.makeText(
+                this,
+                if (hadCache) "받아 둔 오프라인 팩을 열었어요 (${rt.offlinePackPhrases.size}문장)" else "오프라인 팩을 받았어요 (${rt.offlinePackPhrases.size}문장)",
+                Toast.LENGTH_SHORT
+            ).show()
+            showOfflinePackSettingDialog()
+            return
+        }
+        // API 키 없음 · 오프라인 · 기타 사유 — 런타임이 설정한 안내를 바로 띄운다(무반응 0)
+        val msg = rt.notice.ifBlank { "오프라인 팩을 받지 못했어요" }
+        refreshOfflinePackUi()
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    /** 캐시가 있어도 다시 받는다 — 미리보기 다이얼로그의 [다시 받기] */
+    private fun redownloadOfflinePackSetting() {
+        val rt = TranslatorRuntime
+        if (rt.offlinePackBusy) return
+        TranslatorRuntime.redownloadOfflinePack()
+        if (rt.offlinePackBusy) {
+            offlinePackWasBusy = true
+            refreshOfflinePackUi()
+            Toast.makeText(this, rt.notice.ifBlank { "오프라인 팩을 다시 받는 중이에요…" }, Toast.LENGTH_SHORT).show()
+        } else {
+            val msg = rt.notice.ifBlank { "오프라인 팩을 다시 받지 못했어요" }
+            refreshOfflinePackUi()
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 받아 둔 10문장 미리보기 + [다시 받기] 다이얼로그 */
+    private fun showOfflinePackSettingDialog() {
+        val rt = TranslatorRuntime
+        val phrases = rt.offlinePackPhrases
+        val lang = rt.offlinePackLang.ifBlank { rt.prefs.targetLang }
+        val label = UiPolicy.langLabel(lang)
+        AlertDialog.Builder(this)
+            .setTitle("📴 오프라인 필수 문장 팩 · $label")
+            .setMessage(com.balni.translator.shared.offline.OfflinePhrasePack.previewText(label, phrases))
+            .setPositiveButton("닫기") { _, _ ->
+                TranslatorRuntime.closeOfflinePack()
+                refreshOfflinePackUi()
+            }
+            .setNeutralButton("다시 받기") { _, _ -> redownloadOfflinePackSetting() }
+            .show()
     }
 
     private fun refreshArchiveResult() {
@@ -1315,7 +1426,8 @@ class SettingsActivity : AppCompatActivity() {
                     b.setOnClickListener {
                         TranslatorRuntime.prefs.micPath = path
                         if (TranslatorRuntime.sessionActive) {
-                            // 세션 중이면 마이크 경로를 바꾸기 위해 서비스를 다시 시작
+                            // 세션 중이면 마이크 경로를 바꾸기 위해 서비스를 다시 시작 — onDestroy 가 세션을 끝내지 않게 표시
+                            TranslatorRuntime.beginServiceRestart()
                             TranslatorService.stopSession(this)
                             TranslatorService.startSession(this)
                         }

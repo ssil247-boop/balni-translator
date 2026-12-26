@@ -9,6 +9,7 @@ import android.util.Log
 import com.balni.translator.shared.audio.DataSaverPolicy
 import com.balni.translator.shared.audio.NetInfo
 import com.balni.translator.shared.audio.PcmAudio
+import com.balni.translator.shared.engine.AutoLangDetect
 import com.balni.translator.shared.engine.ContextTurn
 import com.balni.translator.shared.engine.Direction
 import com.balni.translator.shared.engine.GeminiModelPolicy
@@ -34,6 +35,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * · v1.5-AUTO-DETECT-02: 자동 감지 모드에서 감지된 언어([autoDetectedLang])로 내 말(ko→target) 번역·TTS 를 보낸다.
  * · v1.5-DATA-SAVER-01: 데이터 절약 모드면 온디바이스 STT 로 받아쓴 **글자만** 보내고(가능할 때), 같은 WAV 재전송을 막는다(1회 시도).
  * · ML Kit 은 텍스트 번역만 한다 — 음성이면 [OfflineSpeechRecognizer] 로 먼저 글자를 얻고 번역한다(실기기 미확인).
+ * · v1.7.1-AUTOLANG-OFFLINE-MLKIT-01: 자동 감지 모드에서는 오프라인 ML Kit 폴백·데이터 절약 STT 도
+ *   수동 `prefs.targetLang` 이 아니라 **실제 대상 언어**(`AutoLangDetect.effectiveTargetLang` — 감지된 언어) 를 쓴다.
+ * · v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: 오프라인 STT([OfflineSpeechRecognizer]) 를 부르는 동안 폰 마이크 루프를
+ *   잠시 풀고(`suspendPhoneMic`) 결과가 오면 바로 돌려준다(`resumePhoneMic`) — 같은 마이크를 둘이 열지 않는다.
+ * · v1.7.1-SESSION-GEN-GUARD-01: [translate] 의 `isCancelled` 가 true 면(세션 종료·새 세션) 요청을 브리고
+ *   `KIND_CANCELLED` 로 끝낸다(ML Kit 폴백 금지).
  * · 성공한 Gemini 요청은 [UsageTracker] 에 횟수·토큰 합계를 기록한다(원문·음성은 저장하지 않음).
  */
 class TranslatorRepository(
@@ -121,10 +128,14 @@ class TranslatorRepository(
         offlinePackReady: Boolean = false,
         /** v1.7-FAST-SPEECH-STREAM-CHUNK-01: 스트리밍 중간 결과(글자가 나오는 대로) — 백그라운드 스레드에서 불린다 */
         onPartial: ((TranslationResult) -> Unit)? = null,
+        /** v1.7.1-SESSION-GEN-GUARD-01: 세션이 끝났는가 — true 면 남은 HTTP 를 취소하고 결과를 버린다 */
+        isCancelled: () -> Boolean = { false },
         onDone: (Outcome) -> Unit
     ) {
         val direction = if (directionKey == Direction.KO_TO_TARGET.key) Direction.KO_TO_TARGET else Direction.TARGET_TO_KO
-        val targetLang = prefs.targetLang
+        val manualTargetLang = prefs.targetLang
+        // v1.7.1-AUTOLANG-OFFLINE-MLKIT-01: 자동 감지 모드면 감지된 언어, 아니면 수동 선택 언어 — ML Kit·STT·안내 모두 이 값
+        val targetLang = AutoLangDetect.effectiveTargetLang(autoLang, autoDetectedLang, manualTargetLang)
         val requestTargetLang = when {
             autoLang && direction == Direction.TARGET_TO_KO -> "auto"
             autoLang && direction == Direction.KO_TO_TARGET && autoDetectedLang.isNotBlank() -> autoDetectedLang
@@ -144,7 +155,7 @@ class TranslatorRepository(
                 direction, targetLang, audioPcm, textInput,
                 message = "온디바이스 전용 모드 — 기기 안 ML Kit 번역으로 진행합니다",
                 supported = FallbackPolicy.supportsMlKit(targetLang),
-                reason = "ON_DEVICE_ONLY", onDone = onDone
+                reason = "ON_DEVICE_ONLY", isCancelled = isCancelled, onDone = onDone
             )
             return
         }
@@ -163,24 +174,45 @@ class TranslatorRepository(
             offlinePackReady = offlinePackReady
         )
         if (preDecision.lane == TranslationLane.MLKIT) {
-            fallbackToMlKit(direction, targetLang, audioPcm, textInput, preDecision.userMessage, preDecision.supported, preDecision.reason, onDone)
+            fallbackToMlKit(direction, targetLang, audioPcm, textInput, preDecision.userMessage, preDecision.supported, preDecision.reason, isCancelled, onDone)
             return
         }
 
         // 2) 데이터 절약: 온디바이스 STT 로 글자를 얻으면 텍스트만 보낸다(음성 WAV ≈1MB 대신 ≈1KB)
         if (dataSaver && audioPcm != null && audioPcm.isNotEmpty()) {
             val sttLang = if (direction == Direction.KO_TO_TARGET) "ko" else LangRegistry.baseCode(targetLang)
+            // v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: STT 동안 폰 마이크 루프를 잠시 풀고 결과가 오면 바로 돌려준다
+            suspendPhoneMicForStt()
             OfflineSpeechRecognizer.recognize(context, sttLang) { heard, _ ->
+                resumePhoneMicAfterStt()
+                if (isCancelled()) {
+                    onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+                    return@recognize
+                }
                 val clean = heard?.trim().orEmpty()
                 if (clean.isNotBlank()) {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone)
                 } else {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone)
                 }
             }
             return
         }
-        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onPartial, onDone)
+        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onPartial, isCancelled, onDone)
+    }
+
+    /** v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: 오프라인 STT 전에 폰 마이크 루프만 잠시 풀다(안경 직접 녹음 경로면 그대로) */
+    private fun suspendPhoneMicForStt() {
+        try {
+            if (!prefs.micPath.usesGlassesMic) TranslatorService.instance?.suspendPhoneMic()
+        } catch (_: Exception) {}
+    }
+
+    /** v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: STT 가 끝나면(성공·실패·취소 공통) 폰 마이크 루프를 바로 돌려준다 */
+    private fun resumePhoneMicAfterStt() {
+        try {
+            if (!prefs.micPath.usesGlassesMic) TranslatorService.instance?.resumePhoneMic()
+        } catch (_: Exception) {}
     }
 
     private fun sendGemini(
@@ -201,6 +233,7 @@ class TranslatorRepository(
         nowMs: Long,
         offlinePackReady: Boolean,
         onPartial: ((TranslationResult) -> Unit)?,
+        isCancelled: () -> Boolean,
         onDone: (Outcome) -> Unit
     ) {
         val contextTextLen = contextTurns.sumOf { it.text.length }
@@ -224,7 +257,12 @@ class TranslatorRepository(
         val attempts = if (dataSaver && audioWav != null) 1 else com.balni.translator.shared.engine.BackoffPolicy.MAX_ATTEMPTS
         Thread {
             val client = GeminiClient(apiKey, model, idempotency)
-            val call = client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial)
+            val call = client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial, isCancelled = isCancelled)
+            if (call.cancelled) {
+                // v1.7.1-SESSION-GEN-GUARD-01: 세션 종료·새 세션으로 취소 — ML Kit 폴백 없이 조용히 버린다
+                onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+                return@Thread
+            }
             if (call.result != null) {
                 val result = call.result
                 val inputTokens = UsageMeter.estimateInputTokens(audioSec, 0, contextTextLen)
@@ -257,7 +295,7 @@ class TranslatorRepository(
                 return@Thread
             }
             Log.w(TAG, "Gemini 실패(${call.errorKind}) → ${decision.lane}")
-            fallbackToMlKit(direction, targetLang, audioPcm, textInput, decision.userMessage, decision.supported, call.errorKind ?: "UNKNOWN", onDone)
+            fallbackToMlKit(direction, targetLang, audioPcm, textInput, decision.userMessage, decision.supported, call.errorKind ?: "UNKNOWN", isCancelled, onDone)
         }.start()
     }
 
@@ -269,8 +307,13 @@ class TranslatorRepository(
         message: String,
         supported: Boolean,
         reason: String,
+        isCancelled: () -> Boolean = { false },
         onDone: (Outcome) -> Unit
     ) {
+        if (isCancelled()) {
+            onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+            return
+        }
         if (!supported) {
             onDone(Outcome(null, TranslationLane.MLKIT, message, reason))
             return
@@ -281,6 +324,10 @@ class TranslatorRepository(
 
         fun doMlKit(text: String, recognizedForeign: Boolean) {
             MlKitTranslator.translate(text, sourceLang, destLang) { r ->
+                if (isCancelled()) {
+                    onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+                    return@translate
+                }
                 if (r.text == null) {
                     onDone(Outcome(null, TranslationLane.MLKIT, "$message · ${r.error ?: "오프라인 번역 실패"}", reason))
                     return@translate
@@ -324,7 +371,14 @@ class TranslatorRepository(
             return
         }
         // 오디오 → 기기 음성인식(오프라인 선호) → ML Kit
+        // v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: STT 동안 폰 마이크 루프를 잠시 풀고 결과가 오면 바로 돌려준다
+        suspendPhoneMicForStt()
         OfflineSpeechRecognizer.recognize(context, sourceLang) { text, error ->
+            resumePhoneMicAfterStt()
+            if (isCancelled()) {
+                onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+                return@recognize
+            }
             if (text.isNullOrBlank()) {
                 onDone(Outcome(null, TranslationLane.MLKIT, "$message · ${error ?: "오프라인 음성인식 실패"}", reason))
             } else {

@@ -126,13 +126,16 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 state = TurnState.TRANSLATING
             }
 
-            TurnEvent.RESULT_OTHER -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_OTHER) {
+            // v1.7.1 (UTTERANCE-QUEUE-FIX-01): 긴 발화가 조각으로 나뉘어 둘째 조각 결과가 앞 조각의 SHOW_OTHER·REPLY_WAIT 에 도착해도
+            //  턴을 잃지 않고 다시 SHOW_OTHER 로 맞춘다(이전에는 무시되어 턴이 'me' 로 남았다)
+            TurnEvent.RESULT_OTHER -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_OTHER ||
+                state == TurnState.SHOW_OTHER || state == TurnState.REPLY_WAIT) {
                 state = TurnState.SHOW_OTHER
                 turn = TURN_ME
             }
 
             // 끼어들기(TAP_ME → LISTEN_ME) 뒤 결과가 와도 SHOW_MINE 으로 반드시 전이한다(v1.1)
-            TurnEvent.RESULT_MINE -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_ME) {
+            TurnEvent.RESULT_MINE -> if (state == TurnState.TRANSLATING || state == TurnState.LISTEN_ME || state == TurnState.SHOW_MINE) {
                 state = TurnState.SHOW_MINE
                 turn = TURN_ME
             }
@@ -295,11 +298,19 @@ class EchoGuard(
         }
     }
 
+    /**
+     * v1.7.1-CALL-MODE-AUTO-OFF-FIX-01: HFP 경로는 매 프레임 `onCallActive(false)` 를 부른다.
+     *  - 통화 중이 아닐 때(이미 callActive=false)는 **아무것도 바꾸지 않는다** — 켜 둔 전화 통역 모드(callTranslationMode)를
+     *    매 프레임 지우던 회귀를 막는다.
+     *  - 실제로 통화가 끝나는 전이(true → false)에서만 전화 통역 모드를 끈다.
+     */
     fun onCallActive(active: Boolean, nowMs: Long) {
         if (active) {
-            callActive = true
-            gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
-        } else {
+            if (!callActive) {
+                callActive = true
+                gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
+            }
+        } else if (callActive) {
             callActive = false
             callTranslationMode = false
             gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)

@@ -28,6 +28,7 @@ import com.balni.translator.shared.protocol.Protocol
 import com.balni.translator.shared.protocol.TranslatorCodec
 import com.balni.translator.shared.turn.EchoGuard
 import com.balni.translator.shared.turn.TurnEvent
+import com.balni.translator.shared.turn.TurnState
 import com.balni.translator.shared.update.ApkTransfer
 import com.balni.translator.shared.update.ReleaseInfo
 import com.balni.translator.shared.update.UpdatePolicy
@@ -69,7 +70,9 @@ class TranslatorService : Service() {
                 val intent = Intent(context, TranslatorService::class.java).setAction(ACTION_START)
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
+                // v1.7.1-FGS-LIFECYCLE-FIX-01: 배경(안경 1탭)에서 FGS 기동이 거부되면 세션 상태를 룰백하고 안내한다
                 Log.w(TAG, "통역 서비스 시작 실패: ${e.message}")
+                TranslatorRuntime.onServiceStartFailed("지금은 배경에서 통역을 시작할 수 없어요 — 폰 앱을 열어 다시 시작해 주세요")
             }
         }
 
@@ -233,8 +236,17 @@ class TranslatorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        TranslatorRuntime.init(this)
+        // v1.7.1-FGS-LIFECYCLE-FIX-01: 세션이 없거나 시스템 재시작(intent==null)이면 좀비 알림·마이크를 남기지 않고 닫는다
+        if (!TranslatorRuntime.sessionActive || intent == null) {
+            Log.i(TAG, "세션 비활성·재시작 인텐트(null) — 통역 서비스를 종료합니다")
+            try { cleanupAudio() } catch (_: Exception) {}
+            try { stopForegroundCompat() } catch (_: Exception) {}
+            stopSelf()
+            try { if (TranslatorRuntime.sessionActive) TranslatorRuntime.onServiceStopped() } catch (_: Exception) {}
+            return START_NOT_STICKY
+        }
         try {
-            TranslatorRuntime.init(this)
             startForeground(NOTIFICATION_ID, buildNotification())
             requestAudioFocus()
             val path = TranslatorRuntime.prefs.micPath
@@ -249,6 +261,10 @@ class TranslatorService : Service() {
             return START_STICKY
         } catch (e: Exception) {
             Log.w(TAG, "통역 서비스 시작 오류: ${e.message}")
+            // v1.7.1: FGS 기동 예외 — 세션을 룰백하고 안내한다(안경 1탭 뒤 상태 고착 방지)
+            try { cleanupAudio() } catch (_: Exception) {}
+            try { stopForegroundCompat() } catch (_: Exception) {}
+            TranslatorRuntime.onServiceStartFailed("통역 서비스를 시작하지 못했어요 — 폰 앱을 열어 다시 시작해 주세요")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -264,6 +280,8 @@ class TranslatorService : Service() {
         tts = null
         ttsReady = false
         instance = null
+        // v1.7.1-FGS-LIFECYCLE-FIX-01: 서비스가 먼저 죽으면 런타임 상태도 맞춘다(정상 종료 뒤에는 no-op)
+        try { TranslatorRuntime.onServiceStopped() } catch (_: Exception) {}
         super.onDestroy()
     }
 
@@ -271,6 +289,7 @@ class TranslatorService : Service() {
         Log.w(TAG, "통역 서비스 onTimeout(startId=$startId, type=$fgsType) — 안전 종료")
         try {
             cleanupAudio()
+            TranslatorRuntime.onServiceStopped()
             stopForegroundCompat()
             stopSelf()
         } catch (_: Exception) {
@@ -463,14 +482,83 @@ class TranslatorService : Service() {
         var utteranceTurn = rt.turnMachine.turn
         // v1.7-FAST-SPEECH-STREAM-CHUNK-01 ②: 긴 연속 발화를 호흡 틈(4.5초 뒤)에서 앞부분부터 먼저 보낸다
         val chunker = com.balni.translator.shared.audio.UtteranceChunker()
+        // v1.7.1-CHUNK-DROP-FIX-01: 같은 발화 안의 조각 번호(0 = 첫 조각)와 뒷조각을 계속 듣는 중인가
+        var utterancePart = 0
+        var continuingUtterance = false
         var lockDrainFrames = 0
         var idleSoundStreak = 0
+
+        fun postChunk(bytes: ByteArray) {
+            val part = utterancePart++
+            val turn = utteranceTurn
+            continuingUtterance = true
+            if (bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
+                mainHandler.post { rt.onUtteranceChunk(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part) }
+            }
+        }
+
+        fun postFinal(bytes: ByteArray) {
+            val part = utterancePart
+            val turn = utteranceTurn
+            utterancePart = 0
+            continuingUtterance = false
+            if (bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
+                mainHandler.post { rt.onUtterance(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part) }
+            }
+        }
+
+        fun resetCapture() {
+            vad.reset()
+            chunker.reset()
+            out = null
+            utterancePart = 0
+            continuingUtterance = false
+        }
+
+        fun processFrame(n: Int) {
+            val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
+            val rms = PcmAudio.rms(buf, 0, n)
+            val ev = vad.onFrame(rms, frameMs)
+            when (ev) {
+                AdaptiveVadDetector.Event.SPEECH_START -> {
+                    utteranceTurn = rt.turnMachine.turn
+                    out = ByteArrayOutputStream()
+                    out!!.write(PcmAudio.silenceMs(150))
+                    out!!.write(buf, 0, n)
+                    chunker.reset()
+                    utterancePart = 0
+                    continuingUtterance = false
+                }
+                AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
+                    val bytes = out?.toByteArray()
+                    vad.reset()
+                    chunker.reset()
+                    out = null
+                    if (bytes != null) {
+                        postFinal(bytes)
+                    } else {
+                        utterancePart = 0
+                        continuingUtterance = false
+                    }
+                }
+                else -> if (vad.speaking && out != null) {
+                    out!!.write(buf, 0, n)
+                    // v1.7 ②: 4.5초를 넘긴 발화에 180ms 짧은 호흡·에너지 저하 틈이 오면 앞부분을 먼저 보낸다(25초 대기 방지)
+                    if (chunker.onFrame(rms, frameMs, vad.currentThreshold())) {
+                        val bytes = out!!.toByteArray()
+                        out = ByteArrayOutputStream()
+                        postChunk(bytes)
+                    }
+                }
+            }
+        }
+
         try {
             while (recording.get()) {
                 val now = System.currentTimeMillis()
                 // v1.4 #21: 무음 자동 일시정지 — 마이크는 읽기만 하면서 소리 감지 때 재개한다
                 if (rt.idlePaused) {
-                    if (vad.speaking) { vad.reset(); chunker.reset(); out = null }
+                    if (vad.speaking || out != null) resetCapture()
                     try {
                         val n = rec.read(drainBuf, 0, drainBuf.size)
                         if (n > 0) {
@@ -492,14 +580,16 @@ class TranslatorService : Service() {
                 } else {
                     rt.echoGuard.onAudioMode(mode, now)
                 }
-                val micAllowed = rt.sessionActive && rt.turnMachine.micShouldBeOpen() &&
-                    rt.echoGuard.canOpenMic(now) && !rt.pendingRequest && !rt.idlePaused && !rt.feedbackMicActive
-                if (!micAllowed) {
-                    if (vad.speaking) {
-                        vad.reset()
-                        chunker.reset()
-                        out = null
-                    }
+                // v1.7.1: 같은 발화의 뒷조각을 이어 듣는 동안에는 읽기 잠금만 허용(읽기 소리 에코 방지는 TTS·통화로 유지)
+                val baseAllowed = rt.sessionActive && !rt.idlePaused && !rt.feedbackMicActive &&
+                    (rt.echoGuard.canOpenMic(now) || (!rt.echoGuard.ttsPlaying && !rt.echoGuard.callActive && rt.echoGuard.isReadingLocked(now)))
+                val normalMic = baseAllowed && rt.turnMachine.micShouldBeOpen() && !rt.pendingRequest
+                // v1.7.1-UTTERANCE-QUEUE-FIX-01: 번역 중(TRANSLATING)에도 마이크를 닫지 않고 다음 발화를 VAD 로 모아 큐에 넣는다
+                val translatingMic = baseAllowed && rt.pendingRequest && rt.turnMachine.state == TurnState.TRANSLATING
+                // v1.7.1-CHUNK-DROP-FIX-01: 분할한 같은 발화의 뒷부분은 번역이 끝날 때까지 계속 모은다(버리지 않는다)
+                val continuingMic = baseAllowed && continuingUtterance && vad.speaking && out != null
+                if (!(normalMic || translatingMic || continuingMic)) {
+                    if (vad.speaking || out != null) resetCapture()
                     // v1.1: 잠금·번역 중 들어온 소리는 계속 읽어 버린다 — 해제 직후 400ms 묵은 버퍼가 올라가지 않게
                     try {
                         val dn = rec.read(drainBuf, 0, drainBuf.size)
@@ -515,40 +605,7 @@ class TranslatorService : Service() {
                 if (n <= 0) {
                     if (n < 0) break else continue
                 }
-                val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
-                val rms = PcmAudio.rms(buf, 0, n)
-                val ev = vad.onFrame(rms, frameMs)
-                when (ev) {
-                    AdaptiveVadDetector.Event.SPEECH_START -> {
-                        utteranceTurn = rt.turnMachine.turn
-                        out = ByteArrayOutputStream()
-                        out.write(PcmAudio.silenceMs(150))
-                        out.write(buf, 0, n)
-                        chunker.reset()
-                    }
-                    AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
-                        val bytes = out?.toByteArray()
-                        val turn = utteranceTurn
-                        vad.reset()
-                        chunker.reset()
-                        out = null
-                        if (bytes != null && bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
-                            mainHandler.post { rt.onUtterance(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE) }
-                        }
-                    }
-                    else -> if (vad.speaking && out != null) {
-                        out.write(buf, 0, n)
-                        // v1.7 ②: 4.5초를 넘긴 발화에 180ms 짧은 호흡·에너지 저하 틈이 오면 앞부분을 먼저 보낸다(25초 대기 방지)
-                        if (chunker.onFrame(rms, frameMs, vad.currentThreshold())) {
-                            val bytes = out.toByteArray()
-                            val turn = utteranceTurn
-                            out = ByteArrayOutputStream()
-                            if (bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
-                                mainHandler.post { rt.onUtteranceChunk(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE) }
-                            }
-                        }
-                    }
-                }
+                processFrame(n)
                 // 잠금·턴 전환이 일어나면 다음 루프에서 걸러진다
             }
         } catch (e: Exception) {

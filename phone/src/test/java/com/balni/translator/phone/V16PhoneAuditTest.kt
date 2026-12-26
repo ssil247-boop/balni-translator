@@ -41,12 +41,12 @@ class V16PhoneAuditTest {
 
     @Test fun `v1_6 완결성 - 버전 1_6 code 7 · WorkManager 의존성 · 매니페스트 새 Activity 없음 · 토큰 하드코딩 0`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue("폰 versionCode 8 (v1.7)", pg.contains("versionCode = 8"))
-        assertTrue("폰 versionName 1.7", pg.contains("versionName = \"1.7\""))
+        assertTrue("폰 versionCode 8 (v1.7)", pg.contains("versionCode = 9"))
+        assertTrue("폰 versionName 1.7", pg.contains("versionName = \"1.7.1\""))
         assertTrue("WorkManager 의존성", pg.contains("androidx.work:work-runtime-ktx"))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue("안경 versionCode 8 (v1.7)", gg.contains("versionCode = 8"))
-        assertTrue("안경 versionName 1.7", gg.contains("versionName = \"1.7\""))
+        assertTrue("안경 versionCode 8 (v1.7)", gg.contains("versionCode = 9"))
+        assertTrue("안경 versionName 1.7", gg.contains("versionName = \"1.7.1\""))
 
         val manifest = projectFile("phone", "AndroidManifest.xml").readText()
         assertEquals("폰 Activity 는 그대로 2개(탭은 MainActivity 안)", 2, Regex("<activity[\\s\\S]*?(?:/>|</activity>)").findAll(manifest).count())
@@ -82,7 +82,7 @@ class V16PhoneAuditTest {
         val svc = phoneSrc("TranslatorService.kt")
         assertTrue(svc.contains("fun suspendPhoneMic()"))
         assertTrue(svc.contains("fun resumePhoneMic()"))
-        assertTrue("마이크 루프도 제보 중엔 닫힘", svc.contains("!rt.pendingRequest && !rt.idlePaused && !rt.feedbackMicActive"))
+        assertTrue("마이크 루프도 제보 중엔 닫힘", svc.contains("!rt.idlePaused && !rt.feedbackMicActive"))
 
         val rec = phoneSrc("VoiceFeedbackRecorder.kt")
         assertTrue("AudioRecord 직접 녹음", rec.contains("AudioRecord(") && rec.contains("MediaRecorder.AudioSource.VOICE_RECOGNITION"))

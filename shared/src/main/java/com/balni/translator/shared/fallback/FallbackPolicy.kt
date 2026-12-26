@@ -40,6 +40,8 @@ object FallbackPolicy {
     const val KIND_CAPTIVE = "CAPTIVE"
     const val KIND_EXHAUSTED = "EXHAUSTED"
     const val KIND_SAFETY = "SAFETY"
+    /** v1.7.1-SESSION-GEN-GUARD-01: 세션 종료·새 세션이라 요청을 취소함 — ML Kit 폴백 금지 */
+    const val KIND_CANCELLED = "CANCELLED"
 
     const val MLKIT_NO_CONTEXT_BADGE = "문맥 없음"
 
@@ -101,6 +103,10 @@ object FallbackPolicy {
             return FallbackDecision(TranslationLane.MLKIT, reason, msg, false)
         }
 
+        if (errorKind == KIND_CANCELLED) {
+            // 세션 종료로 취소된 요청 — 폴백하지 않고 조용히 버린다
+            return FallbackDecision(TranslationLane.GEMINI, KIND_CANCELLED, "")
+        }
         if (errorKind == KIND_SAFETY) {
             return FallbackDecision(
                 TranslationLane.GEMINI, KIND_SAFETY,

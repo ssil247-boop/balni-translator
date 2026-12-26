@@ -56,11 +56,11 @@ class V15PhoneAuditTest {
 
     @Test fun `v1_5 완결성 - 버전 1_5 code 6 · 매니페스트 ACTION_SEND · 권한 추가 없음 · 키 하드코딩 0`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 8"))
-        assertTrue(pg.contains("versionName = \"1.7\""))
+        assertTrue(pg.contains("versionCode = 9"))
+        assertTrue(pg.contains("versionName = \"1.7.1\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 8"))
-        assertTrue(gg.contains("versionName = \"1.7\""))
+        assertTrue(gg.contains("versionCode = 9"))
+        assertTrue(gg.contains("versionName = \"1.7.1\""))
 
         val manifest = resource("AndroidManifest.xml")
         assertTrue("SHARE-IN: ACTION_SEND 필터", manifest.contains("android.intent.action.SEND"))
@@ -124,7 +124,7 @@ class V15PhoneAuditTest {
         assertTrue("데이터 절약 글자 우선 STT", repo.contains("if (dataSaver && audioPcm != null && audioPcm.isNotEmpty()) {"))
         assertTrue(repo.contains("OfflineSpeechRecognizer.recognize(context, sttLang) {"))
         assertTrue("데이터 절약은 1회 시도", repo.contains("val attempts = if (dataSaver && audioWav != null) 1 else"))
-        assertTrue(repo.contains("client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial)"))
+        assertTrue(repo.contains("client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial, isCancelled = isCancelled)"))
         assertTrue(repo.contains("DataSaverPolicy.estimateLine(audioSec, textFirst = audioWav == null, textLen = typedText?.length ?: 0)"))
         assertTrue(repo.contains("OfflineSpeechRecognizer.recognize(context, sourceLang)"))
         // GeminiClient maxAttempts
@@ -148,9 +148,10 @@ class V15PhoneAuditTest {
         assertTrue("프로필 문맥", rt.contains("prepNote = effectivePrepNote()"))
         // 말풍선 데이터
         assertTrue(rt.contains("langName = if (idx == 0) LangRegistry.ttsName(lang) else \"\""))
-        assertTrue(rt.contains("koSource = if (isMine) koPages.getOrElse(idx) { emptyList() }.joinToString(\" \") else \"\""))
-        assertTrue("v1.5/v1.7: 원문 120자 상한 유지", rt.contains("TextCut.safeTruncate(it, 120)") && rt.contains("TextCut.safeTruncate(r.targetText, 120)"))
-        assertTrue("태국어 줄바꿈 langTag", rt.contains("TextCut.paginate(mainRaw, 448f, sizeForWrap, lineCount, \"th\")"))
+        assertTrue(rt.contains("koSource = mp.koText(idx)"))
+        assertTrue("v1.5/v1.7: 상대 말 원문 120자 상한 유지", rt.contains("TextCut.safeTruncate(r.targetText, 120)"))
+        assertTrue("태국어 줄바꿈 langTag", rt.contains("BubblePagePolicy.paginateOther(mainRaw, hasReplies)") &&
+            projectFile("shared", "src/main/java/com/balni/translator/shared/hud/BubblePagePolicy.kt").readText().contains("\"th\""))
         assertTrue(rt.contains("var lang = activeTargetLang()") || rt.contains("val lang = activeTargetLang()"))
         // LOG-TIME
         assertTrue(rt.contains("sessionLogOriginMs = lastActivityAtMs"))
@@ -262,7 +263,7 @@ class V15PhoneAuditTest {
             assertTrue("Settings R.id.$id", s.contains("R.id.$id"))
         }
         assertTrue(s.contains("CallTranslationPolicy.SETTING_NOTE"))
-        assertTrue(s.contains("OfflinePhrasePack.buttonLabel(UiPolicy.langLabel(lang))"))
+        assertTrue(s.contains("OfflinePhrasePack.buttonLabel(label)"))
         assertTrue(s.contains("TranslatorRuntime.requestOfflinePack()"))
         assertTrue(s.contains("private fun confirmTripWipe()"))
         assertTrue(s.contains("TripWipePolicy.CONFIRM_TITLE") && s.contains("TripWipePolicy.CONFIRM_BODY"))

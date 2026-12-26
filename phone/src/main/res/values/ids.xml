@@ -2,6 +2,8 @@
 <resources>
     <!-- v1.7-PHONE-BATTERY-DISPLAY-01: 폰·안경 배터리 상시 표시 -->
     <item name="tvBattery" type="id" />
+    <!-- v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 오프라인 팩 버튼 아래 진행 상태 안내 -->
+    <item name="tvOfflinePackStatus" type="id" />
     <!-- v1.6 -->
     <item name="btnTabTranslate" type="id" />
     <item name="btnTabFeedback" type="id" />

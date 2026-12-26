@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 18개 언어(+지역 변이 3종) 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 8 / versionName 1.7)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 8 / versionName 1.7)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 9 / versionName 1.7.1)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 9 / versionName 1.7.1)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29` · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.7.1 (versionCode 9)**: 빠른 발화 중간 분할 뒤 뒷말 증발 수정 · 답장 음성 뒤 폰 마이크 먹통 수정 · 번역 중 다음 발화 실제 큐잉·드레인 · 스트림 잘림 시 lean 재요청 누락 수정 · 3단 말풍선 페이지를 말풍선 실측 폭(380px)·줄 수 기준으로 나누고 최대 페이지 수 동기화 · 세션 종료 뒤 늦은 응답 폐기(`SessionGeneration`) · 전화 통역 모드 5초 자동 OFF 회귀 수정·안경 경로 통화 감지 · `TranslatorService` 생명주기(`START_NOT_STICKY`·FGS 예외 롤백·`onTimeout/onDestroy` 동기화) · 자동 감지 오프라인 ML Kit/데이터 절약 STT 언어 통일 · 오프라인 STT 마이크 해제 · 안경 SPP 비동기 큐·중복 연결 정리 · 설정 `이 나라 오프라인 팩 받기` 버튼 무반응 수정(상태 안내·Toast·10문장 미리보기/다시 받기·오타). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.7 (versionCode 8)**: 안경 HUD **바탕화면(흐린 옅은 녹색 배경) 제거 → 완전 투명**(글자·아이콘·1px 테두리만, 채움 박스 0) · 폰 헤더에 **폰·안경 배터리 `%` 상시 표시**(미연결/미수신 `--%`) · 빠른 외국인 발화 대응(**스트리밍 자막** `:streamGenerateContent` → 실패 시 `:generateContent` 폴백 · 4.5초 뒤 호흡 틈 **중간 분할** · 번역 중 다음 발화 **큐잉**) · 자동 감지 답장 TTS 언어 수정 · 긴 내 말 3단 말풍선 `…` 표시·페이지 분배·발음 중복 제거 · 답장 대기 페이지 넘김 유지 · 장문 토큰(내 말 1,200·lean 1,600·`MAX_TOKENS` 감지) · 키스트립 중국어/베트남어/태국어/프랑스어 · 답장 음성 선택 마이크 가드 · 번역 실패 시 턴 유지 · 날짜/숫자 오해 힌트. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.6 (versionCode 7)**: 폰 `음성제보` 탭(말로 제보 → "음성제보/음성저장" → STT 글 + `.m4a` 자동 저장 · 통역 마이크 일시 해제) · 앱 종료 시 비공개 GitHub `translator-feedback/` 자동 업로드(WorkManager 백오프·dedupe·private 검증·토큰 미하드코딩) · 우리말 발화 표시 ① 한글 원문 → ② 외국어 원문 → ③ 한글 발음 · 선택 답변 스피커 버튼 = 현지어 TTS · 안경테 원터치 = 나↔상대 화자 즉시 전환 · 상대 질문 뒤 최대 10초 대기(`10→0` 카운트·0.4초 에코 가드·자동 상대 차례 전환). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.5 (versionCode 6):** 화자별 아바타+꼬리 말풍선 HUD · `LangRegistry` 18개 언어(nl·ms·yue·ar + 변이 en-GB/es-419/pt-BR) · 자동 감지 보강(지원 밖도 한국어 번역 보존·감지 언어로 내 말/TTS) · NET VALIDATED 오판 제거 · 오프라인 필수 문장 팩 10문장 · 전화 통역 모드(옵트인) · 데이터 절약(글자 우선) · 로그 타임코드 상대시간 · 옵트인 6개월 대화 기록함 · 응급 카드(40개국 원탭 다이얼+의료 카드 180°) · TTS 로케일 세분화 · 야외 프리셋(1.0/30초) · 조용한 곳 모드 · 태국어 단어 줄바꿈 · RTL · 키정보 국제화 · 초기화 현지시각 · 답장 2줄 · `ACTION_SEND` 공유 수신 · 프로필 팩 · 여행 전 일괄 비우기 · `Locale.ROOT` · 글리프 QA. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
@@ -40,8 +41,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.7.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 8 · versionName 1.7 |
-| `BalniTranslator-Glasses-v1.7.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 8 · versionName 1.7 |
+| `BalniTranslator-Phone-v1.7.1.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 9 · versionName 1.7.1 |
+| `BalniTranslator-Glasses-v1.7.1.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 9 · versionName 1.7.1 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 
@@ -76,7 +77,7 @@
 - 키 전송: **`x-goog-api-key` 헤더로만**. URL 쿼리(`?key=`)에 넣지 않으며, 보내기 전 URL 검증(`GeminiSecurity.assertSafeUrl`).
 - **대화 원문·음성은 저장하지 않습니다.** 최근 번역 1건(복원용)과 날짜별 사용량 합계(횟수·토큰)만 이 기기에 남습니다.
 - 로그에 발화 원문·API 키를 남기지 않습니다(정적 테스트로 강제).
-- 안경 링크: **본드(페어링) 기기만** 접속(secure RFCOMM 우선 → insecure 폴백), writer `synchronized`.
+- 안경 링크: **본드(페어링) 기기만** 접속(secure RFCOMM 우선 → insecure 폴백), 연결별 송신 스레드 + 유한 큐(v1.7.1 — 메인 스레드 동기 write/flush 0, 64KB 줄 상한).
 - 펌업: 새 APK 내려받기에 **4자리 비밀번호 게이트**(솔트 + SHA-256 해시로만 검증, 원문은 코드·테스트·문서에 없음). 입력란은 항상 공란·`numberPassword`·보기/복사 불가.
 
 ---

@@ -35,6 +35,14 @@ object AutoLangDetect {
 
     fun displayName(code: String): String = LangRegistry.label(code)
 
+    /**
+     * v1.7.1-AUTOLANG-OFFLINE-MLKIT-01: 자동 감지 모드에서 실제로 쓸 대상 언어.
+     * 자동 감지가 지원 언어를 잡았으면 그 언어, 아니면 수동으로 고른 언어([manualTargetLang]).
+     * 오프라인 ML Kit 폴백·데이터 절약 STT·TTS 가 모두 이 값 하나를 쓴다.
+     */
+    fun effectiveTargetLang(autoLangMode: Boolean, detected: String, manualTargetLang: String): String =
+        if (autoLangMode && detected.isNotBlank()) detected else manualTargetLang
+
     fun unsupportedNotice(detected: String): String =
         "감지한 언어(${if (detected.isBlank()) "알 수 없음" else detected})는 지원 밖 — 원문만 보여 드려요"
 

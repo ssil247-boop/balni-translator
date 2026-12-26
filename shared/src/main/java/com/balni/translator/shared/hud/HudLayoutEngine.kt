@@ -382,6 +382,23 @@ object HudLayoutEngine {
     /** 글자 폭 근사 — 안경 monospace: 한글 1em, 라틴 0.58em, 숫자 0.62em, 공백 0.40em */
     fun estimateWidth(text: String, sizePx: Float): Float = TextMetrics.widthPx(text, sizePx)
 
+    /**
+     * v1.7.1-BUBBLE-PAGE-FIT-FIX-01: 폰이 말풍선 실측 폭으로 이미 나눈 페이지 글자를 그대로 쓴다.
+     *  `\n` 으로 나뉜 줄이 모두 폭 안에 들어오고 줄 수 상한 안이면 다시 줄바꿈하지 않는다 —
+     *  다시 줄바꿈하면 태국어 같은 무공백 문자의 단어 경계가 틀어져 줄이 넘치고 `…` 로 잘릴 수 있다.
+     */
+    fun pageWrap(raw: String, maxW: Float, font: Float, maxLines: Int): WrapResult {
+        val clean = raw.replace("\r", "").trim()
+        if (clean.isEmpty() || maxLines <= 0) return WrapResult(emptyList(), false, clean)
+        if (clean.contains('\n')) {
+            val explicit = clean.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (explicit.isNotEmpty() && explicit.size <= maxLines && explicit.all { estimateWidth(it, font) <= maxW * 1.02f }) {
+                return WrapResult(explicit, false, "")
+            }
+        }
+        return TextCut.wrap(clean, maxW, font, maxLines, "th")
+    }
+
     /** [maxWidth] 에 맞게 오른쪽 끝을 `…` 로 줄인다(그래핌 안전). */
     fun fitTextToWidth(text: String, maxWidth: Float, sizePx: Float): String {
         val t = text.trim()
@@ -860,11 +877,26 @@ object HudLayoutEngine {
             var pronMaxW = innerW
             if (mineSteps) {
                 val koRaw = subtitle.koSource.replace("\n", " ").trim()
+                val koSourceRaw = subtitle.koSource.trim()
                 val foreign = subtitle.original.trim().ifBlank { subtitle.main.replace("\n", " ").trim() }
+                val origRawText = subtitle.original.trim().ifBlank { subtitle.main.trim() }
                 val mainFlat = subtitle.main.replace("\n", " ").trim()
-                val pronRaw = subtitle.pronunciation.trim().let {
-                    if (it.isNotBlank() && it != foreign) it
-                    else if (mainFlat.isNotBlank() && mainFlat != foreign && mainFlat != koRaw) mainFlat else ""
+                // v1.7.1-BUBBLE-PAGE-FIT-FIX-01: 페이지로 나뉜 발음 조각(subtitle.main)을 먼저 쓴다 —
+                //  첫 페이지가 전체 발음(pronunciation)을 다시 받아 줄 수를 넘겨 잘리지 않게 한다.
+                //  단, 옛 메시지처럼 main 이 발음과 무관한 값이면(접두사가 아니면) pronunciation 을 쓴다.
+                val pronField = subtitle.pronunciation.trim()
+                val mainNoSp = mainFlat.replace(" ", "")
+                val pronNoSp = HangulPronunciation.normalize(pronField).replace(" ", "")
+                val mainIsPronFragment = mainFlat.isNotBlank() && mainFlat != foreign && mainFlat != koRaw && when {
+                    pronNoSp.isEmpty() -> true
+                    mainNoSp.isEmpty() -> false
+                    pronNoSp.startsWith(mainNoSp) -> true
+                    else -> false
+                }
+                val pronRaw = when {
+                    mainIsPronFragment -> subtitle.main.trim()   // 페이지 줄바꿈(\n) 보존 — 다시 줄바꿈하지 않는다
+                    pronField.isNotBlank() && pronField != foreign -> pronField
+                    else -> ""
                 }
                 val tagSize = 12f * scale
                 koTagW = estimateWidth("내 말 · KO", tagSize) + 8f * scale
@@ -883,10 +915,11 @@ object HudLayoutEngine {
                     return out
                 }
                 fun wrapSteps(maxKo: Int, maxOrig: Int, maxPron: Int): Triple<List<String>, List<String>, List<String>> {
-                    val aW = TextCut.wrap(koRaw, koMaxW, aFont, maxKo, "th")
+                    // v1.7.1: 폰이 실측 폭으로 나눈 페이지 줄(\n)은 그대로 쓰고, 없으면 같은 설정으로 줄바꿈한다
+                    val aW = pageWrap(koSourceRaw, koMaxW, aFont, maxKo)
                     val a = cutLines(aW, koMaxW, aFont)
-                    val b = if (foreign.isBlank() || maxOrig <= 0) emptyList() else cutLines(TextCut.wrap(foreign, origMaxW, BUBBLE_FONT_MID * scale, maxOrig, "th"), origMaxW, BUBBLE_FONT_MID * scale)
-                    val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else cutLines(TextCut.wrap(pronRaw, pronMaxW, pronFont, maxPron, "th"), pronMaxW, pronFont)
+                    val b = if (origRawText.isBlank() || maxOrig <= 0) emptyList() else cutLines(pageWrap(origRawText, origMaxW, BUBBLE_FONT_MID * scale, maxOrig), origMaxW, BUBBLE_FONT_MID * scale)
+                    val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else cutLines(pageWrap(pronRaw, pronMaxW, pronFont, maxPron), pronMaxW, pronFont)
                     return Triple(a, b, c)
                 }
                 fun stepsHeight(koFont: Float, nA: Int, nB: Int, nC: Int): Float {
@@ -924,6 +957,9 @@ object HudLayoutEngine {
                 val bigRaw: String
                 val midRaw: String
                 val smallRaw: String
+                // v1.7.1: 줄바꿈(\n)을 보존한 페이지 원문 — 렌더러가 다시 줄바꿈하지 않게
+                val bigPage: String
+                val midPage: String
                 if (isMine) {
                     val foreign = subtitle.original.trim().ifBlank { subtitle.main.replace("\n", " ").trim() }
                     val mainFlat = subtitle.main.replace("\n", " ").trim()
@@ -934,10 +970,14 @@ object HudLayoutEngine {
                     // v1.7-HUD-MINE-CARD-FIT-01: 레거시 분기 발음 중복 제거 — 큰 줄과 같은 발음은 다시 그리지 않는다
                     midRaw = if (pron.isNotBlank() && pron != foreign) pron else ""
                     smallRaw = subtitle.koSource.trim()
+                    bigPage = subtitle.original.trim().ifBlank { subtitle.main.trim() }
+                    midPage = midRaw
                 } else {
                     bigRaw = subtitle.main.replace("\n", " ").trim()
                     midRaw = ""
                     smallRaw = subtitle.original.trim()
+                    bigPage = subtitle.main.trim()
+                    midPage = ""
                 }
                 rtlBig = rtlPolicy.alignRight(bigRaw, null)
                 rtlSmall = rtlPolicy.alignRight(smallRaw, null)
@@ -955,9 +995,9 @@ object HudLayoutEngine {
                     return out
                 }
                 fun bubbleWrapped(bigFont: Float, maxBig: Int, maxSmall: Int): Triple<List<String>, List<String>, List<String>> {
-                    val b = cutBig(TextCut.wrap(bigRaw, innerW, bigFont, maxBig, "th"), bigFont, innerW)
-                    val m = if (midRaw.isBlank()) emptyList() else cutBig(TextCut.wrap(midRaw, innerW, BUBBLE_FONT_MID * scale, 2, "th"), BUBBLE_FONT_MID * scale, innerW)
-                    val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else cutBig(TextCut.wrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall, "th"), BUBBLE_FONT_SMALL * scale, smallMaxW)
+                    val b = cutBig(pageWrap(bigPage, innerW, bigFont, maxBig), bigFont, innerW)
+                    val m = if (midPage.isBlank()) emptyList() else cutBig(pageWrap(midPage, innerW, BUBBLE_FONT_MID * scale, 2), BUBBLE_FONT_MID * scale, innerW)
+                    val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else cutBig(pageWrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall), BUBBLE_FONT_SMALL * scale, smallMaxW)
                     return Triple(b, m, s)
                 }
                 var t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2)

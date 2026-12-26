@@ -633,6 +633,26 @@ object GeminiStream {
 }
 
 /**
+ * v1.7.1-STREAM-LEAN-FALLBACK-01: 스트리밍 결과에 따른 다음 행동 — 순수 정책.
+ *
+ *  · 완성된 결과(truncated=false) → 그대로 사용(DONE)
+ *  · MAX_TOKENS 로 잘렸거나 스트림 JSON 이 미완성으로 끊김(truncated=true) → **비스트리밍 재시도 없이 바로** lean 1회(RETRY_LEAN)
+ *  · SAFETY 차단 → 그대로 안내(SAFETY, 폴백 금지)
+ *  · SSE 가 아니거나 빈 응답 → 기존 :generateContent 폴백(FALLBACK_NON_STREAM)
+ */
+object StreamRetryPolicy {
+    enum class Action { DONE, SAFETY, RETRY_LEAN, FALLBACK_NON_STREAM }
+
+    fun afterStream(hasResult: Boolean, truncated: Boolean, blocked: Boolean, events: Int = 0): Action = when {
+        blocked -> Action.SAFETY
+        hasResult && !truncated -> Action.DONE
+        hasResult && truncated -> Action.RETRY_LEAN
+        truncated && events > 0 -> Action.RETRY_LEAN
+        else -> Action.FALLBACK_NON_STREAM
+    }
+}
+
+/**
  * requestId 멱등 캐시 — 같은 턴의 재시도(타임아웃 후 재전송)가 와도 이미 받은 결과가 있으면
  * **API 를 다시 부르지 않는다**(중복 과금·중복 표시 방지). TTL 10분, 최대 32건.
  */

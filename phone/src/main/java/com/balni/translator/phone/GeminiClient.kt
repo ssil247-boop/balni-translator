@@ -7,6 +7,7 @@ import com.balni.translator.shared.engine.GeminiProtocol
 import com.balni.translator.shared.engine.GeminiSecurity
 import com.balni.translator.shared.engine.GeminiStream
 import com.balni.translator.shared.engine.IdempotencyStore
+import com.balni.translator.shared.engine.StreamRetryPolicy
 import com.balni.translator.shared.engine.TranslationRequest
 import com.balni.translator.shared.engine.TranslationResult
 import com.balni.translator.shared.fallback.FallbackPolicy
@@ -22,10 +23,14 @@ import java.net.URL
  *
  * · URL: `…/v1beta/models/{model}:generateContent` — **키는 URL 에 넣지 않고 `x-goog-api-key` 헤더로만** 보낸다.
  * · v1.7-FAST-SPEECH-STREAM-CHUNK-01: `onPartial` 이 있으면 **`:streamGenerateContent?alt=sse`** 로 먼저 보내
- *   번역 글자가 나오는 대로 즉시 [onPartial] 로 흘린다. 스트리밍이 안 되는 응답(4xx·파싱 불가·연결 실패)이면
+ *   번역 글자가 나오는 대로 즉시 [onPartial] 로 흘린다. 스트리밍이 안 되는 응답(4xx·SSE 아님·연결 실패)이면
  *   **`:generateContent` 로 폴백**한다(키·헤더·백오프 규칙 동일).
  * · v1.7-LONG-UTTERANCE-BUDGET-01: `finishReason=MAX_TOKENS` 면 되묻기·발음가이드를 뺀 **lean 요청(1,600 토큰)** 을
  *   한 번 더 보내 잘린 부분을 채운다. 그래도 안 되면 나온 데까지 돌려준다.
+ * · v1.7.1-STREAM-LEAN-FALLBACK-01: **스트리밍** 결과가 `truncated=true`(MAX_TOKENS 또는 미완성 JSON 절단)면
+ *   비스트리밍 재시도를 건너뛰고 **바로 lean 1회**만 보낸다(최악 호출 3회·지연 폭증 완화).
+ * · v1.7.1-SESSION-GEN-GUARD-01: [isCancelled] 가 true 면(세션 종료·새 세션) 남은 재시도·스트림 읽기를 멈추고
+ *   `cancelled=true` 로 돌려준다 — 호출부는 ML Kit 폴백 없이 버린다.
  * · v1.1 타임아웃 단축 — 연결 5초 · 응답 12초 (SSE 는 연결·조각 간 12초), 지수 백오프(0.5s → 1s → 2s, 최대 3회).
  *   429 는 재시도하지 않고 즉시 오프라인 폴백.
  * · **HTTP 200 파싱 실패는 재전송하지 않는다**(같은 요청을 다시 보내도 같은 응답).
@@ -54,22 +59,27 @@ class GeminiClient(
         val fromCache: Boolean = false,
         /** v1.7: 스트리밍으로 받았는가 · MAX_TOKENS 로 잘렸는가 */
         val streamed: Boolean = false,
-        val truncated: Boolean = false
+        val truncated: Boolean = false,
+        /** v1.7.1: 세션 종료로 취소됐는가 */
+        val cancelled: Boolean = false
     )
 
     /**
      * @param onPartial 스트리밍 중간 결과(글자가 나오는 대로) — null 이면 비스트리밍만.
      *                  호출 스레드(백그라운드)에서 불리므로 UI 반영은 호출부가 main 으로 옮긴다.
+     * @param isCancelled 세션 세대가 바뀌었는지 — true 면 남은 요청·재시도·스트림 읽기를 멈춘다.
      */
     fun call(
         request: TranslationRequest,
         nowMs: Long = System.currentTimeMillis(),
         maxAttempts: Int = BackoffPolicy.MAX_ATTEMPTS,
-        onPartial: ((TranslationResult) -> Unit)? = null
+        onPartial: ((TranslationResult) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
     ): CallResult {
         val key = apiKey.trim()
         if (key.isBlank()) return CallResult(null, FallbackPolicy.KIND_NO_KEY, "API 키가 없습니다")
         val attempts = maxAttempts.coerceIn(1, BackoffPolicy.MAX_ATTEMPTS)
+        if (isCancelled()) return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", cancelled = true)
 
         idempotency.get(request.requestId, nowMs)?.let { cached ->
             return CallResult(cached.copy(elapsedMs = 0L), fromCache = true)
@@ -87,18 +97,41 @@ class GeminiClient(
 
         // v1.7 ①: 스트리밍 먼저(지원·성공하면 나오는 대로 onPartial) — 안 되면 아래 비스트리밍으로 폴백
         if (onPartial != null) {
-            val streamed = tryStreaming(safeRequest, model, key, headers, onPartial)
-            if (streamed != null) return streamed
+            val streamed = tryStreaming(safeRequest, model, key, headers, onPartial, isCancelled)
+            if (streamed != null) {
+                // v1.7.1: 결과 종류에 따라 DONE / SAFETY / RETRY_LEAN / FALLBACK_NON_STREAM
+                val action = StreamRetryPolicy.afterStream(
+                    hasResult = streamed.result != null,
+                    truncated = streamed.truncated,
+                    blocked = streamed.errorKind == FallbackPolicy.KIND_SAFETY,
+                    events = if (streamed.result != null || streamed.truncated) 1 else 0
+                )
+                when (action) {
+                    StreamRetryPolicy.Action.DONE -> return streamed
+                    StreamRetryPolicy.Action.SAFETY -> return streamed
+                    StreamRetryPolicy.Action.RETRY_LEAN -> {
+                        // v1.7.1: 스트리밍이 잘렸으면(MAX_TOKENS·미완성 JSON) 비스트리밍 재시도 없이 바로 lean 1회
+                        Log.i(TAG, "스트리밍 MAX_TOKENS·미완성 잘림 → lean 재요청(비스트리밍 재시도 생략)")
+                        val lean = retryLean(safeRequest, model, url, headers, isCancelled)
+                        if (lean.cancelled) return lean
+                        if (lean.result != null) return lean.copy(streamed = true)
+                        if (streamed.result != null) return streamed
+                        return lean
+                    }
+                    StreamRetryPolicy.Action.FALLBACK_NON_STREAM -> { /* 아래 비스트리밍 폴백 */ }
+                }
+            }
+            if (isCancelled()) return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", cancelled = true)
             Log.i(TAG, "스트리밍 미지원·실패 → :generateContent 폴백")
         }
 
         val body = GeminiProtocol.buildBody(safeRequest).toByteArray(Charsets.UTF_8)
-        var res = execute(safeRequest, model, url, body, headers, attempts)
+        var res = execute(safeRequest, model, url, body, headers, attempts, isCancelled)
+        if (res.cancelled) return res
         // v1.7 ⑦: MAX_TOKENS 로 잘렸으면 lean(되묻기·발음가이드 생략 · 1,600 토큰)으로 한 번 더
         if (res.truncated) {
             Log.i(TAG, "MAX_TOKENS 잘림 → lean 재요청")
-            val leanBody = GeminiProtocol.buildBody(safeRequest, lean = true).toByteArray(Charsets.UTF_8)
-            val lean = execute(safeRequest, model, url, leanBody, headers, 1)
+            val lean = retryLean(safeRequest, model, url, headers, isCancelled)
             if (lean.result != null) return lean
             if (res.result != null) return res
             return lean
@@ -106,13 +139,27 @@ class GeminiClient(
         return res
     }
 
-    /** 스트리밍 시도 — 성공/안전차단/해석불가는 그대로 돌려주고, **폴백해야 하면 null** */
+    /** lean(되묻기·발음가이드 생략 · 1,600 토큰) 1회 재요청 — 실패해도 재시도하지 않는다 */
+    private fun retryLean(
+        safeRequest: TranslationRequest,
+        model: String,
+        url: String,
+        headers: Map<String, String>,
+        isCancelled: () -> Boolean
+    ): CallResult {
+        val leanBody = GeminiProtocol.buildBody(safeRequest, lean = true).toByteArray(Charsets.UTF_8)
+        val lean = execute(safeRequest, model, url, leanBody, headers, 1, isCancelled)
+        return lean
+    }
+
+    /** 스트리밍 시도 — 성공/안전차단/잘림은 그대로 돌려주고, **폴백해야 하면 null** */
     private fun tryStreaming(
         request: TranslationRequest,
         model: String,
         key: String,
         headers: Map<String, String>,
-        onPartial: (TranslationResult) -> Unit
+        onPartial: (TranslationResult) -> Unit,
+        isCancelled: () -> Boolean
     ): CallResult? {
         val url = GeminiModelPolicy.streamEndpoint(model)
         try {
@@ -123,6 +170,9 @@ class GeminiClient(
         val body = GeminiProtocol.buildBody(request).toByteArray(Charsets.UTF_8)
         val started = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
+        val acc = StringBuilder()
+        var events = 0
+        var code = 0
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -136,20 +186,22 @@ class GeminiClient(
                 setFixedLengthStreamingMode(body.size)
             }
             conn.outputStream.use { it.write(body) }
-            val code = conn.responseCode
+            code = conn.responseCode
             if (code !in 200..299) {
                 Log.w(TAG, "스트리밍 HTTP $code → 폴백")
                 return null
             }
-            val acc = StringBuilder()
             var lastPartialKey = ""
             var finishReason = ""
             var blocked = false
-            var events = 0
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 var line: String? = reader.readLine()
                 var total = 0
                 while (line != null && total < MAX_RESPONSE_BYTES) {
+                    if (isCancelled()) {
+                        try { conn.disconnect() } catch (_: Exception) {}
+                        return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", code, cancelled = true)
+                    }
                     total += line.length + 1
                     val ev = GeminiStream.parseLine(line)
                     if (ev != null) {
@@ -178,13 +230,20 @@ class GeminiClient(
                 )
             }
             if (accumulated.isBlank()) {
-                if (events == 0) return null   // SSE 가 아니거나 빈 응답 — 폴백
+                // SSE 가 아니거나 빈 응답 — 폴백
                 return null
             }
             val wrapped = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":${quote(accumulated)}}]}" +
                 (if (finishReason.isNotBlank()) ",\"finishReason\":\"$finishReason\"" else "") + "}]}"
             val ins = GeminiProtocol.inspectResponse(wrapped, request)
-            val result = ins.result ?: return null
+            val result = ins.result
+            if (result == null) {
+                // v1.7.1: 스트림 JSON 이 덜 와서 해석 불가 — 비스트리밍 3회 재시도 대신 바로 lean 1회로
+                return CallResult(
+                    null, FallbackPolicy.KIND_EMPTY_RESPONSE, "스트리밍 응답이 잘렸습니다 — 다시 요청합니다",
+                    code, streamed = true, truncated = true
+                )
+            }
             val finished = result.copy(
                 model = model,
                 engine = TranslationResult.ENGINE_GEMINI,
@@ -193,6 +252,14 @@ class GeminiClient(
             if (!ins.truncated) idempotency.put(finished, System.currentTimeMillis())
             return CallResult(finished, httpCode = code, streamed = true, truncated = ins.truncated)
         } catch (e: Exception) {
+            // v1.7.1: 스트림 도중 연결이 끊겨 글자가 일부라도 왔으면 미완성 절단 — 바로 lean 으로
+            if (acc.isNotBlank()) {
+                Log.w(TAG, "스트리밍 미완성 절단(${e.javaClass.simpleName}) → lean 전환")
+                return CallResult(
+                    null, FallbackPolicy.KIND_EMPTY_RESPONSE, "스트리밍 응답이 잘렸습니다(연결 끊김)",
+                    code, streamed = true, truncated = true
+                )
+            }
             Log.w(TAG, "스트리밍 실패(${e.javaClass.simpleName}) → 폴백")
             return null
         } finally {
@@ -207,13 +274,15 @@ class GeminiClient(
         url: String,
         body: ByteArray,
         headers: Map<String, String>,
-        attempts: Int
+        attempts: Int,
+        isCancelled: () -> Boolean = { false }
     ): CallResult {
         var attempt = 0
         var lastKind: String? = null
         var lastMessage = ""
         var lastCode = 0
         while (attempt < attempts) {
+            if (isCancelled()) return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", cancelled = true)
             val started = System.currentTimeMillis()
             try {
                 val (code, responseText) = post(url, body, headers)
@@ -279,9 +348,9 @@ class GeminiClient(
     }
 
     /** v1.3 텍스트 1콜(세션 요약 등) — 같은 헤더·키 규칙·타임아웃으로 보내고 원문 텍스트를 돌려준다 */
-    data class RawResult(val ok: Boolean, val text: String = "", val errorKind: String? = null, val message: String = "", val httpCode: Int = 0)
+    data class RawResult(val ok: Boolean, val text: String = "", val errorKind: String? = null, val message: String = "", val httpCode: Int = 0, val cancelled: Boolean = false)
 
-    fun callRaw(bodyJson: String, readTimeoutMs: Int = 15_000): RawResult {
+    fun callRaw(bodyJson: String, readTimeoutMs: Int = 15_000, isCancelled: () -> Boolean = { false }): RawResult {
         val key = apiKey.trim()
         if (key.isBlank()) return RawResult(false, errorKind = FallbackPolicy.KIND_NO_KEY, message = "API 키가 없습니다")
         val model = GeminiModelPolicy.normalize(modelId)
@@ -291,11 +360,13 @@ class GeminiClient(
         } catch (e: Exception) {
             return RawResult(false, errorKind = FallbackPolicy.KIND_BAD_REQUEST, message = e.message ?: "잘못된 엔드포인트")
         }
+        if (isCancelled()) return RawResult(false, errorKind = FallbackPolicy.KIND_CANCELLED, message = "취소됨", cancelled = true)
         var attempt = 0
         var lastKind: String? = null
         var lastMessage = ""
         var lastCode = 0
         while (attempt < BackoffPolicy.MAX_ATTEMPTS) {
+            if (isCancelled()) return RawResult(false, errorKind = FallbackPolicy.KIND_CANCELLED, message = "취소됨", cancelled = true)
             try {
                 val (code, text) = post(url, bodyJson.toByteArray(Charsets.UTF_8), GeminiSecurity.headers(key), readTimeoutMs)
                 if (code in 200..299) return RawResult(true, text, httpCode = code)

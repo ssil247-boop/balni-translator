@@ -61,6 +61,24 @@ object OfflinePhrasePack {
 
     fun label(): String = "오프라인 필수 문장 팩"
     fun buttonLabel(langLabel: String): String = "이 나라 오프라인 팩 받기 (${langLabel} · 10문장)"
+
+    /** v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: 설정 화면 미리보기 다이얼로그 본문 — 받아 둔 10문장 */
+    fun previewText(langLabel: String, phrases: List<OfflinePhrase>): String {
+        if (phrases.isEmpty()) return "받아 둔 ${langLabel} 오프라인 문장이 없어요"
+        val body = phrases.mapIndexed { i, p ->
+            val cat = p.category.ifBlank { "${i + 1}" }
+            val pron = if (p.pronunciation.isNotBlank()) "\n   🔊 ${p.pronunciation}" else ""
+            "${i + 1}. $cat · ${p.ko}\n   → ${p.text}$pron"
+        }.joinToString("\n")
+        return "${langLabel} · ${phrases.size}문장 (기기에 저장됨 · 통신 0회)\n\n$body"
+    }
+
+    /** v1.7.1: 설정 버튼 아래 상태 줄 — 진행 상태·받아 둔 팩 유무 */
+    fun settingStatusLine(langLabel: String, busy: Boolean, hasPack: Boolean, phraseCount: Int = 0): String = when {
+        busy -> "받는 중… (${langLabel} · ${COUNT}문장) — 잠시만 기다려 주세요"
+        hasPack -> "받아 둔 오프라인 팩 있음 (${langLabel} · ${if (phraseCount > 0) phraseCount else COUNT}문장) — 누르면 미리보기 / 다시 받기"
+        else -> "아직 받지 않음 (${langLabel} · ${COUNT}문장) — 누르면 온라인에서 한 번만 받아 둡니다"
+    }
     fun note(langLabel: String): String =
         "인사·가격·천천히·병원·약국·화장실·택시·집주인·은행·응급 10문장을 ${langLabel}로 미리 받아 둡니다. " +
             "받은 뒤에는 비행기 모드·지하철·차단망에서도 API 0회로 바로 보여 줄 수 있어요."

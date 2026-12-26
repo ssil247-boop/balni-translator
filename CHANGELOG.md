@@ -1,5 +1,22 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.7.1 (2026-12-27) — versionCode 9
+
+### 오류 점검 대기 목록 1~12번 전부 반영 (+v1.7 실기기 제보 1건)
+- **🎤 `CHUNK-DROP-FIX-01`**: 4.5초 호흡 틈·12초 강제 분할 뒤 번역 중(`pendingRequest`)이라 마이크 루프가 `vad.reset(); chunker.reset()` 으로 뒷말을 버리던 v1.7 회귀 수정 — `continuingUtterance` 로 뒷조각 계속 수집·조각 번호(0,1,2…) 부여(폰·안경 경로), 남은 무음/후속 발화는 VAD 종료로 별도 조각 처리. 답장 음성 인식은 `partIndex == 0`·`turn == "me"` 일 때만(`handleReplyVoice` 오인 차단), 상대 후속 말이면 앞 결과로 열린 답장 대기 종료, 조각 결과는 같은 화자 턴으로 맞춤(`expectedState`).
+- **🎙 `REPLY-MIC-RESUME-FIX-01`**: STT 콜백에서 상태와 상관없이 항상 `resumePhoneMic()` — 10초 만료·`KIND_PICK`·안경 1탭이 먼저 와도 폰 마이크가 죽지 않음. 기한이 지났으면 `remainMs = 1.5초` 로만 더 듣기.
+- **📥 `UTTERANCE-QUEUE-FIX-01`**: `TRANSLATING` 중에도 마이크 캡처(`translatingMic`)로 다음 발화를 실제로 `utteranceQueue` 에 큐잉하고 결과 뒤 `drainUtteranceQueue()` 로 이어 번역(폰·안경). `RESULT_OTHER` 를 `SHOW_OTHER`·`REPLY_WAIT` 에서도 받아 둘째 조각 뒤 턴이 `me` 로 남지 않게 `TurnStateMachine` 수정(`RESULT_MINE` 은 `SHOW_MINE` 유지).
+- **⚡ `STREAM-LEAN-FALLBACK-01`**: 스트림 `truncated=true` 에서 lean 재요청이 누락되던 것 수정 — `StreamRetryPolicy.afterStream` (DONE · RETRY_LEAN · SAFETY · FALLBACK_NON_STREAM). 스트림 JSON 미완성 절단·연결 끊김에 남은 글자가 있으면 비스트리밍 재시도 없이 바로 lean 1회(`retryLean`).
+- **📐 `BUBBLE-PAGE-FIT-FIX-01`**: `BubblePagePolicy` — 말풍선 실측 안쪽 폭 380px·태그 폭 제외·줄 수(내 말 ①28px·3줄 ②18px·2줄 ③24px·4줄, 상대 말 28px·답장 유무로 3/5줄·원문 18px·2줄)로 분배, 페이지 수 = 세 갈래 최대 페이지 수(긴 원문 페이지 숨김 0), 페이지 줄을 `\n` 그대로 넘겨 렌더러 `pageWrap` 이 다시 줄바꿈하지 않음(태국어 단어 경계 보존), `HudLayoutEngine` 발음 조각(`mainIsPronFragment`) 우선.
+- **🛡 `SESSION-GEN-GUARD-01`**: `SessionGeneration`(`startSession`/`stopSession` 마다 bump) — `handleOutcome`·`showStreamingPartial`·`sendFavorite`·직접 답변·`generateQuickGist`·`requestRescue`·`requestOfflinePack` 의 늦은 응답 폐기, `GeminiClient`/`TranslatorRepository` `isCancelled` 로 HTTP 취소(`cancelled=true`, `FallbackPolicy.KIND_CANCELLED` → ML Kit 폴백 없음).
+- **☎ `CALL-MODE-AUTO-OFF-FIX-01`**: `EchoGuard.onCallActive` 통화 true→false 전이에서만 모드 리셋(비활성 프레임 무시), `CallTranslationPolicy.armOnCall`/`shouldAutoOffNow` — 통화를 최초 감지한 뒤 비활성 전이에서만 자동 OFF. 안경 경로는 `pollCallModeOnGlassesPath` 0.5초 폴링으로 `AudioManager.mode` 감지.
+- **🔄 `FGS-LIFECYCLE-FIX-01`**: `onStartCommand` 세션 없음·`intent==null` 즉시 종료(`START_NOT_STICKY`), FGS 기동 예외 롤백(`onServiceStartFailed`), `onTimeout`·`onDestroy` → `onServiceStopped()` 동기화, 마이크 경로 변경용 서비스 재시작(`beginServiceRestart`)은 세션 유지.
+- **🌐 `AUTOLANG-OFFLINE-MLKIT-01`**: `AutoLangDetect.effectiveTargetLang` 을 오프라인 ML Kit 지원 판단·폴백·데이터 절약 STT 언어·안내 문구에 통일 적용.
+- **🔇 `OFFLINE-STT-MIC-SUSPEND-01`**: 오프라인 ML Kit·데이터 절약 STT 전후 `suspendPhoneMicForStt()`/`resumePhoneMicAfterStt()`.
+- **📡 `SPP-ASYNC-QUEUE-FIX-01`**: `SppOutboundQueue`(유한 큐·상태/자막 최신값 덮어쓰기·APK blocking·우선순위) + 연결별 송신 스레드(`GlassesLink.Session.writeLoop`) — 메인 스레드 동기 write/flush 제거, 같은 본드 주소 중복 세션 정리.
+- **📴 `OFFLINE-PACK-SETTING-BTN-FIX-01`** (v1.7 실기기 제보): `SettingsActivity` 에 `TranslatorRuntime.addListener/removeListener` 연결, 버튼 아래 상태 안내(`tvOfflinePackStatus`)·`받는 중…` 진행 표시·Toast·10문장 미리보기/[다시 받기] 다이얼로그, 오타 `계속 쓸 수 있어요` 수정.
+- 검증: JVM 333건(debug)/666건(debug+release) 0 fail — 신규 `V171SharedFeatureTest`(14)·`V171PhoneAuditTest`(14), 기존 계약 버전 9/1.7.1 갱신. HUD 겹침 0. 서명 `e1044484…7a8462` 유지.
+
 ## v1.7 (2026-12-26) — versionCode 8
 
 ### 대기 목록 1~11번 전부 반영

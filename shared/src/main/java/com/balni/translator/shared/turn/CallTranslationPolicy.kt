@@ -25,5 +25,16 @@ object CallTranslationPolicy {
     /** 통화가 끝났으면 자동 해제 */
     fun shouldAutoOff(callEnded: Boolean, wasCallActive: Boolean): Boolean = callEnded && wasCallActive
 
+    /**
+     * v1.7.1-CALL-MODE-AUTO-OFF-FIX-01: 통화 활성을 처음 감지하면 "통화를 봤다" 표시(sawCall)를 세운다.
+     * 통화 전에 미리 켜 둔 모드는 sawCall 이 서기 전까지 절대 자동 OFF 되지 않는다.
+     */
+    fun armOnCall(callActive: Boolean, callModeOn: Boolean, sawCall: Boolean): Boolean =
+        if (callActive && callModeOn) true else sawCall
+
+    /** 통화 활성을 한 번이라도 본 뒤 비활성으로 넘어간 전이에서만 자동 OFF */
+    fun shouldAutoOffNow(callActive: Boolean, callModeOn: Boolean, sawCall: Boolean): Boolean =
+        !callActive && callModeOn && sawCall
+
     fun toggleLabel(on: Boolean): String = if (on) LABEL_ON else LABEL_OFF
 }
