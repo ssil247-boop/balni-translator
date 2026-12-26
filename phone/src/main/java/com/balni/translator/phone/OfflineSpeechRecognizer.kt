@@ -32,9 +32,11 @@ object OfflineSpeechRecognizer {
 
     /**
      * @param language BCP-47 언어 코드("ko", "en", "ja", "zh")
+     * @param timeoutMs 인식 제한 시간 — v1.7: 답장 대기 남은 시간에 맞춘다(기본 15초)
      * @param onDone (인식된 문장 또는 null, 오류 안내 또는 null)
      */
-    fun recognize(context: Context, language: String, onDone: (String?, String?) -> Unit) {
+    fun recognize(context: Context, language: String, timeoutMs: Long = TIMEOUT_MS, onDone: (String?, String?) -> Unit) {
+        val limit = timeoutMs.coerceIn(1_000L, 60_000L)
         val app = context.applicationContext
         main.post {
             if (!isAvailable(app)) {
@@ -93,7 +95,7 @@ object OfflineSpeechRecognizer {
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 }
-                main.postDelayed(timeout, TIMEOUT_MS)
+                main.postDelayed(timeout, limit)
                 recognizer.startListening(intent)
             } catch (e: Exception) {
                 Log.w(TAG, "음성인식 시작 실패: ${e.javaClass.simpleName}")

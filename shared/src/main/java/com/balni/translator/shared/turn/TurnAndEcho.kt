@@ -194,9 +194,15 @@ class TurnStateMachine(initial: TurnState = TurnState.IDLE) {
                 turn = if (resumeState == TurnState.LISTEN_ME) TURN_ME else TURN_OTHER
             }
 
+            // v1.7-TURN-ERROR-KEEP-01: 번역 실패해도 말한 사람 차례를 그대로 유지한다(내 말 실패 → LISTEN_ME)
             TurnEvent.ERROR -> if (state == TurnState.TRANSLATING) {
-                state = TurnState.LISTEN_OTHER
-                turn = TURN_OTHER
+                if (turn == TURN_ME) {
+                    state = TurnState.LISTEN_ME
+                    turn = TURN_ME
+                } else {
+                    state = TurnState.LISTEN_OTHER
+                    turn = TURN_OTHER
+                }
             }
 
             TurnEvent.SILENCE_40S -> {}

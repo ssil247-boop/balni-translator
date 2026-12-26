@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- v1.7-PHONE-BATTERY-DISPLAY-01: 폰·안경 배터리 상시 표시 -->
+    <item name="tvBattery" type="id" />
     <!-- v1.6 -->
     <item name="btnTabTranslate" type="id" />
     <item name="btnTabFeedback" type="id" />

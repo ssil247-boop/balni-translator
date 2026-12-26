@@ -41,12 +41,12 @@ class V16PhoneAuditTest {
 
     @Test fun `v1_6 완결성 - 버전 1_6 code 7 · WorkManager 의존성 · 매니페스트 새 Activity 없음 · 토큰 하드코딩 0`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue("폰 versionCode 7", pg.contains("versionCode = 7"))
-        assertTrue("폰 versionName 1.6", pg.contains("versionName = \"1.6\""))
+        assertTrue("폰 versionCode 8 (v1.7)", pg.contains("versionCode = 8"))
+        assertTrue("폰 versionName 1.7", pg.contains("versionName = \"1.7\""))
         assertTrue("WorkManager 의존성", pg.contains("androidx.work:work-runtime-ktx"))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue("안경 versionCode 7", gg.contains("versionCode = 7"))
-        assertTrue("안경 versionName 1.6", gg.contains("versionName = \"1.6\""))
+        assertTrue("안경 versionCode 8 (v1.7)", gg.contains("versionCode = 8"))
+        assertTrue("안경 versionName 1.7", gg.contains("versionName = \"1.7\""))
 
         val manifest = projectFile("phone", "AndroidManifest.xml").readText()
         assertEquals("폰 Activity 는 그대로 2개(탭은 MainActivity 안)", 2, Regex("<activity[\\s\\S]*?(?:/>|</activity>)").findAll(manifest).count())

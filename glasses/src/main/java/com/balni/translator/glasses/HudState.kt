@@ -33,10 +33,18 @@ data class HudState(
 ) {
     val hasSubtitle: Boolean get() = subtitle != null
 
-    fun withSubtitle(message: SubtitleMessage): HudState = copy(
-        subtitle = message,
-        retainedStrip = if (message.strip.isNotBlank()) message.strip else retainedStrip
-    )
+    fun withSubtitle(message: SubtitleMessage): HudState {
+        // v1.7-REPLY-WAIT-PAGE-KEEP-01: 답장 대기 중 같은 턴의 다음 페이지(page>1)로 넘어가면 답장 제안을 유지한다
+        //  (새 턴 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다)
+        val sameTurnPage = replyMessage != null && message.page > 1 &&
+            replyMessage.id == "reply-" + message.id.substringBefore("-p")
+        return copy(
+            subtitle = message,
+            retainedStrip = if (message.strip.isNotBlank()) message.strip else retainedStrip,
+            replyMessage = if (sameTurnPage) replyMessage else null,
+            replySelected = if (sameTurnPage) replySelected else 0
+        )
+    }
 
     fun withStatus(message: StatusMessage): HudState = copy(
         status = message,

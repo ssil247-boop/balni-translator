@@ -116,8 +116,11 @@ class V11SharedFeatureTest {
 
     // ── Gemini SAFETY · 800 토큰 · 12턴/800자 · 톤 · 2지선다 ─────────
 
-    @Test fun `Gemini - 출력 800 토큰 · 문맥 12턴 800자 · 스키마에 meaning_note 와 reply_suggestions`() {
+    @Test fun `Gemini - 출력 800 토큰(상대 말) · 1200(내 말 v1_7) · 문맥 12턴 800자 · 스키마에 meaning_note 와 reply_suggestions`() {
         assertEquals(800, GeminiProtocol.MAX_OUTPUT_TOKENS)
+        assertEquals(800, GeminiProtocol.maxOutputTokens(Direction.TARGET_TO_KO))
+        assertEquals(1200, GeminiProtocol.maxOutputTokens(Direction.KO_TO_TARGET))
+        assertEquals(1600, GeminiProtocol.maxOutputTokens(Direction.KO_TO_TARGET, lean = true))
         assertEquals(12, GeminiProtocol.MAX_CONTEXT_TURNS)
         assertEquals(800, GeminiProtocol.MAX_CONTEXT_CHARS)
         val schema = GeminiProtocol.responseSchema()

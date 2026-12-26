@@ -161,7 +161,10 @@ class V14SharedFeatureTest {
         assertTrue(schema.contains("follow_ups"))
         assertTrue(GeminiProtocol.SYSTEM_PROMPT.contains("pronunciation_guide"))
         assertTrue(GeminiProtocol.SYSTEM_PROMPT.contains("follow_ups"))
+        // v1.7-LONG-UTTERANCE-BUDGET-01: 상대 말 800 유지 · 내 말은 1,200 상향
         assertEquals(800, GeminiProtocol.MAX_OUTPUT_TOKENS)
+        assertEquals(800, GeminiProtocol.maxOutputTokens(Direction.TARGET_TO_KO))
+        assertEquals(1200, GeminiProtocol.maxOutputTokens(Direction.KO_TO_TARGET))
 
         val req = TranslationRequest("r1", Direction.KO_TO_TARGET, "ja", text = "화장실이 어디에 있나요?")
         val body = GeminiProtocol.buildBody(req)
@@ -472,9 +475,11 @@ class V14SharedFeatureTest {
                 assertClean(normal, "normal $font $bat")
                 assertClean(eco, "eco $font $bat")
                 // 생태모드: 채움 박스 0 (배터리 채움·캡 제거), 테두리 1px
+                // v1.7-HUD-BG-BLACK-CLEAR-01: eco 뿐 아니라 모든 모드에서 채움 박스 0 (테두리만)
                 assertTrue("eco 채움 박스 0", eco.boxes.none { it.filled })
-                if (bat == 80) assertTrue("normal 은 채움 박스 있음", normal.boxes.any { it.filled })
+                assertTrue("normal 도 채움 박스 0 (v1.7)", normal.boxes.none { it.filled })
                 assertTrue("eco 테두리 1px", eco.boxes.filter { !it.filled }.all { it.strokeWidth <= 1f })
+                assertTrue("normal 테두리 1px 이하", normal.boxes.all { it.strokeWidth <= 1f })
                 // 텍스트 가독성 기준 유지 — 생태모드여도 본문 글자 크기는 일반 모드와 같다
                 fun mainSizes(f: HudFrame) = f.texts.filter { it.region == HudRegion.MAIN && it.bold && it.sizePx >= 24f && it.align == com.balni.translator.shared.hud.HudAlign.LEFT }.map { it.sizePx }.toSet()
                 assertEquals("글자 크기 유지 $font $bat", mainSizes(normal), mainSizes(eco))

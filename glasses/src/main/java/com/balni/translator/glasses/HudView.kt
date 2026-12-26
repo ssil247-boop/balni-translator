@@ -17,7 +17,8 @@ import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.hud.HudShade
 
 /**
- * 로키드 안경 HUD — 검정 바탕에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM).
+ * 로키드 안경 HUD — **바탕 없음(투명)** 에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM) 글자·아이콘·테두리만.
+ * (v1.7-HUD-BG-BLACK-CLEAR-01: 화면을 덮는 바탕 채움·저알파 녹색 박스를 모두 없앴다)
  * 좌표는 [HudLayoutEngine] 이 계산한 값을 그대로 그린다(폰 미리보기와 동일한 배치).
  *
  *  · 상단/중앙: 상대 말 한국어 번역 또는 내가 읽을 현지어 한글 발음 (30px 3줄 / 긴급 24px 3줄)
@@ -56,7 +57,6 @@ class HudView @JvmOverloads constructor(
     private val boxFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val bgPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
     // v1.5-AVATAR-BUBBLE-01: 꼬리 말풍선 둥근 테두리 · 삼각 꼬리 · 라인 사람 아이콘
     private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val tailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -139,8 +139,8 @@ class HudView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
+        // v1.7-HUD-BG-BLACK-CLEAR-01: 화면 전체를 덮는 바탕(검정 채움·옅은 녹색 박스)을 그리지 않는다.
+        //  안경 단색 녹색 MicroLED 는 칠하지 않은 픽셀(검정)이 곧 투명(실제 세계가 보임) — 글자·아이콘·테두리만 그린다.
         val frame = buildFrame(width, height)
         val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
         val sy = if (frame.height > 0) height.toFloat() / frame.height else 1f
@@ -222,6 +222,8 @@ class HudView @JvmOverloads constructor(
     init {
         // v1.2 P0-04: clickable 뷰로 등록해 터치 DOWN 을 확실히 소비한다
         isClickable = true
+        // v1.7-HUD-BG-BLACK-CLEAR-01: 뷰 바탕도 투명(그리지 않음) — 채움 0
+        setBackgroundColor(Color.TRANSPARENT)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean =

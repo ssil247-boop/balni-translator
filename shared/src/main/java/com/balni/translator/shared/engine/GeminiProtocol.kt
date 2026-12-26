@@ -131,6 +131,8 @@ object GeminiModelPolicy {
     const val QUALITY_MODEL = "gemini-3.8-flash"
     const val ENDPOINT_PREFIX = "https://generativelanguage.googleapis.com/v1beta/models/"
     const val ENDPOINT_SUFFIX = ":generateContent"
+    /** v1.7-FAST-SPEECH-STREAM-CHUNK-01: 스트리밍 응답(SSE) — 실패하면 :generateContent 로 폴백한다 */
+    const val STREAM_ENDPOINT_SUFFIX = ":streamGenerateContent?alt=sse"
 
     /** 2026-12-01 API 종료된 모델 — 금지 */
     val RETIRED_MODELS = setOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.0-flash-lite")
@@ -154,6 +156,9 @@ object GeminiModelPolicy {
     }
 
     fun endpoint(modelId: String?): String = ENDPOINT_PREFIX + normalize(modelId) + ENDPOINT_SUFFIX
+
+    /** v1.7: 스트리밍(SSE) 엔드포인트 — 같은 키 헤더(x-goog-api-key)만 쓰고 URL 에 키를 넣지 않는다 */
+    fun streamEndpoint(modelId: String?): String = ENDPOINT_PREFIX + normalize(modelId) + STREAM_ENDPOINT_SUFFIX
 
     /** 무료 티어 하루 요청 한도(공개 실측 기준) — Flash-Lite 500 RPD, Flash 20 RPD */
     fun freeRpdLimit(modelId: String?): Int = when (normalize(modelId)) {
@@ -210,9 +215,20 @@ object GeminiProtocol {
 
     const val MAX_CONTEXT_TURNS = 12
     const val MAX_CONTEXT_CHARS = 800
+    /** v1.7-LONG-UTTERANCE-BUDGET-01: 기본 800 토큰은 짧은 상대 말용 — 내 말(3단: 원문+외국어+발음+발음가이드+되묻기)은 상향한다 */
     const val MAX_OUTPUT_TOKENS = 800
+    const val MAX_OUTPUT_TOKENS_KO = 1_200
+    /** v1.7: MAX_TOKENS 로 잘렸을 때 한 번 더 쓰는 간소(lean) 재요청 — 되묻기·발음가이드 생략 */
+    const val MAX_OUTPUT_TOKENS_LEAN = 1_600
     const val TEMPERATURE = 0.1
     const val MAX_REPLY_SUGGESTIONS = 2
+
+    /** 방향별 최대 출력 토큰 — 상대 말 800 · 내 말 1,200 · 잘림 재요청(lean) 1,600 */
+    fun maxOutputTokens(direction: Direction, lean: Boolean = false): Int = when {
+        lean -> MAX_OUTPUT_TOKENS_LEAN
+        direction == Direction.KO_TO_TARGET -> MAX_OUTPUT_TOKENS_KO
+        else -> MAX_OUTPUT_TOKENS
+    }
 
     /** finishReason 이 안전 차단을 뜻하는 값들 */
     val BLOCKED_FINISH_REASONS = setOf(
@@ -227,6 +243,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
 - Keep numbers, prices, amounts, times, dates, gate/seat/room numbers, codes (F-6-1, A-2026-121, net-30, 010-1234-5678), names and negation exactly, in their original script. Never convert currencies or units on your own, never round, drop or transliterate proper nouns or place/brand names.
 - If the utterance is a greeting, pleasantry, hesitation or very short answer, still give a natural, idiomatic equivalent instead of a literal one.
 - meaning_note: if the utterance has slang, sarcasm, idiom, or cultural nuance that the literal translation misses, write a short Korean note (max 30 chars). Otherwise "".
+- meaning_note (ambiguous numbers/dates — v1.7): ALSO fill meaning_note with a short Korean hint (max 30 chars) whenever a number, date or time could be misread, even if there is no slang — e.g. "MM/DD vs DD/MM: 03/04 = 3월 4일 or 4월 3일", "14h30 = 14:30", "15 vs 50 (fifteen/fifty)", "50k = 50,000". Keep the translation itself unchanged; never add an extra field or call.
 - pronunciation_hangul = how a Korean speaker naturally reads the target sentence aloud, written in smooth Hangul syllables close to the real sound (e.g. "Where is the gate?" -> "웨어 이즈 더 게이트?"). Never Latin letters or romanization.
 - pronunciation_guide: ONLY when direction=ko_to_target. One entry per Hangul syllable of pronunciation_hangul, in order, as a compact string "syllable|arrow|strength|tone" (e.g. "토|▲|3|0", "이|→|2|0", "와|↘|1|0"). arrow = ▲ strong/high · ↗ rising · ↘ falling · → flat · ↑ ending rise · ↓ lowering · · neutral. strength = 1 weak, 2 normal, 3 strong (for Japanese pitch accent; 0 otherwise). tone = 1..5 pitch height (for Chinese tones: 1st=5, 2nd=3, 3rd=1, 4th=5, neutral=0; 0 otherwise). Skip spaces and punctuation. Keep it at most 24 syllables; if longer, stop after 24. If direction=target_to_ko, return [].
 - reply_suggestions: ONLY when direction=target_to_ko, give at most 2 short, natural reply options the traveler can really say next in the TARGET language — conversational and easy to pronounce, not textbook lines. Each has text (target language), pronunciation_hangul (Hangul reading only), meaning_ko (what it means in Korean). Match the tone mode and situation: in-laws/elders → polite & respectful (Japanese 敬語, Chinese 您); spouse/friends → casual & warm; business/client → cautious, no commitments (검토·공감·완곡 거절); emergency → short, clear, action/status. If direction=ko_to_target or nothing fits, return [].
@@ -269,28 +286,45 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
     fun temperature(toneMode: String = TonePolicy.AUTO): Double =
         if (TonePolicy.normalize(toneMode) == TonePolicy.CASUAL || TonePolicy.normalize(toneMode) == TonePolicy.INTIMATE) 0.3 else TEMPERATURE
 
-    /** responseSchema — 구조화 출력 */
-    fun responseSchema(): String =
-        "{\"type\":\"OBJECT\",\"properties\":{" +
-            "\"translation_ko\":{\"type\":\"STRING\"}," +
-            "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
-            "\"target_text\":{\"type\":\"STRING\"}," +
-            "\"detected_lang\":{\"type\":\"STRING\"}," +
-            "\"confidence\":{\"type\":\"NUMBER\"}," +
-            "\"safety_flag\":{\"type\":\"STRING\"}," +
-            "\"meaning_note\":{\"type\":\"STRING\"}," +
-            "\"reply_suggestions\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"OBJECT\",\"properties\":{" +
-            "\"text\":{\"type\":\"STRING\"}," +
-            "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
-            "\"meaning_ko\":{\"type\":\"STRING\"}" +
-            "},\"propertyOrdering\":[\"text\",\"pronunciation_hangul\",\"meaning_ko\"]}}," +
-            "\"follow_ups\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"OBJECT\",\"properties\":{" +
-            "\"text\":{\"type\":\"STRING\"}," +
-            "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
-            "\"meaning_ko\":{\"type\":\"STRING\"}" +
-            "},\"propertyOrdering\":[\"text\",\"pronunciation_hangul\",\"meaning_ko\"]}}," +
-            "\"pronunciation_guide\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"STRING\"}}" +
-            "},\"propertyOrdering\":[\"translation_ko\",\"pronunciation_hangul\",\"target_text\",\"detected_lang\",\"confidence\",\"safety_flag\",\"meaning_note\",\"reply_suggestions\",\"follow_ups\",\"pronunciation_guide\"]}"
+    /** responseSchema — 구조화 출력 (v1.7: lean=true 면 되묻기·발음가이드를 빼서 잘림 재요청을 가볍게) */
+    fun responseSchema(lean: Boolean = false): String =
+        if (lean) {
+            "{\"type\":\"OBJECT\",\"properties\":{" +
+                "\"translation_ko\":{\"type\":\"STRING\"}," +
+                "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
+                "\"target_text\":{\"type\":\"STRING\"}," +
+                "\"detected_lang\":{\"type\":\"STRING\"}," +
+                "\"confidence\":{\"type\":\"NUMBER\"}," +
+                "\"safety_flag\":{\"type\":\"STRING\"}," +
+                "\"meaning_note\":{\"type\":\"STRING\"}," +
+                "\"reply_suggestions\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"OBJECT\",\"properties\":{" +
+                "\"text\":{\"type\":\"STRING\"}," +
+                "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
+                "\"meaning_ko\":{\"type\":\"STRING\"}" +
+                "},\"propertyOrdering\":[\"text\",\"pronunciation_hangul\",\"meaning_ko\"]}}" +
+                "},\"propertyOrdering\":[\"translation_ko\",\"pronunciation_hangul\",\"target_text\",\"detected_lang\",\"confidence\",\"safety_flag\",\"meaning_note\",\"reply_suggestions\"]}"
+        } else {
+            "{\"type\":\"OBJECT\",\"properties\":{" +
+                "\"translation_ko\":{\"type\":\"STRING\"}," +
+                "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
+                "\"target_text\":{\"type\":\"STRING\"}," +
+                "\"detected_lang\":{\"type\":\"STRING\"}," +
+                "\"confidence\":{\"type\":\"NUMBER\"}," +
+                "\"safety_flag\":{\"type\":\"STRING\"}," +
+                "\"meaning_note\":{\"type\":\"STRING\"}," +
+                "\"reply_suggestions\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"OBJECT\",\"properties\":{" +
+                "\"text\":{\"type\":\"STRING\"}," +
+                "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
+                "\"meaning_ko\":{\"type\":\"STRING\"}" +
+                "},\"propertyOrdering\":[\"text\",\"pronunciation_hangul\",\"meaning_ko\"]}}," +
+                "\"follow_ups\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"OBJECT\",\"properties\":{" +
+                "\"text\":{\"type\":\"STRING\"}," +
+                "\"pronunciation_hangul\":{\"type\":\"STRING\"}," +
+                "\"meaning_ko\":{\"type\":\"STRING\"}" +
+                "},\"propertyOrdering\":[\"text\",\"pronunciation_hangul\",\"meaning_ko\"]}}," +
+                "\"pronunciation_guide\":{\"type\":\"ARRAY\",\"items\":{\"type\":\"STRING\"}}" +
+                "},\"propertyOrdering\":[\"translation_ko\",\"pronunciation_hangul\",\"target_text\",\"detected_lang\",\"confidence\",\"safety_flag\",\"meaning_note\",\"reply_suggestions\",\"follow_ups\",\"pronunciation_guide\"]}"
+        }
 
     fun targetLanguageName(code: String): String = LangRegistry.promptName(code)
 
@@ -346,7 +380,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
     }
 
     /** Gemini generateContent 요청 본문(JSON 문자열) */
-    fun buildBody(request: TranslationRequest): String {
+    fun buildBody(request: TranslationRequest, lean: Boolean = false): String {
         val sb = StringBuilder(4096)
         val sys = systemPrompt(request.toneMode, request.targetLang, request.partnerName, request.partnerRelation, request.glossary, request.prepNote)
         sb.append("{\"systemInstruction\":{\"parts\":[{\"text\":").append(MiniJson.quote(sys)).append("}]},")
@@ -361,9 +395,9 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         sb.append("]}],")
         sb.append("\"generationConfig\":{")
         sb.append("\"temperature\":").append(temperature(request.toneMode)).append(',')
-        sb.append("\"maxOutputTokens\":").append(MAX_OUTPUT_TOKENS).append(',')
+        sb.append("\"maxOutputTokens\":").append(maxOutputTokens(request.direction, lean)).append(',')
         sb.append("\"responseMimeType\":\"application/json\",")
-        sb.append("\"responseSchema\":").append(responseSchema())
+        sb.append("\"responseSchema\":").append(responseSchema(lean))
         sb.append("},")
         sb.append("\"safetySettings\":[")
         sb.append("{\"category\":\"HARM_CATEGORY_HARASSMENT\",\"threshold\":\"BLOCK_ONLY_HIGH\"},")
@@ -393,13 +427,15 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         return null
     }
 
-    /** 응답 검사 결과 — SAFETY 차단 / 파싱 실패를 구분한다 */
+    /** 응답 검사 결과 — SAFETY 차단 / 파싱 실패 / MAX_TOKENS 잘림을 구분한다 */
     data class Inspection(
         val result: TranslationResult? = null,
         val blocked: Boolean = false,
         val blockReason: String = "",
         val finishReason: String = "",
-        val parseFailed: Boolean = false
+        val parseFailed: Boolean = false,
+        /** v1.7-LONG-UTTERANCE-BUDGET-01: finishReason=MAX_TOKENS — 결과가 있어도 잘렸을 수 있다 */
+        val truncated: Boolean = false
     )
 
     /**
@@ -421,10 +457,11 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
             return Inspection(blocked = true, blockReason = finishReason, finishReason = finishReason)
         }
         val text = extractCandidateText(responseJson)
-            ?: return Inspection(parseFailed = true, finishReason = finishReason)
+            ?: return Inspection(parseFailed = true, finishReason = finishReason, truncated = finishReason == "MAX_TOKENS")
+        val truncated = finishReason == "MAX_TOKENS"
         val result = parseResultText(text, request)
-            ?: return Inspection(parseFailed = true, finishReason = finishReason)
-        return Inspection(result = result, finishReason = finishReason)
+            ?: return Inspection(parseFailed = true, finishReason = finishReason, truncated = truncated)
+        return Inspection(result = result, finishReason = finishReason, truncated = truncated)
     }
 
     /** 구조화 출력 본문을 [TranslationResult] 로. 실패하면 null (SAFETY 차단 포함) */
@@ -503,6 +540,94 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
             replySuggestions = replies,
             followUps = followUps,
             pronunciationGuide = guide
+        )
+    }
+}
+
+/**
+ * v1.7-FAST-SPEECH-STREAM-CHUNK-01: `streamGenerateContent?alt=sse` 응답 처리 — 순수 Kotlin/JVM.
+ *
+ * · SSE 한 줄(`data: {...}`)에서 조각 글자와 finishReason 을 꺼낸다.
+ * · 아직 다 안 온 JSON 조각에서 문자열 필드를 안전하게 뽑아 **나오는 대로** 부분 결과를 만든다(닫히지 않은 문자열도 그대로).
+ * · 스트리밍이 안 되거나 실패하면 호출부가 `:generateContent` 로 폴백한다.
+ */
+object GeminiStream {
+    data class SseEvent(
+        val text: String = "",
+        val finishReason: String = "",
+        val blocked: Boolean = false,
+        val done: Boolean = false
+    )
+
+    fun parseLine(line: String): SseEvent? {
+        val t = line.trim()
+        if (t.isEmpty() || !t.startsWith("data:")) return null
+        val payload = t.removePrefix("data:").trim()
+        if (payload == "[DONE]") return SseEvent(done = true)
+        val root = runCatching { MiniJson.parseObject(payload) }.getOrNull() ?: return null
+        val pf = root["promptFeedback"].asMap()
+        val block = pf?.str("blockReason").orEmpty().trim()
+        if (block.isNotBlank()) return SseEvent(blocked = true, finishReason = block)
+        val first = root["candidates"].asList().firstOrNull().asMap() ?: return SseEvent()
+        val finish = first.str("finishReason").orEmpty().trim().uppercase(Locale.ROOT)
+        val parts = first["content"].asMap()?.get("parts").asList()
+        val sb = StringBuilder()
+        for (p in parts) {
+            val m = p.asMap() ?: continue
+            val s = m.str("text")
+            if (s.isNotEmpty()) sb.append(s)
+        }
+        return SseEvent(text = sb.toString(), finishReason = finish, blocked = finish in GeminiProtocol.BLOCKED_FINISH_REASONS)
+    }
+
+    /** 아직 완성 전일 수 있는 JSON 조각에서 문자열 필드를 뽑는다 — 이스케이프·중간 절단 안전 */
+    fun partialStringField(json: String, field: String): String {
+        val key = "\"$field\""
+        var from = 0
+        while (true) {
+            val k = json.indexOf(key, from)
+            if (k < 0) return ""
+            var i = k + key.length
+            while (i < json.length && (json[i] == ' ' || json[i] == ':' || json[i] == '\n' || json[i] == '\r' || json[i] == '\t')) i++
+            if (i < json.length && json[i] == '"') {
+                val sb = StringBuilder()
+                i++
+                var escaped = false
+                while (i < json.length) {
+                    val c = json[i]
+                    if (escaped) {
+                        when (c) { 'n' -> sb.append('\n'); 't' -> sb.append('\t'); else -> sb.append(c) }
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        return sb.toString()
+                    } else sb.append(c)
+                    i++
+                }
+                // 아직 안 닫힌 문자열 — 지금까지 나온 부분까지
+                return sb.toString().trimEnd()
+            }
+            from = k + key.length
+        }
+    }
+
+    /** 스트리밍 중간 조각(누적 JSON)으로 지금 보여 줄 수 있는 부분 결과 — 아직 없으면 null */
+    fun partialResult(accumulated: String, request: TranslationRequest): TranslationResult? {
+        if (accumulated.isBlank()) return null
+        GeminiProtocol.parseResultText(accumulated, request)?.let { return it }
+        val ko = partialStringField(accumulated, "translation_ko")
+        val target = partialStringField(accumulated, "target_text")
+        val pron = HangulPronunciation.normalize(partialStringField(accumulated, "pronunciation_hangul"))
+        if (ko.isBlank() && target.isBlank()) return null
+        return TranslationResult(
+            requestId = request.requestId,
+            direction = request.direction,
+            translationKo = ko,
+            targetText = target,
+            pronunciationHangul = pron,
+            detectedLang = partialStringField(accumulated, "detected_lang").trim().uppercase(Locale.ROOT),
+            model = GeminiModelPolicy.normalize(request.model)
         )
     }
 }

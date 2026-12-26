@@ -335,7 +335,8 @@ class HudActivity : AppCompatActivity() {
         handler.removeCallbacks(clearSubtitleRunnable)
         handler.removeCallbacks(clearStatusRunnable)
         // 새 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다
-        hudView.state = hudView.state.withSubtitle(message).withReply(null)
+        // v1.7-REPLY-WAIT-PAGE-KEEP-01: 같은 턴의 다음 페이지(page>1)면 withSubtitle 이 답장 제안을 그대로 유지한다
+        hudView.state = hudView.state.withSubtitle(message)
         touchHudActivity()
         val duration = message.durationMs.takeIf { it > 0 } ?: 8000L
         handler.postDelayed(clearSubtitleRunnable, duration)

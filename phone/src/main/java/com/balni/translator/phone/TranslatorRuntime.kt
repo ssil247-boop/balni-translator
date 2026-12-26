@@ -48,6 +48,8 @@ import com.balni.translator.shared.text.TextCut
 import com.balni.translator.shared.text.TtsVoice
 import com.balni.translator.shared.engine.AutoLangDetect
 import com.balni.translator.shared.audio.ListenRangePolicy
+import com.balni.translator.shared.audio.LongUtterancePolicy
+import com.balni.translator.shared.audio.UtteranceQueue
 import com.balni.translator.shared.audio.DataSaverPolicy
 import com.balni.translator.shared.emergency.EmergencyCardPolicy
 import com.balni.translator.shared.emergency.MedicalCard
@@ -184,6 +186,17 @@ object TranslatorRuntime {
     @Volatile var feedbackMicActive: Boolean = false
         private set
 
+    /** v1.7-FAST-SPEECH-STREAM-CHUNK-01 ③: 번역·표시 중에 들어온 다음 발화를 놓치지 않게 버퍼링(최대 2건) */
+    private data class QueuedUtterance(val turn: String, val pcm: ByteArray, val sampleRate: Int, val partIndex: Int)
+    private val utteranceQueue = UtteranceQueue<QueuedUtterance>(2)
+    /** v1.7 ①: 스트리밍으로 받는 중인 부분 번역(폰 카드·안경에 나오는 대로 표시) */
+    @Volatile var streamingPreview: String = ""
+        private set
+    /** v1.7 ②: 같은 발화가 호흡 틈에서 잘려 들어올 때 chunk 번호(0 = 첫 chunk) */
+    private var utterancePartIndex: Int = 0
+    /** v1.7-REPLY-VOICE-MIC-GUARD-01: 답장 음성 인식 실패 횟수 — 1회 확인·재시도 뒤에만 오디오 직접 번역 */
+    private var replySttFails: Int = 0
+
     /** v1.3 ⑥ 자주 쓰는 문장(즐겨찾기) — 로컬 저장 */
     @Volatile var favorites: List<FavoritePhrase> = emptyList()
         private set
@@ -286,6 +299,8 @@ object TranslatorRuntime {
 
     // 안경 직접 녹음 버퍼(VAD)
     private val glassesVad = AdaptiveVadDetector()
+    // v1.7 ②: 안경 직접 녹음에도 같은 호흡 틈 중간 분할 적용
+    private val glassesChunker = com.balni.translator.shared.audio.UtteranceChunker()
     private var glassesBuffer: ByteArrayOutputStream? = null
     private var glassesTurn: String = "other"
     private var glassesSeqActive: Boolean = false
@@ -656,6 +671,9 @@ object TranslatorRuntime {
         pendingReplies = null
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
+        utteranceQueue.clear()
+        utterancePartIndex = 0
+        streamingPreview = ""
         cancelReplyTimeout()
         cancelReplyHandoff()
         cancelReplyCountdown()
@@ -693,6 +711,9 @@ object TranslatorRuntime {
     fun stopSession() {
         sessionActive = false
         pendingRequest = false
+        utteranceQueue.clear()
+        utterancePartIndex = 0
+        streamingPreview = ""
         cancelLockTimeout()
         cancelDisplayDone()
         cancelAutoContinue()
@@ -856,12 +877,39 @@ object TranslatorRuntime {
 
     // ── 발화 처리 ─────────────────────────────────────────────────────
 
-    /** 폰 마이크/HFP 또는 안경 직접 녹음에서 한 발화(16kHz 모노 PCM)가 완성됐을 때 */
+    /** 폰 마이크/HFP 또는 안경 직접 녹음에서 한 발화(16kHz 모노 PCM)가 완성됐을 때
+     *  v1.7-FAST-SPEECH-STREAM-CHUNK-01: 처리 중이면 다음 발화를 큐에 쌓아 놓고(③), 끝나면 바로 이어서 번역한다 */
     fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000) {
-        if (!sessionActive || pendingRequest) return
+        if (!sessionActive) return
         // v1.6: 음성제보 녹음 중에는 통역 발화를 처리하지 않는다(마이크 충돌 방지)
         if (feedbackMicActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
+        if (pendingRequest) {
+            // ③ 번역 요청 처리·안경 표시 중에도 다음 발화를 놓치지 않는다 — 큐에 넣고 순서대로 처리
+            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, utterancePartIndex))
+            notice = "앞 발화를 번역하는 중 — 다음 말도 받아 뒀어요"
+            notifyListeners()
+            return
+        }
+        startUtterance(turn, pcm, sampleRate, utterancePartIndex)
+    }
+
+    /** v1.7 ②: 긴 연속 발화를 호흡 틈에서 잘라 앞부분부터 보낸 chunk — 같은 발화의 문맥으로 이어진다 */
+    fun onUtteranceChunk(turn: String, pcm: ByteArray, sampleRate: Int = 16000) {
+        if (!sessionActive || feedbackMicActive) return
+        if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return
+        utterancePartIndex++
+        onUtterance(turn, pcm, sampleRate)
+    }
+
+    /** 큐에 쌓인 다음 발화를 꺼내 번역 시작 — pendingRequest 가 풀렸을 때만 */
+    private fun drainUtteranceQueue() {
+        if (pendingRequest || !sessionActive || feedbackMicActive) return
+        val next = utteranceQueue.poll() ?: return
+        startUtterance(next.turn, next.pcm, next.sampleRate, next.partIndex)
+    }
+
+    private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int) {
         // v1.4 #21: 대기 중 말이 들리면 즉시 재개
         if (idlePaused) resumeFromIdle()
         // v1.2: 3초 이어듣기 대기 중에 말이 들어왔으면 그대로 번역한다
@@ -876,6 +924,8 @@ object TranslatorRuntime {
         }
         lastRequestAtMs = now
         pendingUtteranceMs = (pcm.size / (sampleRate * 2.0) * 1000.0).toLong()
+        // v1.7 ⑦: 12초 넘는 장문 발화 — 나눠 말하면 더 정확하다고 안내
+        if (partIndex == 0 && LongUtterancePolicy.isLong(pendingUtteranceMs)) notice = LongUtterancePolicy.WARN_TEXT
         pendingRequest = true
         turnMachine.handle(TurnEvent.VAD_END)
         // 번역 중에는 안경 마이크를 닫는다(mic_req off)
@@ -893,8 +943,28 @@ object TranslatorRuntime {
             autoLang = prefs.autoLangMode,
             autoDetectedLang = autoDetectedLang,
             prepNote = effectivePrepNote(),
-            offlinePackReady = hasOfflinePack(activeTargetLang())
+            offlinePackReady = hasOfflinePack(activeTargetLang()),
+            onPartial = { partial -> main.post { showStreamingPartial(partial) } }
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
+    }
+
+    /** v1.7 ①: 스트리밍 부분 결과를 안경·폰에 나오는 대로 띄운다 — 최종 결과가 오면 applyResult 가 대신한다 */
+    private fun showStreamingPartial(partial: TranslationResult) {
+        if (!sessionActive || feedbackMicActive || !pendingRequest) return
+        val now = System.currentTimeMillis()
+        touchActivity()
+        val isMine = partial.direction == Direction.KO_TO_TARGET
+        val lang = if (prefs.autoLangMode && autoDetectedLang.isNotBlank() && isMine) autoDetectedLang else prefs.targetLang
+        val mainRaw = (if (isMine) HangulPronunciation.forHud(partial.targetText, partial.pronunciationHangul) else partial.translationKo.ifBlank { partial.targetText })
+            .ifBlank { return }
+        val badge = buildBadge(isMine, lang, partial, false) + " · 받는 중"
+        val stateText = "받는 중… 말이 끝나면 마무리돼요"
+        val pages = buildPages(partial, mainRaw, badge, stateText, false, now)
+        val first = pages.firstOrNull() ?: return
+        lastSubtitle = first
+        glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(first))
+        streamingPreview = mainRaw
+        notifyListeners()
     }
 
     /** 직접 입력한 문장(텍스트 모드) — 오프라인/조용한 곳에서도 동작 */
@@ -923,12 +993,14 @@ object TranslatorRuntime {
             autoLang = prefs.autoLangMode,
             autoDetectedLang = autoDetectedLang,
             prepNote = effectivePrepNote(),
-            offlinePackReady = hasOfflinePack(activeTargetLang())
+            offlinePackReady = hasOfflinePack(activeTargetLang()),
+            onPartial = { partial -> main.post { showStreamingPartial(partial) } }
         ) { outcome -> main.post { handleOutcome(turn, outcome) } }
     }
 
     private fun handleOutcome(turn: String, outcome: TranslatorRepository.Outcome) {
         pendingRequest = false
+        streamingPreview = ""
         if (outcome.result == null) {
             lastError = outcome.notice.ifBlank { "번역하지 못했습니다" }
             turnMachine.handle(TurnEvent.ERROR)
@@ -939,9 +1011,12 @@ object TranslatorRuntime {
             // v1.2 P1-08: 오류·SAFETY 안내를 안경에도 보여 준다
             sendStatus(lastError.take(44))
             notifyListeners()
+            // v1.7 ③: 기다리던 다음 발화가 있으면 이어서 번역
+            drainUtteranceQueue()
             return
         }
         applyResult(turn, outcome)
+        drainUtteranceQueue()
     }
 
     private fun applyResult(turn: String, outcome: TranslatorRepository.Outcome) {
@@ -1139,6 +1214,10 @@ object TranslatorRuntime {
         val sizeForWrap = Prefs.wrapFontPx(fontKey, urgent)
         val lineCount = Prefs.linesForFontKey(fontKey)
         val pagesLines = TextCut.paginate(mainRaw, 448f, sizeForWrap, lineCount, "th")
+        // v1.7-HUD-MINE-CARD-FIT-01: 긴 "내 말" 3단 말풍선 — 한국어 원문(①)과 외국어 원문(②)을 페이지별로 나눠 싣는다
+        //  (첫 페이지에 몰아 넣어 잘리거나, 2페이지에서 발음(③)이 통째로 겹쳐 보이던 문제 수정)
+        val koPages = if (isMine) TextCut.paginate(r.translationKo, 300f, 26f, 3, "th") else emptyList()
+        val foreignPages = if (isMine) TextCut.paginate(r.targetText, 448f, 24f, 3, "th") else emptyList()
         // v1.4 #13: 발음 강약·억양 안내 — 설정 ON · 내 말 · 가이드 있을 때 첫 페이지에 싣는다(추가 API 호출 0)
         val guide = r.pronunciationGuide
         val guideWire = if (isMine && prefs.pronGuideOn && guide != null && guide.hasMarkers) {
@@ -1149,8 +1228,10 @@ object TranslatorRuntime {
                 id = "${r.requestId}-p${idx + 1}",
                 mode = if (isMine) HudMode.MY_PRON else HudMode.OTHER_KO,
                 main = lines.joinToString("\n"),
-                original = if (idx == 0) TextCut.safeTruncate(r.targetText, 120) else "",
-                pronunciation = r.pronunciationHangul,
+                original = if (isMine) {
+                    foreignPages.getOrElse(idx) { emptyList() }.joinToString(" ").let { if (it.length > 120) TextCut.safeTruncate(it, 120) else it }
+                } else if (idx == 0) TextCut.safeTruncate(r.targetText, 120) else "",
+                pronunciation = if (idx == 0 || !isMine) r.pronunciationHangul else "",
                 badge = badge,
                 fontSize = fontKey,
                 maxLines = lineCount,
@@ -1165,7 +1246,7 @@ object TranslatorRuntime {
                 sentAtMillis = now,
                 pronGuide = if (idx == 0) guideWire else "",
                 langName = if (idx == 0) LangRegistry.ttsName(lang) else "",
-                koSource = if (idx == 0 && isMine) r.translationKo else ""
+                koSource = if (isMine) koPages.getOrElse(idx) { emptyList() }.joinToString(" ") else ""
             )
         }
     }
@@ -1787,8 +1868,15 @@ object TranslatorRuntime {
     private fun handleReplyVoice(pcm: ByteArray, sampleRate: Int) {
         val rm = pendingReplies ?: return
         val stage = replyStage
-        OfflineSpeechRecognizer.recognize(appContext, "ko") { text, _ ->
+        // v1.7-REPLY-VOICE-MIC-GUARD-01: 폰 AudioRecord(마이크 루프)와 SpeechRecognizer 가 같은 마이크를 동시에 열지 않게
+        //  STT 동안 폰 마이크 루프를 잠시 풀고(suspendPhoneMic), 결과가 오면 바로 돌려준다(resumePhoneMic)
+        suspendReplyVoicePhoneMic()
+        // STT 제한 시간을 남은 답장 대기 시간(10→0)에 맞춘다 — 대기 시간이 끝난 뒤 결과가 와서 안경이 꺼진 채 동작하지 않게
+        val remainMs = (replyDeadlineMs - System.currentTimeMillis()).let { if (it <= 0L) REPLY_WAIT_MS else it }
+            .coerceIn(1_500L, REPLY_WAIT_MS)
+        OfflineSpeechRecognizer.recognize(appContext, "ko", timeoutMs = remainMs) { text, err ->
             main.post {
+                resumeReplyVoicePhoneMic()
                 if (!sessionActive || pendingReplies !== rm || !isReplyVoiceListening()) return@post
                 val heard = text?.trim().orEmpty()
                 if (stage == ReplyVoiceStage.CUSTOM_READ) {
@@ -1807,6 +1895,7 @@ object TranslatorRuntime {
                 }
                 // CHOOSING
                 if (heard.isNotBlank()) {
+                    replySttFails = 0
                     when (val verdict = ReplyVoiceMatcher.judgeReply(heard, rm.options)) {
                         is ReplyVoiceMatcher.ReplyVerdict.Picked -> {
                             pickReplyWith(verdict.index, byVoice = true)
@@ -1829,10 +1918,36 @@ object TranslatorRuntime {
                     notifyListeners()
                     return@post
                 }
-                // 음성인식 서비스를 쓸 수 없을 때 — 들은 소리를 그대로 한국어 직접 답변으로 번역해 본다
+                // 음성인식이 비었을 때 — v1.7: 곧바로 오디오 직접 번역으로 넘기지 않고 1회 확인·재시도
+                if (replySttFails < 1) {
+                    replySttFails++
+                    notice = "잘 안 들렸어요 — 한 번 더 말해 주세요 (또는 폰에서 골라 주세요)"
+                    rescheduleReplyRemaining()
+                    notifyListeners()
+                    return@post
+                }
+                replySttFails = 0
+                // 두 번째도 비었을 때만 — 들은 소리를 그대로 한국어 직접 답변으로 번역해 본다
                 submitCustomReplyAudio(pcm, sampleRate)
             }
         }
+    }
+
+    /** v1.7: 답장 음성 인식 동안 폰 마이크 루프만 잠시 해제(안경 직접 녹음 경로면 그대로 둔다) */
+    private fun suspendReplyVoicePhoneMic() {
+        try {
+            if (!prefs.micPath.usesGlassesMic) TranslatorService.instance?.suspendPhoneMic()
+        } catch (_: Exception) {}
+    }
+
+    /** v1.7: 음성 인식이 끝나면 폰 마이크 루프를 바로 다시 연다(아직 답장 대기·직접 답변 대기 중일 때) */
+    private fun resumeReplyVoicePhoneMic() {
+        try {
+            if (prefs.micPath.usesGlassesMic) return
+            if (sessionActive && !feedbackMicActive && !pendingRequest && isReplyVoiceListening()) {
+                TranslatorService.instance?.resumePhoneMic()
+            }
+        } catch (_: Exception) {}
     }
 
     private fun looksKorean(text: String): Boolean = text.count { it.code in 0xAC00..0xD7A3 } >= 2
@@ -1955,6 +2070,7 @@ object TranslatorRuntime {
         pendingReplies = null
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
+        replySttFails = 0
         // ✓ 선택 완료 피드백을 먼저 보낸다 — 자막이 오면 안경이 답장 블록을 내린다
         glassesLink?.broadcast(TranslatorCodec.encodeReply(rm.copy(selected = index, picked = index)))
         echoGuard.releaseReadingLock(now)
@@ -1965,7 +2081,8 @@ object TranslatorRuntime {
         } else {
             turnMachine.handle(TurnEvent.REPLY_PICK) // SHOW_OTHER/REPLY_WAIT → SHOW_MINE
         }
-        val lang = prefs.targetLang
+        // v1.7-AUTOLANG-REPLY-TTS-01: 자동 감지 모드에서도 감지된 언어(activeTargetLang)로 답장 TTS·뱃지
+        val lang = activeTargetLang()
         val prevEngine = lastResult?.engine ?: TranslationResult.ENGINE_GEMINI
         val pron = HangulPronunciation.normalize(opt.pronunciation)
         val isCustom = opt.isCustom
@@ -2185,6 +2302,10 @@ object TranslatorRuntime {
                     val next = pendingPages[pageIndex].copy(sentAtMillis = now)
                     lastSubtitle = next
                     glassesLink?.broadcast(TranslatorCodec.encodeSubtitle(next))
+                    // v1.7-REPLY-WAIT-PAGE-KEEP-01: 답장 대기 중 페이지를 넘겨도 답장 제안 3개를 그대로 다시 보낸다
+                    pendingReplies?.let { rm ->
+                        glassesLink?.broadcast(TranslatorCodec.encodeReply(rm.copy(selected = rm.selected)))
+                    }
                     notifyListeners()
                     return
                 }
@@ -2253,6 +2374,7 @@ object TranslatorRuntime {
         pendingReplies = null
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
+        replySttFails = 0
         cancelReplyTimeout()
         cancelReplyHandoff()
         glassesLink?.broadcast(TranslatorCodec.encodeClearReply())
@@ -2304,9 +2426,21 @@ object TranslatorRuntime {
                 glassesBuffer = ByteArrayOutputStream()
                 glassesBuffer!!.write(PcmAudio.silenceMs(150))
                 glassesBuffer!!.write(pcm)
+                glassesChunker.reset()
             }
-            AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> finishGlassesMic(force = false)
-            else -> {}
+            AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
+                glassesChunker.reset()
+                finishGlassesMic(force = false)
+            }
+            else -> if (glassesVad.speaking) {
+                if (glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold())) {
+                    val chunkBytes = buf.toByteArray()
+                    glassesBuffer = ByteArrayOutputStream()
+                    if (chunkBytes.size >= PcmAudio.BYTES_PER_MS * 250) {
+                        onUtteranceChunk(glassesTurn, chunkBytes, PcmAudio.DEFAULT_SAMPLE_RATE)
+                    }
+                }
+            }
         }
         if (chunk.final) finishGlassesMic(force = true)
     }
@@ -2316,6 +2450,7 @@ object TranslatorRuntime {
         val bytes = buf?.toByteArray()
         glassesBuffer = null
         glassesVad.reset()
+        glassesChunker.reset()
         glassesSeqActive = false
         if (force && (bytes == null || bytes.isEmpty())) return
         if (bytes != null && bytes.size >= PcmAudio.BYTES_PER_MS * 250) {

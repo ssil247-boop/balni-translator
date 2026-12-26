@@ -52,8 +52,16 @@ object KeyInfoExtractor {
     )
     private val AMOUNT_KO_BIG = Regex("(?<!\\d)($NUM)\\s?(만|억)\\s?(?:($NUM)\\s?(천|백|십)?\\s?)?원")
     private val AMOUNT_KO_SMALL = Regex("(?<!\\d)($NUM)\\s?(천|백)\\s?원")
+    /** v1.7-KEYINFO-CJK-VN-TH-01: 중국어 금액 `3万元`·`500元`·`100块/塊` (万/萬 = 1만), `3万` 단독은 `3만` */
+    private val AMOUNT_CN = Regex("(?<![\\d.])($NUM)\\s?([万萬千])?\\s?([元块塊])")
+    private val AMOUNT_CN_WAN = Regex("(?<![\\d.])($NUM)\\s?([万萬])(?![元块塊\\d])")
+    /** v1.7: `50k`·`50k đồng`·`50k บาท`·`50k฿` — 천 단위 줄임 표기 */
+    private val AMOUNT_K = Regex("(?i)(?<![\\d.,])($NUM)\\s?([kK])\\s?(đồng|dong|đ|บาท|฿|동|원|원)?(?![A-Za-z])")
+    /** v1.7: 태국 바트 후치 기호 `500฿` */
+    private val AMOUNT_SUFFIX_THB = Regex("($NUM)\\s?฿")
     private val AMOUNT_WORD = Regex(
         "(?i)($NUM)\\s?(원|달러|엔|유로|위안|바트|동|링깃|페소|루피아|루피|리라|루블|円|원화|달러화|엔화|유로화" +
+            "|บาท|đồng|đ|元|块|塊" +
             "|won|dollars?|yen|euros?|baht|yuan|dong|ringgit|pesos?|rupiah|rupees?|lira|zloty|zł|koruna|krona|krone|ruble|rubles)"
     )
 
@@ -69,6 +77,9 @@ object KeyInfoExtractor {
     private val TIME_KO = Regex("(오전|오후)\\s?(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
     private val TIME_KO_PLAIN = Regex("(?<![\\d])(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
     private val TIME_JA = Regex("(?<![\\d])(\\d{1,2})時(?:\\s?(\\d{1,2})分)?")
+    /** v1.7: 프랑스식 시각 표기 `14h30`·`9h` → 14:30 / 09:00 */
+    private val TIME_FR_HM = Regex("(?<![\\d:])(\\d{1,2})\\s?h\\s?([0-5]\\d)(?![\\d])")
+    private val TIME_FR_H = Regex("(?<![\\d:])(\\d{1,2})\\s?h(?![\\dA-Za-z])")
 
     private val UNIT = Regex(
         "(?<![\\d.])($NUM)\\s?(mg|㎎|kg|mL|ml|km|cm|mm|g|L|m²|°C|℃|℉|%|개월|시간|분|초|일|박|개|명|회차|회|차|세|살|년|주|달|번째|층|호|번" +
@@ -89,9 +100,9 @@ object KeyInfoExtractor {
         "dollar", "dollars", "달러", "달러화" -> "달러"
         "yen", "엔", "円", "엔화" -> "엔"
         "euro", "euros", "유로", "유로화" -> "유로"
-        "baht" -> "바트"
-        "yuan" -> "위안"
-        "dong" -> "동"
+        "baht", "บาท" -> "바트"
+        "yuan", "元", "块", "塊" -> "위안"
+        "dong", "đồng", "đ" -> "동"
         "ringgit" -> "링깃"
         "peso", "pesos" -> "페소"
         "rupiah" -> "루피아"
@@ -155,6 +166,25 @@ object KeyInfoExtractor {
                 accept(m, v, 1)
             }
             for (m in AMOUNT_KO_SMALL.findAll(text)) accept(m, m.value.replace(Regex("\\s+"), ""), 1)
+            // v1.7: 중국어 금액·`50k`·태국 후치 ฿
+            for (m in AMOUNT_CN.findAll(text)) {
+                val big = m.groupValues[2]
+                val unit = m.groupValues[3]
+                accept(m, m.groupValues[1] + big + unit, 1)
+            }
+            for (m in AMOUNT_CN_WAN.findAll(text)) accept(m, m.groupValues[1] + "만", 1)
+            for (m in AMOUNT_K.findAll(text)) {
+                val unit = m.groupValues[3]
+                val tail = when (unit.lowercase(Locale.ROOT)) {
+                    "đồng", "dong", "đ", "동" -> "동"
+                    "บาท" -> "바트"
+                    "฿" -> "฿"
+                    "원" -> "원"
+                    else -> ""
+                }
+                accept(m, m.groupValues[1] + "k" + tail, 1)
+            }
+            for (m in AMOUNT_SUFFIX_THB.findAll(text)) accept(m, m.groupValues[1] + "฿", 1)
             for (m in AMOUNT_WORD.findAll(text)) {
                 val num = m.groupValues[1]
                 val unit = mapWordUnit(m.groupValues[2])
@@ -191,6 +221,15 @@ object KeyInfoExtractor {
             for (m in TIME_HM.findAll(text)) {
                 if (m.value.startsWith("+")) continue
                 accept(m, "%02d:%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt()), 3)
+            }
+            // v1.7: 프랑스식 `14h30`·`9h` 시각
+            for (m in TIME_FR_HM.findAll(text)) {
+                val h = m.groupValues[1].toInt()
+                if (h in 0..24) accept(m, "%02d:%02d".format(h, m.groupValues[2].toInt()), 3)
+            }
+            for (m in TIME_FR_H.findAll(text)) {
+                val h = m.groupValues[1].toInt()
+                if (h in 0..24) accept(m, "%02d:00".format(h), 3)
             }
             for (m in TIME_JA.findAll(text)) {
                 val h = m.groupValues[1].toInt()

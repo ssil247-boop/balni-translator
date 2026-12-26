@@ -9,6 +9,7 @@ import com.balni.translator.shared.text.PronSyllable
 import com.balni.translator.shared.text.PronunciationGuide
 import com.balni.translator.shared.text.TextCut
 import com.balni.translator.shared.text.TextMetrics
+import com.balni.translator.shared.text.WrapResult
 
 /**
  * 로키드 안경 HUD 레이아웃 엔진 — **480×640 세로**, 검정 바탕에 **#00FF66 단색 녹색** 계열 3단계.
@@ -122,7 +123,8 @@ data class HudFrame(
     val texts: List<HudText>,
     val rules: List<HudRule> = emptyList(),
     val boxes: List<HudBox> = emptyList(),
-    val background: Int = 0xFF000000.toInt(),
+    /** v1.7-HUD-BG-BLACK-CLEAR-01: 배경 없음(완전 투명 0x00000000) — 안경 단색 녹색 화면의 검정 = 투명 */
+    val background: Int = 0x00000000,
     /** v1.5-AVATAR-BUBBLE-01 */
     val avatars: List<HudAvatar> = emptyList(),
     val bubbles: List<HudBubble> = emptyList(),
@@ -719,15 +721,11 @@ object HudLayoutEngine {
             val bh = BATTERY_ICON_H * scale
             val bx = batTextRight - batTextW - 5f - bw
             val by = topMargin + (batSize * 0.82f - bh) / 2f
-            // v1.4 #22: 배터리 절약 모드에서는 채움 박스를 없애고 얇은 1px 테두리만 남긴다
-            if (ecoMode) {
-                boxes.add(HudBox(bx, by, bw, bh, batShade, 1f, filled = false))
-            } else {
-                boxes.add(HudBox(bx, by, bw, bh, batShade, 1.5f, filled = false))
-                boxes.add(HudBox(bx + bw, by + bh * 0.28f, 2.5f, bh * 0.44f, batShade, 1f, filled = true))
-                val fillW = ((bw - 4f) * bat / 100f).coerceAtLeast(1f)
-                boxes.add(HudBox(bx + 2f, by + 2f, fillW, bh - 4f, if (bat <= 20) HudShade.BRIGHT else HudShade.NORMAL, 1f, filled = true))
-            }
+            // v1.7-HUD-BG-BLACK-CLEAR-01: 녹색 채움 박스 전부 제거 — 모드와 상관없이 얇은 1px 테두리만 남긴다(글자·아이콘·테두리)
+            boxes.add(HudBox(bx, by, bw, bh, batShade, 1f, filled = false))
+            boxes.add(HudBox(bx + bw, by + bh * 0.28f, 2.5f, bh * 0.44f, batShade, 1f, filled = false))
+            val levelW = ((bw - 4f) * bat / 100f).coerceAtLeast(2f)
+            boxes.add(HudBox(bx + 2f, by + 2f, levelW, bh - 4f, if (bat <= 20) HudShade.BRIGHT else HudShade.DIM, 1f, filled = false))
         }
 
         // ── ⓪-2 v1.6: 남은 시간 카운트(10→0) — 왼쪽 위 구석에 작게 ──────────────
@@ -813,8 +811,9 @@ object HudLayoutEngine {
                 val waveTop = labelBaseline - labelSize * 0.82f + 2f * scale
                 for (hgt in heights) {
                     val hh = hgt * scale
-                    boxes.add(HudBox(wx, waveTop + (labelH - hh) / 2f - 2f * scale, 2.6f * scale, hh, HudShade.BRIGHT, 1f, filled = true))
-                    wx += 5.2f * scale
+                    // v1.7: 채움 막대 → 1px 테두리 막대(저알파 녹색 채움 제거)
+                    boxes.add(HudBox(wx, waveTop + (labelH - hh) / 2f - 2f * scale, 4f * scale, hh, HudShade.BRIGHT, 1f, filled = false))
+                    wx += 6f * scale
                 }
             }
             addMain(
@@ -876,10 +875,18 @@ object HudLayoutEngine {
                 pronMaxW = (innerW - pronTagW).coerceAtLeast(60f)
                 rtlKo = rtlPolicy.alignRight(koRaw, null)
                 rtlOrig = rtlPolicy.alignRight(foreign, null)
+                // v1.7-HUD-MINE-CARD-FIT-01: 잘린 줄은 마지막 줄 끝에 `…` 를 붙인다(원문이 잘린 채 조용히 사라지지 않게)
+                fun cutLines(w: WrapResult, maxW: Float, font: Float): List<String> {
+                    val out = w.lines.toMutableList()
+                    if (out.isEmpty()) return listOf("")
+                    if (w.truncated) out[out.size - 1] = fitTextToWidth(out[out.size - 1] + "…", maxW, font)
+                    return out
+                }
                 fun wrapSteps(maxKo: Int, maxOrig: Int, maxPron: Int): Triple<List<String>, List<String>, List<String>> {
-                    val a = TextCut.wrap(koRaw, koMaxW, aFont, maxKo, "th").lines.ifEmpty { listOf("") }
-                    val b = if (foreign.isBlank() || maxOrig <= 0) emptyList() else TextCut.wrap(foreign, origMaxW, BUBBLE_FONT_MID * scale, maxOrig, "th").lines
-                    val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else TextCut.wrap(pronRaw, pronMaxW, pronFont, maxPron, "th").lines
+                    val aW = TextCut.wrap(koRaw, koMaxW, aFont, maxKo, "th")
+                    val a = cutLines(aW, koMaxW, aFont)
+                    val b = if (foreign.isBlank() || maxOrig <= 0) emptyList() else cutLines(TextCut.wrap(foreign, origMaxW, BUBBLE_FONT_MID * scale, maxOrig, "th"), origMaxW, BUBBLE_FONT_MID * scale)
+                    val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else cutLines(TextCut.wrap(pronRaw, pronMaxW, pronFont, maxPron, "th"), pronMaxW, pronFont)
                     return Triple(a, b, c)
                 }
                 fun stepsHeight(koFont: Float, nA: Int, nB: Int, nC: Int): Float {
@@ -924,7 +931,8 @@ object HudLayoutEngine {
                         if (it.isNotBlank() && it != foreign) it else if (mainFlat.isNotBlank() && mainFlat != foreign) mainFlat else ""
                     }
                     bigRaw = foreign
-                    midRaw = pron
+                    // v1.7-HUD-MINE-CARD-FIT-01: 레거시 분기 발음 중복 제거 — 큰 줄과 같은 발음은 다시 그리지 않는다
+                    midRaw = if (pron.isNotBlank() && pron != foreign) pron else ""
                     smallRaw = subtitle.koSource.trim()
                 } else {
                     bigRaw = subtitle.main.replace("\n", " ").trim()
@@ -940,10 +948,16 @@ object HudLayoutEngine {
                     if (sN > 0) h += BUBBLE_DIVIDER_H * scale + sN * BUBBLE_FONT_SMALL * scale * 1.2f
                     return h + bpad
                 }
+                fun cutBig(w: WrapResult, font: Float, maxW: Float): List<String> {
+                    val out = w.lines.toMutableList()
+                    if (out.isEmpty()) return listOf("")
+                    if (w.truncated) out[out.size - 1] = fitTextToWidth(out[out.size - 1] + "…", maxW, font)
+                    return out
+                }
                 fun bubbleWrapped(bigFont: Float, maxBig: Int, maxSmall: Int): Triple<List<String>, List<String>, List<String>> {
-                    val b = TextCut.wrap(bigRaw, innerW, bigFont, maxBig, "th").lines.ifEmpty { listOf("") }
-                    val m = if (midRaw.isBlank()) emptyList() else TextCut.wrap(midRaw, innerW, BUBBLE_FONT_MID * scale, 2, "th").lines
-                    val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else TextCut.wrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall, "th").lines
+                    val b = cutBig(TextCut.wrap(bigRaw, innerW, bigFont, maxBig, "th"), bigFont, innerW)
+                    val m = if (midRaw.isBlank()) emptyList() else cutBig(TextCut.wrap(midRaw, innerW, BUBBLE_FONT_MID * scale, 2, "th"), BUBBLE_FONT_MID * scale, innerW)
+                    val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else cutBig(TextCut.wrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall, "th"), BUBBLE_FONT_SMALL * scale, smallMaxW)
                     return Triple(b, m, s)
                 }
                 var t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2)
@@ -1194,7 +1208,8 @@ object HudLayoutEngine {
                                     else -> HudShade.DIM
                                 }
                                 // v1.4 #22: 생태모드에서는 강약 막대도 채움 없이 얇은 테두리만
-                                boxes.add(HudBox(x + 2f, rowTop + barTopExtra + 2f, (colW - 4f).coerceAtLeast(4f), 5f, shade, 1f, filled = !ecoMode))
+                                // v1.7: 강약 막대도 채움 없이 1px 테두리만
+                                boxes.add(HudBox(x + 2f, rowTop + barTopExtra + 2f, (colW - 4f).coerceAtLeast(4f), 5f, shade, 1f, filled = false))
                             }
                             if (guide.isChinese && s.annotated && s.tone in 1..5) {
                                 val cx = x + colW / 2f

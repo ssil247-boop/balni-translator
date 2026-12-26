@@ -119,6 +119,8 @@ class TranslatorRepository(
         prepNote: String = "",
         /** v1.5: 오프라인 필수 문장 팩이 이 언어로 준비되어 있는가(안내 문구용) */
         offlinePackReady: Boolean = false,
+        /** v1.7-FAST-SPEECH-STREAM-CHUNK-01: 스트리밍 중간 결과(글자가 나오는 대로) — 백그라운드 스레드에서 불린다 */
+        onPartial: ((TranslationResult) -> Unit)? = null,
         onDone: (Outcome) -> Unit
     ) {
         val direction = if (directionKey == Direction.KO_TO_TARGET.key) Direction.KO_TO_TARGET else Direction.TARGET_TO_KO
@@ -171,14 +173,14 @@ class TranslatorRepository(
             OfflineSpeechRecognizer.recognize(context, sttLang) { heard, _ ->
                 val clean = heard?.trim().orEmpty()
                 if (clean.isNotBlank()) {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, onDone = onDone)
                 } else {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, onDone = onDone)
                 }
             }
             return
         }
-        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onDone)
+        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onPartial, onDone)
     }
 
     private fun sendGemini(
@@ -198,6 +200,7 @@ class TranslatorRepository(
         dataSaver: Boolean,
         nowMs: Long,
         offlinePackReady: Boolean,
+        onPartial: ((TranslationResult) -> Unit)?,
         onDone: (Outcome) -> Unit
     ) {
         val contextTextLen = contextTurns.sumOf { it.text.length }
@@ -221,7 +224,7 @@ class TranslatorRepository(
         val attempts = if (dataSaver && audioWav != null) 1 else com.balni.translator.shared.engine.BackoffPolicy.MAX_ATTEMPTS
         Thread {
             val client = GeminiClient(apiKey, model, idempotency)
-            val call = client.call(request, nowMs, maxAttempts = attempts)
+            val call = client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial)
             if (call.result != null) {
                 val result = call.result
                 val inputTokens = UsageMeter.estimateInputTokens(audioSec, 0, contextTextLen)

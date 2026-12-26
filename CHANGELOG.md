@@ -1,5 +1,21 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.7 (2026-12-26) — versionCode 8
+
+### 대기 목록 1~11번 전부 반영
+- **🖤 `HUD-BG-BLACK-CLEAR-01`**: 안경 HUD 바탕화면(흐린 옅은 녹색 배경 채움) 제거 — `HudView` 전체 화면 검정 채움 사각형(`bgPaint`) 삭제·뷰 바탕 투명, `activity_hud.xml` 투명, 테마 `android:colorBackground`/`windowContentOverlay` 정리(창 바탕 `#000000` = 안경 투명). `HudLayoutEngine` 의 모든 채움 박스(배터리 채움·캡 · `듣는 중` 파형 · 강약 막대)를 1px 테두리로, `HudFrame.background = 0x00000000`.
+- **🔋 `PHONE-BATTERY-DISPLAY-01`**: 폰 헤더에 `🔋 폰 87% · 안경 64%` 상시 표시(`BatteryDisplayPolicy`, `ACTION_BATTERY_CHANGED` 수신 + 안경 `battery` 보고 5분 신선도). 미연결·미수신은 `안경 --%`, 폰 배터리 미확인은 `폰 --%`, 20% 이하 경고색.
+- **⚡ `FAST-SPEECH-STREAM-CHUNK-01`**: ① `GeminiStream` + `GeminiClient.tryStreaming` — `:streamGenerateContent?alt=sse` 우선(부분 결과를 안경·폰에 나오는 대로 `· 받는 중` 자막), 실패 시 `:generateContent` 폴백. ② `UtteranceChunker` — 4.5초 후 180ms 호흡·에너지 저하 틈에서 중간 분할(틈 없으면 12초 강제), 폰 마이크 루프·안경 직접 녹음 모두 연결, 문맥 연결. ③ `UtteranceQueue` — 번역 중 다음 발화 최대 2건 버퍼링 후 순서대로 번역.
+- **🌐 `AUTOLANG-REPLY-TTS-01`**: `pickReplyWith()` 의 `prefs.targetLang` → `activeTargetLang()` — 자동 감지 답장 TTS·뱃지 언어 일치.
+- **📐 `HUD-MINE-CARD-FIT-01`**: 잘린 줄 끝 `…`(`cutLines`/`cutBig`), `buildPages` 페이지별 `koSource`(한국어 원문)·`original`(외국어 원문) 분배 + `pronunciation` 첫 페이지에만, 레거시 말풍선 분기 발음 중복 제거(`midRaw`).
+- **📄 `REPLY-WAIT-PAGE-KEEP-01`**: `KIND_NEXT` 페이지 넘김 뒤 `pendingReplies` 재전송 + 안경 `HudState.withSubtitle` 이 같은 턴 `page>1` 에서 답장 제안 3개 유지.
+- **📏 `LONG-UTTERANCE-BUDGET-01`**: `GeminiProtocol.maxOutputTokens(direction, lean)` — 상대 말 800 · 내 말 1,200 · lean 1,600. `Inspection.truncated`(finishReason `MAX_TOKENS`) 감지 → lean(되묻기·발음가이드 생략) 1회 재요청 → 그래도 실패면 나온 데까지. 12초 초과 발화 `LongUtterancePolicy.WARN_TEXT` 안내.
+- **💴 `KEYINFO-CJK-VN-TH-01`**: `AMOUNT_CN`(万元/元/块/塊) · `AMOUNT_CN_WAN`(万/萬→만) · `AMOUNT_K`(50k·50k đồng→50k동·50k บาท→50k바트) · `AMOUNT_SUFFIX_THB`(후치 ฿) · `AMOUNT_WORD`(บาท/đồng/đ/元/块/塊) · `TIME_FR_HM`/`TIME_FR_H`(14h30→14:30, 9h→09:00).
+- **🎙 `REPLY-VOICE-MIC-GUARD-01`**: 답장 음성 선택 STT 동안 `suspendPhoneMic()`/`resumePhoneMic()`, STT 타임아웃을 남은 `REPLY_WAIT` 에 맞춤(`OfflineSpeechRecognizer.recognize(timeoutMs)`), 빈 인식은 1회 확인·재시도(`replySttFails`) 후에만 `submitCustomReplyAudio`.
+- **↔ `TURN-ERROR-KEEP-01`**: `TurnEvent.ERROR` 는 말한 사람의 듣기 상태를 유지(내 말 실패 → `LISTEN_ME`).
+- **📅 `DATE-AMBIG-NOTE-01`**: `meaning_note` 에 `MM/DD vs DD/MM` · `14h30` · `15 vs 50` · `50k` 힌트 지시 1줄(추가 호출 0).
+- 검증: JVM 305건(debug)/610건(debug+release) 0 fail — 신규 `V17SharedFeatureTest`(10)·`V17PhoneAuditTest`(13)·`V17GlassesTest`(4), 기존 계약 갱신. HUD 겹침 0(채움 박스 0·바탕 투명). 서명 `e1044484…7a8462` 유지. 실기기(adb 0대) 미확인은 릴리스 노트에 명시.
+
 ## v1.6 (2026-12-26) — versionCode 7
 
 ### 대기 목록 1~6번 + 보완 2종 전부 반영

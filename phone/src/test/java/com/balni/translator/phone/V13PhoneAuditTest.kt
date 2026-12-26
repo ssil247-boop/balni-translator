@@ -25,7 +25,7 @@ class V13PhoneAuditTest {
     @Test fun `v1_3 ① 답장 대기 마이크 열림 · STT 전사 → 발음 매칭 자동 선택 · ✓ 선택 완료 피드백`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue("ReplyVoiceMatcher 사용", rt.contains("ReplyVoiceMatcher.judgeReply("))
-        assertTrue("기기 음성인식(한국어) 전사", rt.contains("OfflineSpeechRecognizer.recognize(appContext, \"ko\")"))
+        assertTrue("기기 음성인식(한국어) 전사", rt.contains("OfflineSpeechRecognizer.recognize(appContext, \"ko\", timeoutMs = remainMs)"))
         assertTrue("매칭 확정 → 같은 선택 경로", rt.contains("pickReplyWith(verdict.index, byVoice = true)"))
         assertTrue("애매하면 대기", rt.contains("ReplyVoiceMatcher.ReplyVerdict.Ambiguous"))
         assertTrue("임계치 미만 대기", rt.contains("ReplyVoiceMatcher.ReplyVerdict.NoMatch"))

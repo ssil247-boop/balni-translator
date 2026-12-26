@@ -192,7 +192,9 @@ class GlassesHudTest {
         assertTrue(src.contains("state.noticeForHud()"))
         val layout = projectFile("glasses", "src/main/res/layout/activity_hud.xml").readText()
         assertTrue(layout.contains("com.balni.translator.glasses.HudView"))
-        assertTrue(layout.contains("#000000"))
+        // v1.7-HUD-BG-BLACK-CLEAR-01: 레이아웃 바탕 채움 제거(투명) · 창 바탕(#000000 = 안경 투명)은 themes.xml 이 담당
+        assertTrue(layout.contains("@android:color/transparent"))
+        assertTrue(!layout.contains("android:background=\"#000000\""))
         val strings = projectFile("glasses", "src/main/res/values/strings.xml").readText()
         assertTrue(strings.contains("Balni 통역 HUD"))
     }

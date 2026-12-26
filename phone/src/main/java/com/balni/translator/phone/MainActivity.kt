@@ -1,9 +1,12 @@
 package com.balni.translator.phone
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.widget.Toast
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -36,6 +39,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.balni.translator.shared.emergency.EmergencyCardPolicy
 import com.balni.translator.shared.emergency.MedicalCard
 import com.balni.translator.shared.engine.Direction
+import com.balni.translator.shared.hud.BatteryDisplayPolicy
 import com.balni.translator.shared.hud.QuietModePolicy
 import com.balni.translator.shared.lang.LangRegistry
 import com.balni.translator.shared.offline.OfflinePhrasePack
@@ -60,6 +64,19 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvStatus: TextView
+    /** v1.7-PHONE-BATTERY-DISPLAY-01: 폰 배터리 · 안경 배터리 상시 표시 한 줄 */
+    private lateinit var tvBattery: TextView
+    private var phoneBatteryPercent: Int = -1
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
+            phoneBatteryPercent = BatteryDisplayPolicy.percentFrom(
+                intent.getIntExtra("level", -1),
+                intent.getIntExtra("scale", 100)
+            )
+            if (!isFinishing && !isDestroyed) refreshUi()
+        }
+    }
     private lateinit var btnSettings: ImageButton
     private val langButtons = LinkedHashMap<String, Button>()
     private lateinit var tvAutoDetect: TextView
@@ -271,6 +288,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         TranslatorRuntime.addListener(runtimeListener)
+        // v1.7: 폰 배터리(%) 수신 — ACTION_BATTERY_CHANGED 스티키 브로드캐스트로 바로 채운다
+        try {
+            val sticky = registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            sticky?.let { batteryReceiver.onReceive(this, it) }
+        } catch (_: Exception) {}
         applySecureFlag()
         // v1.2 P2-13: 링크 서비스가 시스템에 의해 종료됐으면 돌아올 때 다시 기동
         if (TranslatorRuntime.prefs.glassesLinkOn) TranslatorRuntime.ensureLinkRunning()
@@ -290,6 +312,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         TranslatorRuntime.removeListener(runtimeListener)
+        try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         popup?.dismiss()
         super.onPause()
     }
@@ -330,6 +353,13 @@ class MainActivity : AppCompatActivity() {
         }
         val tvTitle = textView(UiPolicy.APP_TITLE, 20f, R.color.text, bold = true)
         header.addView(tvTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // v1.7-PHONE-BATTERY-DISPLAY-01: 헤더에 폰·안경 배터리(%) 상시 표시 — 안경 미연결/미수신이면 `안경 --%`
+        tvBattery = textView("", 12f, R.color.dim, bold = true).apply {
+            id = R.id.tvBattery
+            setPadding(dp(6), 0, dp(8), 0)
+            gravity = Gravity.END
+        }
+        header.addView(tvBattery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         btnSettings = ImageButton(this).apply {
             id = R.id.btnSettings
             setImageResource(R.drawable.ic_settings)
@@ -1370,6 +1400,12 @@ class MainActivity : AppCompatActivity() {
 
         tvStatus.text = UiPolicy.headerStatus(rt.sessionActive, prefs.glassesLinkOn, rt.linkClientCount(), rt.turnMachine.turn, rt.glassesBatteryFresh(now))
         tvStatus.setTextColor(col(if (rt.sessionActive) R.color.primary else R.color.dim))
+        // v1.7-PHONE-BATTERY-DISPLAY-01: 폰 + 안경 배터리 상시 한 줄(헤더) — 미연결·미수신이면 `안경 --%`
+        if (::tvBattery.isInitialized) {
+            val glassesPct = rt.glassesBatteryFresh(now)
+            tvBattery.text = BatteryDisplayPolicy.line(phoneBatteryPercent, glassesPct, rt.linkConnected())
+            tvBattery.setTextColor(col(if (BatteryDisplayPolicy.isLow(phoneBatteryPercent) || BatteryDisplayPolicy.isLow(glassesPct)) R.color.warn_text else R.color.dim))
+        }
 
         for ((code, b) in langButtons) styleChip(b, !prefs.autoLangMode && code == targetLang)
         val moreSelected = prefs.autoLangMode || targetLang !in UiPolicy.QUICK_LANGS
