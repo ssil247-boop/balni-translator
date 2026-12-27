@@ -63,10 +63,15 @@ object BubblePagePolicy {
         fun pronText(idx: Int): String = pron.getOrElse(idx) { emptyList() }.joinToString("\n")
     }
 
-    fun paginateMine(ko: String, foreign: String, pron: String, origLang: String = ""): MinePages {
-        val koPages = if (ko.isBlank()) emptyList() else TextCut.paginate(ko, koWidth(), MINE_KO_FONT, MINE_KO_LINES, "th")
-        val origPages = if (foreign.isBlank()) emptyList() else TextCut.paginate(foreign, origWidth(origLang), MINE_ORIG_FONT, MINE_ORIG_LINES, "th")
-        val pronPages = if (pron.isBlank()) emptyList() else TextCut.paginate(pron, pronWidth(), MINE_PRON_FONT, MINE_PRON_LINES, "th")
+    fun paginateMine(ko: String, foreign: String, pron: String, origLang: String = "", fontSizeKey: String = "auto"): MinePages {
+        // v1.7.2-BUBBLE-MODE-REGRESSION-FIX-01: 글자 크기 설정(작게/보통/크게)을 페이지 분배에도 반영
+        val koFont = HudLayoutEngine.bubbleFontFor(fontSizeKey)
+        val koLines = when (fontSizeKey) { "small" -> 4; "large" -> 2; else -> MINE_KO_LINES }
+        val origLines = if (fontSizeKey == "small") 3 else MINE_ORIG_LINES
+        val pronLines = when (fontSizeKey) { "small" -> 5; "large" -> 3; else -> MINE_PRON_LINES }
+        val koPages = if (ko.isBlank()) emptyList() else TextCut.paginate(ko, koWidth(), koFont, koLines, "th")
+        val origPages = if (foreign.isBlank()) emptyList() else TextCut.paginate(foreign, origWidth(origLang), MINE_ORIG_FONT, origLines, "th")
+        val pronPages = if (pron.isBlank()) emptyList() else TextCut.paginate(pron, pronWidth(), MINE_PRON_FONT, pronLines, "th")
         return MinePages(koPages, origPages, pronPages)
     }
 
@@ -74,8 +79,17 @@ object BubblePagePolicy {
     fun otherLines(hasReplies: Boolean): Int =
         if (hasReplies) OTHER_LINES_WITH_REPLIES else OTHER_LINES_NO_REPLIES
 
-    fun paginateOther(text: String, hasReplies: Boolean): List<List<String>> =
-        if (text.isBlank()) listOf(emptyList()) else TextCut.paginate(text, BUBBLE_INNER_W, OTHER_FONT, otherLines(hasReplies), "th")
+    fun otherLines(hasReplies: Boolean, fontSizeKey: String): Int {
+        val base = otherLines(hasReplies)
+        return when (fontSizeKey) {
+            "small" -> base + 1
+            "large" -> minOf(base, 2)
+            else -> base
+        }
+    }
+
+    fun paginateOther(text: String, hasReplies: Boolean, fontSizeKey: String = "auto"): List<List<String>> =
+        if (text.isBlank()) listOf(emptyList()) else TextCut.paginate(text, BUBBLE_INNER_W, HudLayoutEngine.bubbleFontFor(fontSizeKey), otherLines(hasReplies, fontSizeKey), "th")
 
     fun paginateOtherOriginal(text: String, origLang: String): List<List<String>> =
         if (text.isBlank()) emptyList() else TextCut.paginate(text, origWidth(origLang), OTHER_ORIG_FONT, OTHER_ORIG_LINES, "th")

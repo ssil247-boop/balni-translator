@@ -22,7 +22,12 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.balni.translator.shared.audio.AdaptiveVadDetector
+import com.balni.translator.shared.audio.ListenRangePolicy
 import com.balni.translator.shared.audio.PcmAudio
+import com.balni.translator.shared.audio.UtteranceChunker
+import com.balni.translator.shared.v172.MicCapturePolicy
+import com.balni.translator.shared.v172.MicSourceMode
+import com.balni.translator.shared.v172.MicSourcePolicy
 import com.balni.translator.shared.protocol.ApkStartInfo
 import com.balni.translator.shared.protocol.Protocol
 import com.balni.translator.shared.protocol.TranslatorCodec
@@ -142,14 +147,18 @@ class TranslatorService : Service() {
                         versionCode = release.versionCode,
                         versionName = release.versionName
                     )
-                    link.broadcast(TranslatorCodec.encodeApkStart(info))
+                    // v1.7.2-APK-PUSH-FAIL-CHECK-01: 큐 넣기 실패(false)를 즉시 감지·중단 + 전체 전송 시간 상한
+                    val startedAt = System.currentTimeMillis()
+                    val maxTotalMs = 90_000L
+                    if (link.broadcast(TranslatorCodec.encodeApkStart(info)) <= 0) throw IllegalStateException("안경 전송 큐에 넣지 못했습니다")
                     for (i in 0 until chunks) {
                         if (rt.linkClientCount() <= 0) throw IllegalStateException("안경 연결이 끊겼습니다")
+                        if (System.currentTimeMillis() - startedAt > maxTotalMs) throw IllegalStateException("안경 앱 전송 시간이 너무 오래 걸려 중단했습니다")
                         val b64 = ApkTransfer.encodeChunk(bytes, i)
-                        link.broadcast(TranslatorCodec.encodeApkChunk(i, b64))
+                        if (link.broadcast(TranslatorCodec.encodeApkChunk(i, b64)) <= 0) throw IllegalStateException("안경 전송 큐가 가득 찼습니다(${i}/${chunks})")
                         if (i % 8 == 0) Thread.sleep(12)
                     }
-                    link.broadcast(TranslatorCodec.encodeApkEnd())
+                    if (link.broadcast(TranslatorCodec.encodeApkEnd()) <= 0) throw IllegalStateException("안경 전송 마무리 큐 실패")
                     // v1.1: 버전 갱신은 안경 `apk_result` 성공 확인 후로 미룬다
                     rt.pendingPushedGlassesVersionCode = release.versionCode
                     rt.notice = "안경 앱 전송 중… 안경 화면의 설치·검증 결과를 기다립니다"
@@ -394,21 +403,26 @@ class TranslatorService : Service() {
     private fun startPhoneMic(path: MicPath) {
         if (recording.get()) return
         recording.set(true)
-        recordThread = Thread { micLoop(path) }.also { it.start() }
+        val gen = micGeneration.incrementAndGet()
+        recordThread = Thread { micLoop(path, gen) }.also { it.start() }
     }
 
     private fun stopPhoneMic() {
         recording.set(false)
-        try { audioRecord?.stop() } catch (_: Exception) {}
-        try { recordThread?.join(500) } catch (_: Exception) {}
-        recordThread = null
-        releaseRecordAndSco()
-    }
-
-    private fun releaseRecordAndSco() {
+        // v1.7.2-SUSPEND-MIC-NONBLOCK-01: 메인 스레드 join(500) 제거 — 비동기 stop + 세대 토큰으로 즉시 반환(<50ms)
+        micGeneration.incrementAndGet()
         val rec = audioRecord
         audioRecord = null
+        try { rec?.stop() } catch (_: Exception) {}
         try { rec?.release() } catch (_: Exception) {}
+        recordThread = null
+        releaseScoOnly()
+    }
+
+    private var activeMicSource: Int = MicSourcePolicy.SRC_VOICE_RECOGNITION
+    private val micGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun releaseScoOnly() {
         if (activePath == MicPath.HFP) {
             try {
                 val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -419,8 +433,15 @@ class TranslatorService : Service() {
         }
     }
 
+    private fun releaseRecordAndSco() {
+        val rec = audioRecord
+        audioRecord = null
+        try { rec?.release() } catch (_: Exception) {}
+        releaseScoOnly()
+    }
+
     @SuppressLint("MissingPermission")
-    private fun micLoop(path: MicPath) {
+    private fun micLoop(path: MicPath, gen: Int) {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (path == MicPath.HFP) {
             try {
@@ -431,43 +452,66 @@ class TranslatorService : Service() {
                 Log.w(TAG, "HFP/SCO 시작 실패: ${e.message}")
             }
         }
-        val minBuf = AudioRecord.getMinBufferSize(PcmAudio.DEFAULT_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val source = if (path == MicPath.HFP) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
-        val rec = try {
-            AudioRecord(
-                source,
-                PcmAudio.DEFAULT_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuf, 12800)
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioRecord 생성 실패: ${e.message}")
-            recording.set(false)
-            mainHandler.post {
-                TranslatorRuntime.notice = "폰 마이크를 열지 못했습니다 — 마이크 권한을 확인해 주세요"
-                TranslatorRuntime.notifyListeners()
-            }
-            return
-        }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            try { rec.release() } catch (_: Exception) {}
-            recording.set(false)
-            return
-        }
-        audioRecord = rec
-        try {
-            rec.startRecording()
-        } catch (e: Exception) {
-            Log.w(TAG, "녹음 시작 실패: ${e.message}")
-            releaseRecordAndSco()
-            recording.set(false)
-            return
-        }
-
         val rt = TranslatorRuntime
-        // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이
-        val range = com.balni.translator.shared.audio.ListenRangePolicy.vadParams(rt.prefs.listeningRange)
+        // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 기기별 저이득 VOICE_RECOGNITION 대신 MIC 선택/자동 폴백
+        val sourceMode = rt.prefs.micSourceMode
+        val sources = MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP)
+        val minBuf = AudioRecord.getMinBufferSize(PcmAudio.DEFAULT_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        var idx = 0
+        while (recording.get() && gen == micGeneration.get() && idx < sources.size) {
+            val source = sources[idx]
+            activeMicSource = source
+            val rec = try {
+                AudioRecord(
+                    source,
+                    PcmAudio.DEFAULT_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf, 12800)
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioRecord 생성 실패(${MicSourcePolicy.sourceLabel(source)}): ${e.message}")
+                null
+            }
+            if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+                try { rec?.release() } catch (_: Exception) {}
+                if (idx + 1 < sources.size) { idx++; continue }
+                recording.set(false)
+                mainHandler.post {
+                    rt.notice = "폰 마이크를 열지 못했습니다 — 마이크 권한을 확인해 주세요"
+                    rt.notifyListeners()
+                }
+                return
+            }
+            audioRecord = rec
+            try {
+                rec.startRecording()
+            } catch (e: Exception) {
+                Log.w(TAG, "녹음 시작 실패: ${e.message}")
+                try { rec.release() } catch (_: Exception) {}
+                if (audioRecord === rec) audioRecord = null
+                if (idx + 1 < sources.size) { idx++; continue }
+                recording.set(false)
+                return
+            }
+            val switchToNext = runMicCapture(rec, path, source, sourceMode, gen)
+            try { rec.stop() } catch (_: Exception) {}
+            if (audioRecord === rec) audioRecord = null
+            try { rec.release() } catch (_: Exception) {}
+            if (switchToNext && idx + 1 < sources.size) { idx++; continue }
+            break
+        }
+        releaseScoOnly()
+    }
+
+    /** 마이크 캡처 본체 — true 를 돌려주면 자동 폴백(다음 소스 MIC)으로 다시 연다 */
+    @SuppressLint("MissingPermission")
+    private fun runMicCapture(rec: AudioRecord, path: MicPath, source: Int, sourceMode: MicSourceMode, gen: Int): Boolean {
+        val rt = TranslatorRuntime
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이 (v1.7.2: 독일어·일본어는 종료 무음 1.1초)
+        val listenLang = rt.currentListenLang()
+        val range = ListenRangePolicy.vadParams(rt.prefs.listeningRange, listenLang)
         val vad = AdaptiveVadDetector(
             baseThresholdRms = range.baseThresholdRms,
             noiseMultiplier = range.noiseMultiplier,
@@ -481,12 +525,21 @@ class TranslatorService : Service() {
         var out: ByteArrayOutputStream? = null
         var utteranceTurn = rt.turnMachine.turn
         // v1.7-FAST-SPEECH-STREAM-CHUNK-01 ②: 긴 연속 발화를 호흡 틈(4.5초 뒤)에서 앞부분부터 먼저 보낸다
-        val chunker = com.balni.translator.shared.audio.UtteranceChunker()
+        // v1.7.2-GERMAN-LONG-SPLIT-FIX-01: 독일어·일본어는 최소 분할 8.5초·문장 끝 우선
+        val (chunkMin, chunkMax) = ListenRangePolicy.chunkParams(listenLang)
+        val chunker = UtteranceChunker(minChunkMs = chunkMin, maxChunkMs = chunkMax)
         // v1.7.1-CHUNK-DROP-FIX-01: 같은 발화 안의 조각 번호(0 = 첫 조각)와 뒷조각을 계속 듣는 중인가
         var utterancePart = 0
         var continuingUtterance = false
         var lockDrainFrames = 0
         var idleSoundStreak = 0
+        // v1.7.2-TRANSLATING-CAPTURE-DROP-FIX-01: 번역 중 시작한 다음 발화가 결과가 먼저 와도 끝까지 수신
+        var captureArmedWhileTranslating = false
+        // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 저이득 자동 폴백 측정 + 실시간 음량 보고
+        var elapsedMs = 0
+        var maxRmsSoFar = 0.0
+        var lastMeterAt = 0L
+        var lastMeterRms = -1
 
         fun postChunk(bytes: ByteArray) {
             val part = utterancePart++
@@ -513,12 +566,39 @@ class TranslatorService : Service() {
             out = null
             utterancePart = 0
             continuingUtterance = false
+            captureArmedWhileTranslating = false
+        }
+
+        fun reportMeter(rms: Double, speaking: Boolean, nowMs: Long) {
+            if (nowMs - lastMeterAt < 120L) return
+            lastMeterAt = nowMs
+            val quant = (rms / 5).toInt() * 5
+            if (quant == lastMeterRms && !speaking) return
+            lastMeterRms = quant
+            val th = vad.currentThreshold()
+            val state = com.balni.translator.shared.v172.MicMeterPolicy.captureState(
+                sessionActive = rt.sessionActive,
+                idlePaused = rt.idlePaused,
+                feedbackMicActive = rt.feedbackMicActive,
+                micShouldBeOpen = rt.turnMachine.micShouldBeOpen(),
+                pendingRequest = rt.pendingRequest,
+                readingLocked = rt.echoGuard.isReadingLocked(nowMs),
+                ttsPlaying = rt.echoGuard.ttsPlaying,
+                callActive = rt.echoGuard.callActive,
+                speaking = speaking || vad.speaking,
+                rms = rms,
+                threshold = th,
+                translating = rt.turnMachine.state == TurnState.TRANSLATING
+            )
+            rt.updateMicMeter(rms, th, state, MicSourcePolicy.sourceLabel(activeMicSource))
         }
 
         fun processFrame(n: Int) {
             val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
             val rms = PcmAudio.rms(buf, 0, n)
             val ev = vad.onFrame(rms, frameMs)
+            val nowMs = System.currentTimeMillis()
+            reportMeter(rms, ev == AdaptiveVadDetector.Event.SPEECH_START, nowMs)
             when (ev) {
                 AdaptiveVadDetector.Event.SPEECH_START -> {
                     utteranceTurn = rt.turnMachine.turn
@@ -528,12 +608,14 @@ class TranslatorService : Service() {
                     chunker.reset()
                     utterancePart = 0
                     continuingUtterance = false
+                    captureArmedWhileTranslating = false
                 }
                 AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
                     val bytes = out?.toByteArray()
                     vad.reset()
                     chunker.reset()
                     out = null
+                    captureArmedWhileTranslating = false
                     if (bytes != null) {
                         postFinal(bytes)
                     } else {
@@ -554,7 +636,7 @@ class TranslatorService : Service() {
         }
 
         try {
-            while (recording.get()) {
+            while (recording.get() && gen == micGeneration.get()) {
                 val now = System.currentTimeMillis()
                 // v1.4 #21: 무음 자동 일시정지 — 마이크는 읽기만 하면서 소리 감지 때 재개한다
                 if (rt.idlePaused) {
@@ -563,6 +645,7 @@ class TranslatorService : Service() {
                         val n = rec.read(drainBuf, 0, drainBuf.size)
                         if (n > 0) {
                             val rms = PcmAudio.rms(drainBuf, 0, n)
+                            reportMeter(rms, false, now)
                             if (rms >= com.balni.translator.shared.turn.IdlePausePolicy.RESUME_SOUND_RMS) idleSoundStreak++ else idleSoundStreak = 0
                             if (com.balni.translator.shared.turn.IdlePausePolicy.soundResume(idleSoundStreak, rms)) {
                                 idleSoundStreak = 0
@@ -578,7 +661,12 @@ class TranslatorService : Service() {
                     // 우리가 HFP 를 위해 MODE_IN_COMMUNICATION 을 쓴 것과 진짜 통화(MODE_IN_CALL)를 구분
                     rt.echoGuard.onCallActive(mode == AudioManager.MODE_IN_CALL, now)
                 } else {
+                    // v1.7.2-CALL-MODE-SHORT-CALL-OFF-01: 첫 5초 틱 전에 끝나는 짧은 통화도 종료 전이에서 바로 자동 OFF
+                    val wasCallActive = rt.echoGuard.callActive
                     rt.echoGuard.onAudioMode(mode, now)
+                    if (wasCallActive && !rt.echoGuard.callActive && rt.prefs.callTranslationMode) {
+                        mainHandler.post { rt.onCallEndedAutoOff() }
+                    }
                 }
                 // v1.7.1: 같은 발화의 뒷조각을 이어 듣는 동안에는 읽기 잠금만 허용(읽기 소리 에코 방지는 TTS·통화로 유지)
                 val baseAllowed = rt.sessionActive && !rt.idlePaused && !rt.feedbackMicActive &&
@@ -588,7 +676,10 @@ class TranslatorService : Service() {
                 val translatingMic = baseAllowed && rt.pendingRequest && rt.turnMachine.state == TurnState.TRANSLATING
                 // v1.7.1-CHUNK-DROP-FIX-01: 분할한 같은 발화의 뒷부분은 번역이 끝날 때까지 계속 모은다(버리지 않는다)
                 val continuingMic = baseAllowed && continuingUtterance && vad.speaking && out != null
-                if (!(normalMic || translatingMic || continuingMic)) {
+                // v1.7.2-TRANSLATING-CAPTURE-DROP-FIX-01: 번역 중 시작한 다음 발화는 결과가 먼저 와도 끝까지 받는다
+                if (MicCapturePolicy.shouldArm(translatingMic, vad.speaking, out != null)) captureArmedWhileTranslating = true
+                val armedMic = baseAllowed && MicCapturePolicy.shouldKeep(captureArmedWhileTranslating, vad.speaking, out != null)
+                if (!(normalMic || translatingMic || continuingMic || armedMic)) {
                     if (vad.speaking || out != null) resetCapture()
                     // v1.1: 잠금·번역 중 들어온 소리는 계속 읽어 버린다 — 해제 직후 400ms 묵은 버퍼가 올라가지 않게
                     try {
@@ -605,15 +696,22 @@ class TranslatorService : Service() {
                 if (n <= 0) {
                     if (n < 0) break else continue
                 }
+                // v1.7.2: 자동 폴백 측정(음성 인식이 아예 0 이득이면 MIC 로 전환)
+                elapsedMs += (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
+                val rmsNow = PcmAudio.rms(buf, 0, n)
+                if (rmsNow > maxRmsSoFar) maxRmsSoFar = rmsNow
+                if (MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP)) {
+                    Log.i(TAG, "폰 마이크 저이득 감지 — MIC 소스로 자동 전환")
+                    if (out != null || vad.speaking) resetCapture()
+                    return true
+                }
                 processFrame(n)
                 // 잠금·턴 전환이 일어나면 다음 루프에서 걸러진다
             }
         } catch (e: Exception) {
             if (recording.get()) Log.w(TAG, "마이크 루프 오류: ${e.message}")
-        } finally {
-            try { rec.stop() } catch (_: Exception) {}
-            releaseRecordAndSco()
         }
+        return false
     }
 
     // ── TTS (기본 OFF) ────────────────────────────────────────────────

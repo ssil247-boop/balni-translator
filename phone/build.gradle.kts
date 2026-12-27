@@ -11,8 +11,8 @@ android {
         applicationId = "com.balni.translator.phone"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.7.1"
+        versionCode = 10
+        versionName = "1.7.2"
 
         // ML Kit 번역 네이티브 라이브러리가 ABI 4종을 모두 담아 APK 가 커진다 — 폰(arm64-v8a)만 담는다
         ndk {
@@ -37,6 +37,12 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    lint {
+        // v1.7.2-RELEASE-R8-SHRINK-OPT-01: 릴리스 빌드 메모리 절감 — lintVitalAnalyzeRelease 생략
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -44,7 +50,13 @@ android {
         release {
             // 개인 테스트 빌드 — 기존 Balni 앱과 같은 debug 키로 서명한다.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // v1.7.2-RELEASE-R8-SHRINK-OPT-01: R8 코드 축소·리소스 축소 (debuggable 해제 · 보수적 keep 규칙)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 }

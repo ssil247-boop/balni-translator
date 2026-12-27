@@ -14,7 +14,10 @@ class UtteranceChunker(
     val minChunkMs: Int = 4_500,
     val dipFramesMs: Int = 180,
     val dipRatio: Double = 0.55,
-    val maxChunkMs: Int = 12_000
+    val maxChunkMs: Int = 12_000,
+    /** v1.7.2: 최대 분할에 가까워지면(문장 끝 우선) 더 짧은 은 텀(80ms)에도 자른다 */
+    val sentenceEndWindowMs: Int = 1_500,
+    val sentenceEndDipMs: Int = 80
 ) {
     var chunkMs: Int = 0
         private set
@@ -42,7 +45,10 @@ class UtteranceChunker(
         }
         val dipLine = threshold.coerceAtLeast(1.0) * dipRatio
         if (rms < dipLine) dipMs += t else dipMs = 0
-        if (dipMs >= dipFramesMs) {
+        // v1.7.2: 최대 길이 직전에는 더 짧은 은 텀에서도 자른다(문장 끝 우선 — 12초 강제 절단 전에 끊는다)
+        val nearMax = chunkMs >= maxChunkMs - sentenceEndWindowMs
+        val need = if (nearMax) minOf(dipFramesMs, sentenceEndDipMs) else dipFramesMs
+        if (dipMs >= need) {
             reset()
             return true
         }

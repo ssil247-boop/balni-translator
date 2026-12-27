@@ -22,6 +22,7 @@ import com.balni.translator.shared.fallback.TranslationLane
 import com.balni.translator.shared.lang.LangRegistry
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
+import com.balni.translator.shared.v172.BlockedNetPolicy
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -50,6 +51,8 @@ class TranslatorRepository(
     private val idempotency: IdempotencyStore
 ) {
     private val seq = AtomicInteger(0)
+    /** v1.7.2-BLOCKED-NET-FAST-FALLBACK-01: 차단망 학습 — 1회 타임아웃 뒤 5분간 온라인 재시도 1회로 단축 */
+    @Volatile private var blockedNetUntilMs: Long = 0L
 
     data class Outcome(
         val result: TranslationResult?,
@@ -78,10 +81,11 @@ class TranslatorRepository(
         val roaming = try {
             (context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager)?.isNetworkRoaming == true
         } catch (_: Exception) { false }
-        // v1.5: INTERNET 이 있으면 VALIDATED=false 여도 시도한다 — 캡티브 포털은 실제 포털 캡처로만 판정
+        // v1.7.2-CAPTIVE-PORTAL-FIX-01: captivePortal=false 하드코딩 제거 — OS 가 알려 주는 캡티브 포털 감지 복원(숙소 Wi-Fi 로그인)
+        val captive = try { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) } catch (_: Exception) { false }
         NetState(
             online = FallbackPolicy.shouldAttemptGemini(hasInternet, validated),
-            captivePortal = false,
+            captivePortal = captive,
             validated = validated,
             metered = !notMetered,
             roaming = roaming
@@ -155,7 +159,8 @@ class TranslatorRepository(
                 direction, targetLang, audioPcm, textInput,
                 message = "온디바이스 전용 모드 — 기기 안 ML Kit 번역으로 진행합니다",
                 supported = FallbackPolicy.supportsMlKit(targetLang),
-                reason = "ON_DEVICE_ONLY", isCancelled = isCancelled, onDone = onDone
+                reason = "ON_DEVICE_ONLY", isCancelled = isCancelled, onDone = onDone,
+                autoLang = autoLang, autoDetectedLang = autoDetectedLang
             )
             return
         }
@@ -174,7 +179,7 @@ class TranslatorRepository(
             offlinePackReady = offlinePackReady
         )
         if (preDecision.lane == TranslationLane.MLKIT) {
-            fallbackToMlKit(direction, targetLang, audioPcm, textInput, preDecision.userMessage, preDecision.supported, preDecision.reason, isCancelled, onDone)
+            fallbackToMlKit(direction, targetLang, audioPcm, textInput, preDecision.userMessage, preDecision.supported, preDecision.reason, isCancelled, onDone, autoLang = autoLang, autoDetectedLang = autoDetectedLang)
             return
         }
 
@@ -191,14 +196,14 @@ class TranslatorRepository(
                 }
                 val clean = heard?.trim().orEmpty()
                 if (clean.isNotBlank()) {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = clean, audioPcm = null, audioSec = 0.0, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone, autoLang = autoLang, autoDetectedLang = autoDetectedLang)
                 } else {
-                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone)
+                    sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput = textInput, audioPcm = audioPcm, audioSec = audioSec, prepNote = prepNote, dataSaver = true, nowMs = nowMs, offlinePackReady = offlinePackReady, onPartial = null, isCancelled = isCancelled, onDone = onDone, autoLang = autoLang, autoDetectedLang = autoDetectedLang)
                 }
             }
             return
         }
-        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onPartial, isCancelled, onDone)
+        sendGemini(direction, targetLang, requestTargetLang, model, apiKey, net, exhausted, requestId, contextTurns, textInput, audioPcm, audioSec, prepNote, dataSaver, nowMs, offlinePackReady, onPartial, isCancelled, onDone, autoLang = autoLang, autoDetectedLang = autoDetectedLang)
     }
 
     /** v1.7.1-OFFLINE-STT-MIC-SUSPEND-01: 오프라인 STT 전에 폰 마이크 루프만 잠시 풀다(안경 직접 녹음 경로면 그대로) */
@@ -234,28 +239,39 @@ class TranslatorRepository(
         offlinePackReady: Boolean,
         onPartial: ((TranslationResult) -> Unit)?,
         isCancelled: () -> Boolean,
-        onDone: (Outcome) -> Unit
+        onDone: (Outcome) -> Unit,
+        autoLang: Boolean = false,
+        autoDetectedLang: String = ""
     ) {
         val contextTextLen = contextTurns.sumOf { it.text.length }
-        val audioWav = audioPcm?.let { Base64.encodeToString(PcmAudio.wav(it), Base64.NO_WRAP) }
-        val typedText = if (audioWav == null) textInput?.trim().orEmpty().ifBlank { null } else null
-        val request = TranslationRequest(
-            requestId = requestId,
-            direction = direction,
-            targetLang = requestTargetLang,
-            audioWavBase64 = audioWav,
-            text = typedText,
-            context = contextTurns.takeLast(GeminiProtocol.MAX_CONTEXT_TURNS),
-            model = model,
-            toneMode = prefs.toneMode,
-            partnerName = prefs.partnerName,
-            partnerRelation = prefs.partnerRelation,
-            glossary = prefs.glossary,
-            prepNote = prepNote
+        val hasAudio = audioPcm != null && audioPcm.isNotEmpty()
+        val typedText = if (!hasAudio) textInput?.trim().orEmpty().ifBlank { null } else null
+        // v1.7.2-BLOCKED-NET-FAST-FALLBACK-01: 차단망 학습 중에는 재시도 1회만 · v1.7.2: 오디오 요청 재시도 1~2회 상한
+        val blockedNow = BlockedNetPolicy.isBlocked(blockedNetUntilMs, nowMs)
+        val attempts = BlockedNetPolicy.attemptsFor(
+            normalAttempts = com.balni.translator.shared.engine.BackoffPolicy.MAX_ATTEMPTS,
+            blocked = blockedNow,
+            hasAudio = hasAudio,
+            dataSaver = dataSaver
         )
-        // v1.5-DATA-SAVER-01: 데이터 절약 중에는 타임아웃·네트워크 실패 때 같은 WAV 를 다시 보내지 않는다(1회)
-        val attempts = if (dataSaver && audioWav != null) 1 else com.balni.translator.shared.engine.BackoffPolicy.MAX_ATTEMPTS
         Thread {
+            // v1.7.2-WAV-BASE64-BG-OPT-01: WAV 복사·Base64(최대 1.07MB) 인코딩을 백그라운드 스레드로 이동
+            val audioWav = audioPcm?.let { Base64.encodeToString(PcmAudio.wav(it), Base64.NO_WRAP) }
+            val request = TranslationRequest(
+                requestId = requestId,
+                direction = direction,
+                targetLang = requestTargetLang,
+                audioWavBase64 = audioWav,
+                text = typedText,
+                context = contextTurns.takeLast(GeminiProtocol.MAX_CONTEXT_TURNS),
+                model = model,
+                toneMode = prefs.toneMode,
+                partnerName = prefs.partnerName,
+                partnerRelation = prefs.partnerRelation,
+                glossary = prefs.glossary,
+                prepNote = prepNote,
+                speakerGender = prefs.speakerGender
+            )
             val client = GeminiClient(apiKey, model, idempotency)
             val call = client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial, isCancelled = isCancelled)
             if (call.cancelled) {
@@ -264,6 +280,7 @@ class TranslatorRepository(
                 return@Thread
             }
             if (call.result != null) {
+                blockedNetUntilMs = 0L
                 val result = call.result
                 val inputTokens = UsageMeter.estimateInputTokens(audioSec, 0, contextTextLen)
                 val outputTokens = UsageMeter.estimateOutputTokens(
@@ -277,6 +294,13 @@ class TranslatorRepository(
                 } else ""
                 onDone(Outcome(result, TranslationLane.GEMINI, notice = saverNotice))
                 return@Thread
+            }
+            // 차단망 학습 — VALIDATED=false 망에서 타임아웃·네트워크 오류면 5분간 온라인 재시도 1회로 줄인다
+            val nowAfter = System.currentTimeMillis()
+            val newlyBlocked = BlockedNetPolicy.recordFailure(blockedNetUntilMs, nowAfter, call.errorKind, !net.validated)
+            if (newlyBlocked > blockedNetUntilMs) {
+                blockedNetUntilMs = newlyBlocked
+                Log.i(TAG, "차단망 의심(${call.errorKind}) — 5분간 온라인 재시도 1회로 단축")
             }
             val decision = FallbackPolicy.decide(
                 errorKind = call.errorKind,
@@ -295,7 +319,10 @@ class TranslatorRepository(
                 return@Thread
             }
             Log.w(TAG, "Gemini 실패(${call.errorKind}) → ${decision.lane}")
-            fallbackToMlKit(direction, targetLang, audioPcm, textInput, decision.userMessage, decision.supported, call.errorKind ?: "UNKNOWN", isCancelled, onDone)
+            fallbackToMlKit(
+                direction, targetLang, audioPcm, textInput, decision.userMessage, decision.supported, call.errorKind ?: "UNKNOWN",
+                isCancelled, onDone, autoLang = autoLang, autoDetectedLang = autoDetectedLang
+            )
         }.start()
     }
 
@@ -308,10 +335,77 @@ class TranslatorRepository(
         supported: Boolean,
         reason: String,
         isCancelled: () -> Boolean = { false },
-        onDone: (Outcome) -> Unit
+        onDone: (Outcome) -> Unit,
+        autoLang: Boolean = false,
+        autoDetectedLang: String = ""
     ) {
         if (isCancelled()) {
             onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED))
+            return
+        }
+        // v1.7.2-BLOCKED-NET-FAST-FALLBACK-01: 자동 감지 + 오프라인 첫 턴은 기본 en 강제 대신 언어 선택 안내 + ML Kit 4개 순차 폴백
+        val autoFirstOffline = BlockedNetPolicy.autoLangFirstOfflineTurn(autoLang, autoDetectedLang, offline = true) &&
+            direction == Direction.TARGET_TO_KO
+        if (autoFirstOffline) {
+            val typedAuto = textInput?.trim().orEmpty()
+            val baseMsg = BlockedNetPolicy.autoLangOfflineNotice()
+            val doneWith = { lang: String, txt: String ->
+                val result = TranslationResult(
+                    requestId = IdempotencyStore.newRequestId(System.currentTimeMillis(), seq.incrementAndGet(), direction),
+                    direction = direction,
+                    translationKo = "",
+                    targetText = txt,
+                    pronunciationHangul = "",
+                    detectedLang = lang.uppercase(java.util.Locale.ROOT),
+                    confidence = 0.5,
+                    model = "mlkit",
+                    engine = TranslationResult.ENGINE_MLKIT
+                )
+                // MLKit direction for ko<-foreign: translate(foreign -> ko). ML Kit Translator.translate(text, source, dest)
+                onDone(Outcome(result, TranslationLane.MLKIT, baseMsg, reason))
+            }
+            fun tryCandidates(text: String, toKorean: Boolean, onPick: (String, String) -> Unit) {
+                val candidates = BlockedNetPolicy.AUTO_LANG_OFFLINE_CANDIDATES
+                val results = ArrayList<Pair<String, String?>>()
+                var i = 0
+                fun next() {
+                    if (i >= candidates.size) {
+                        val picked = BlockedNetPolicy.pickOfflineAutoLang(text, results)
+                        if (picked != null) onPick(picked.first, picked.second) else onDone(Outcome(null, TranslationLane.MLKIT, baseMsg + " · 어떤 언어인지 알아보지 못했어요", reason))
+                        return
+                    }
+                    val c = candidates[i++]
+                    if (!FallbackPolicy.supportsMlKit(c)) { next(); return }
+                    val src = if (toKorean) c else "ko"
+                    val dst = if (toKorean) "ko" else c
+                    MlKitTranslator.translate(text, src, dst) { r ->
+                        if (isCancelled()) { onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED)); return@translate }
+                        results.add(c to r.text)
+                        next()
+                    }
+                }
+                next()
+            }
+            if (typedAuto.isNotBlank()) {
+                tryCandidates(typedAuto, direction == Direction.TARGET_TO_KO) { lang, out ->
+                    doneWith(lang, out)
+                }
+                return
+            }
+            if (audioPcm == null || audioPcm.isEmpty()) {
+                onDone(Outcome(null, TranslationLane.MLKIT, baseMsg, reason))
+                return
+            }
+            suspendPhoneMicForStt()
+            OfflineSpeechRecognizer.recognize(context, "en") { text, error ->
+                resumePhoneMicAfterStt()
+                if (isCancelled()) { onDone(Outcome(null, TranslationLane.GEMINI, "", FallbackPolicy.KIND_CANCELLED)); return@recognize }
+                if (text.isNullOrBlank()) {
+                    onDone(Outcome(null, TranslationLane.MLKIT, baseMsg + " · ${error ?: "오프라인 음성인식 실패"}", reason))
+                } else {
+                    tryCandidates(text, true) { lang, out -> doneWith(lang, out) }
+                }
+            }
             return
         }
         if (!supported) {

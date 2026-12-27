@@ -211,4 +211,15 @@
     <item name="swAutoContinue" type="id" />
     <item name="swEarbudOnly" type="id" />
     <item name="tvUsageReport" type="id" />
+    <!-- v1.7.2 -->
+    <item name="tvMicMeter" type="id" />
+    <item name="btnEmergencyCountry" type="id" />
+    <item name="btnMicSourceAuto" type="id" />
+    <item name="btnMicSourceVr" type="id" />
+    <item name="btnMicSourceMic" type="id" />
+    <item name="btnGenderAuto" type="id" />
+    <item name="btnGenderMale" type="id" />
+    <item name="btnGenderFemale" type="id" />
+    <item name="btnPretripPrep" type="id" />
+    <item name="tvPretripStatus" type="id" />
 </resources>

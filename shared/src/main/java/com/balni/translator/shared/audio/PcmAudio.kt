@@ -125,26 +125,36 @@ class VadDetector(
 }
 
 /**
- * **소음 적응형 VAD**(v1.1) — 고정 520/800 RMS 문턱을 없앤다.
+ * **소음 적응형 VAD**(v1.1 → v1.7.2 재설계) — 고정 520/800 RMS 문턱을 없앤다.
  *
- *  · 시작 직후 [calibrationMs] 동안은 주변 소음 바닥([noiseFloor])을 학습한다 — 도쿄 이자카야 소음(650)에서도 오발화하지 않는다.
+ *  · v1.7.2 P0(`VAD-CONTINUOUS-SPEECH-P0-01`): **영상/말이 먼저 나오는 상태에서 번역을 시작해도 즉시 감지**한다.
+ *    - 초기 [calibrationMs] 보정은 **저분산(정지된 배경 소음) 구간만** 학습한다 — 연속 음성(태블릿 영상·배경 대화)처럼
+ *      에너지가 출렁이는 구간은 소음 바닥([noiseFloor])에 넣지 않는다(문턱이 목소리 위로 치솟지 않게).
+ *    - 첫 [warmupFrames] 프레임은 정지/음성 판별용 통계만 모으고, 그 뒤 정지 소음이면 보정, 음성처럼 출렁이면 바로 문턱 검사.
+ *    - [noiseFloor] 는 [maxNoiseFloor] 상한을 둔다 — 큰 소리가 섞여도 문턱이 무한정 올라가지 않는다.
  *  · 발화 문턱 = `max(baseThresholdRms, noiseFloor × noiseMultiplier)` — 조용한 곳의 속삭임(320)은 잡고,
- *    시끄러운 곳의 배경 소음은 배경으로 남긴다.
- *  · 말이 없을 때는 [noiseFloor] 를 천천히 따라가 소음 변화(클럽 입장 등)에 적응한다.
+ *    시끄러운 곳의 배경 소음(650)은 배경으로 남긴다.
+ *  · 말이 없을 때는 정지(저분산) 구간에서만 [noiseFloor] 를 천천히 따라간다.
  *  · **짧은 기침 필터** — 0.4초 미만의 아주 큰 소리(기침·박수)는 발화로 치지 않는다.
- *  · **최소 발화 창 200ms** — 짧은 대답("Yes")은 살리고 150ms 미만 맞장구는 버린다.
+ *  · **최소 발화 창** — 짧은 대답("Yes")은 살리고 아주 짧은 맞장구는 버린다(기본 180ms).
  */
 class AdaptiveVadDetector(
     val baseThresholdRms: Double = 250.0,
     val noiseMultiplier: Double = 2.2,
     val calibrationMs: Int = 600,
     val endSilenceMs: Int = 700,
-    val minSpeechMs: Int = 200,
+    val minSpeechMs: Int = 180,
     /** 긴 사연(25초)이 12초에서 부당하게 끊기지 않도록 25초까지 한 요청으로 보낸다(v1.1) */
     val maxUtteranceMs: Int = 25_000,
     val coughMaxMs: Int = 400,
     val coughPeakRatio: Double = 6.0,
-    val initialNoiseFloor: Double = 120.0
+    val initialNoiseFloor: Double = 120.0,
+    /** v1.7.2: 소음 바닥 상한 — 초기 보정·적응이 이 값을 넘지 않는다 */
+    val maxNoiseFloor: Double = 900.0,
+    /** v1.7.2: 첫 3프레임은 정지/음성 판별용 워밍업 */
+    val warmupFrames: Int = 3,
+    /** v1.7.2: 정지 소음 판정 — 평균 편차가 평균의 이 비율 이하이면 정지(저분산) */
+    val stationaryDevRatio: Double = 0.18
 ) {
     enum class Event { NONE, SPEECH_START, UTTERANCE_END, TOO_LONG }
 
@@ -159,8 +169,34 @@ class AdaptiveVadDetector(
     private var totalMs = 0
     private var peakRms = 0.0
 
-    /** 현재 발화 문턱 — 소음 바닥에 따라 움직인다 */
-    fun currentThreshold(): Double = maxOf(baseThresholdRms, noiseFloor * noiseMultiplier)
+    // v1.7.2: 정지(저분산) 판별 통계 — 평균과 평균 절대 편차
+    private var statFrames = 0
+    private var rmsAvg = 0.0
+    private var devAvg = 0.0
+    private var warmupDone = false
+
+    /** 현재 발화 문턱 — 소음 바닥에 따라 움직이고 상한이 있다 */
+    fun currentThreshold(): Double = maxOf(baseThresholdRms, minOf(noiseFloor, maxNoiseFloor) * noiseMultiplier)
+
+    private val isStationary: Boolean
+        get() = statFrames >= warmupFrames && devAvg <= maxOf(25.0, rmsAvg * stationaryDevRatio)
+
+    private fun feedStats(rms: Double) {
+        if (statFrames == 0) {
+            rmsAvg = rms
+            devAvg = 0.0
+        } else {
+            val dev = kotlin.math.abs(rms - rmsAvg)
+            devAvg = devAvg * 0.6 + dev * 0.4
+            rmsAvg = rmsAvg * 0.65 + rms * 0.35
+        }
+        statFrames++
+        if (statFrames > warmupFrames) warmupDone = true
+    }
+
+    private fun learnNoise(rms: Double, rate: Double) {
+        noiseFloor = (noiseFloor * (1.0 - rate) + rms * rate).coerceIn(20.0, maxNoiseFloor)
+    }
 
     fun reset() {
         speaking = false
@@ -168,18 +204,33 @@ class AdaptiveVadDetector(
         silenceMs = 0
         totalMs = 0
         peakRms = 0.0
+        statFrames = 0
+        rmsAvg = noiseFloor
+        devAvg = 0.0
     }
 
     fun onFrame(rms: Double, frameMs: Int): Event {
         val t = frameMs.coerceAtLeast(1)
         if (!speaking) {
-            if (calibratedMs < calibrationMs) {
-                // 초기 보정 — 주변 소음 바닥을 빠르게 학습하고 아직 발화로 치지 않는다
-                noiseFloor = noiseFloor * 0.65 + rms * 0.35
-                calibratedMs += t
+            feedStats(rms)
+            val th = currentThreshold()
+            if (!warmupDone && calibratedMs < calibrationMs && statFrames <= warmupFrames) {
+                // 첫 프레임들(초기 1회만) — 아직 정지/음성 판별 전(큰 소리가 바로 시작하면 워밍업 뒤 즉시 감지)
                 return Event.NONE
             }
-            val th = currentThreshold()
+            if (isStationary) {
+                // 저분산(정지된 배경 소음) 구간만 소음 바닥으로 학습한다
+                if (calibratedMs < calibrationMs) {
+                    learnNoise(rms, 0.35)
+                    calibratedMs += t
+                    return Event.NONE
+                }
+                if (rms < th) {
+                    learnNoise(rms, 0.05)
+                    return Event.NONE
+                }
+            }
+            // 음성처럼 출렁이는 구간(또는 이미 보정된 큰 소리) — 학습하지 않고 바로 문턱 검사
             if (rms >= th) {
                 speaking = true
                 speechMs = t
@@ -188,8 +239,10 @@ class AdaptiveVadDetector(
                 peakRms = rms
                 return Event.SPEECH_START
             }
-            // 말이 없을 때 — 소음 바닥을 천천히 따라간다
-            noiseFloor = (noiseFloor * 0.95 + rms * 0.05).coerceAtLeast(20.0)
+            if (calibratedMs < calibrationMs) {
+                // 보정 중인데 아직 문턱 아래 — 보정 시간만 조금 진행
+                calibratedMs += t
+            }
             return Event.NONE
         }
         totalMs += t

@@ -58,7 +58,9 @@ data class TranslationRequest(
     /** 용어집 — `원어=번역` 줄 목록(선택) */
     val glossary: String = "",
     /** v1.4 #17: 준비 메모(상황·예약·이름, 300자) — 문맥에만 쓰고 저장하지 않는다 */
-    val prepNote: String = ""
+    val prepNote: String = "",
+    /** v1.7.2-SPEAKER-GENDER-REGIONAL-PROMPT-01: 화자(여행자) 성별 — `auto`/`male`/`female` */
+    val speakerGender: String = "auto"
 )
 
 data class TranslationResult(
@@ -253,10 +255,34 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
 - Output ONLY JSON matching the given schema. No commentary, no markdown.
 """.trim()
 
+    /** v1.7.2-SPEAKER-GENDER-REGIONAL-PROMPT-01: 화자 성별·지역 표현 지시 한 줄 */
+    fun genderRegionalInstruction(speakerGender: String = "auto", targetLang: String = "en"): String {
+        val g = speakerGender.trim().lowercase(Locale.ROOT)
+        val sb = StringBuilder()
+        when (g) {
+            "male" -> sb.append("Speaker (traveler) is MALE — use male first-person/particles where the target language marks them: Thai ครับ/ผม, Japanese 僕/私(neutral male), Korean none; reply_suggestions in the traveler's male voice.")
+            "female" -> sb.append("Speaker (traveler) is FEMALE — use female first-person/particles: Thai ค่ะ/ฉัน, Japanese 私(neutral female); reply_suggestions in the traveler's female voice.")
+            else -> sb.append("Speaker gender unknown — use gender-neutral wording where the target language allows; for Thai avoid ครับ/ค่ะ mismatch by using neutral polite forms when possible.")
+        }
+        val base = LangRegistry.baseCode(targetLang).lowercase(Locale.ROOT)
+        val raw = targetLang.trim().lowercase(Locale.ROOT)
+        when {
+            raw == "es-es" -> sb.append(" Regional usage (Spain): use Spain Spanish (vosotros, coger, ordenador) not Latin American forms.")
+            raw == "es-419" || base == "es" -> if (raw == "es-419") sb.append(" Regional usage (Latin America): use Latin American Spanish (ustedes, computadora, carro), not vosotros.")
+            base == "ms" -> sb.append(" Regional usage (Malaysia): casual 'Manglish' code-switching is common around you, but write clean, natural Malay (Bahasa Melayu) for translations and replies.")
+            base == "nl" || base == "fr" -> sb.append(" Regional usage: for Belgium (nl-BE/fr-BE) Belgian vocabulary is fine (e.g., Dutch 'hier'/'goedemorgen', French 'septante' avoided unless local), keep standard polite forms.")
+            base == "id" -> sb.append(" Regional usage (Indonesia): use standard Bahasa Indonesia, avoid Malay-only words.")
+            base == "ja" -> sb.append(" Regional usage (Japan): use natural です・ます polite forms unless the tone says casual.")
+            base == "th" -> sb.append(" Regional usage (Thailand): use polite particles and pronouns that match the speaker.")
+        }
+        return sb.toString()
+    }
+
     /** 톤·관계 프로필·용어집·준비 메모를 합친 시스템 프롬프트 — 문맥(용어집+준비 메모)은 800자 상한 */
-    fun systemPrompt(toneMode: String = TonePolicy.AUTO, targetLang: String = "en", partnerName: String = "", partnerRelation: String = "", glossary: String = "", prepNote: String = ""): String {
+    fun systemPrompt(toneMode: String = TonePolicy.AUTO, targetLang: String = "en", partnerName: String = "", partnerRelation: String = "", glossary: String = "", prepNote: String = "", speakerGender: String = "auto"): String {
         val sb = StringBuilder(SYSTEM_PROMPT)
         sb.append("\n- ").append(TonePolicy.instruction(toneMode))
+        sb.append("\n- ").append(genderRegionalInstruction(speakerGender, targetLang))
         if (targetLang.equals("auto", ignoreCase = true)) {
             sb.append("\n- Target language: UNKNOWN (auto-detect mode). The foreign utterance may be in any language. Identify the language of the foreign utterance, translate it into natural Korean (direction=target_to_ko), and report detected_lang as its ISO code (e.g. ").append(LangRegistry.ISO_EXAMPLES).append("). For the foreign utterance in this mode pronunciation_hangul and pronunciation_guide stay empty, BUT reply_suggestions and follow_ups still include pronunciation_hangul (Hangul reading only) as usual.")
         } else {
@@ -361,6 +387,7 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         sb.append("[tone=").append(TonePolicy.normalize(request.toneMode)).append("]\n")
         if (request.glossary.isNotBlank()) sb.append("[glossary=yes]\n")
         if (request.prepNote.isNotBlank()) sb.append("[situation note=yes]\n")
+        if (request.speakerGender.isNotBlank() && request.speakerGender != "auto") sb.append("[speaker=").append(request.speakerGender.trim().take(10)).append("]\n")
         if (request.partnerName.isNotBlank() || request.partnerRelation.isNotBlank()) {
             sb.append("[partner=").append(request.partnerRelation.trim().take(40))
                 .append(if (request.partnerName.isNotBlank()) " / " + request.partnerName.trim().take(40) else "").append("]\n")
@@ -379,10 +406,10 @@ Sound like a person, not a dictionary. Translate exactly ONE utterance per reque
         return sb.toString()
     }
 
-    /** Gemini generateContent 요청 본문(JSON 문자열) */
+    /** Gemini generateContent 요청 본문(JSON 문자열) — v1.7.2: 오디오(base64 최대 1.07MB) 길이만큼 초기 용량을 미리 잡는다 */
     fun buildBody(request: TranslationRequest, lean: Boolean = false): String {
-        val sb = StringBuilder(4096)
-        val sys = systemPrompt(request.toneMode, request.targetLang, request.partnerName, request.partnerRelation, request.glossary, request.prepNote)
+        val sb = StringBuilder(4096 + (request.audioWavBase64?.length ?: 0))
+        val sys = systemPrompt(request.toneMode, request.targetLang, request.partnerName, request.partnerRelation, request.glossary, request.prepNote, request.speakerGender)
         sb.append("{\"systemInstruction\":{\"parts\":[{\"text\":").append(MiniJson.quote(sys)).append("}]},")
         sb.append("\"contents\":[{\"role\":\"user\",\"parts\":[")
         var first = true
@@ -596,7 +623,24 @@ object GeminiStream {
                 while (i < json.length) {
                     val c = json[i]
                     if (escaped) {
-                        when (c) { 'n' -> sb.append('\n'); 't' -> sb.append('\t'); else -> sb.append(c) }
+                        when (c) {
+                            'n' -> sb.append('\n'); 't' -> sb.append('\t'); 'r' -> sb.append('\r')
+                            'b' -> sb.append('\b'); 'f' -> sb.append('\u000C')
+                            // v1.7.2-GEMINI-STREAM-UNICODE-ESC-01: 스트림 조각 `\uXXXX` 디코드
+                            'u' -> {
+                                if (i + 4 < json.length) {
+                                    val hex = json.substring(i + 1, i + 5)
+                                    val cp = hex.toIntOrNull(16)
+                                    if (cp != null) {
+                                        sb.append(cp.toChar())
+                                        i += 4
+                                    } else sb.append('u')
+                                } else {
+                                    sb.append('u')
+                                }
+                            }
+                            else -> sb.append(c)
+                        }
                         escaped = false
                     } else if (c == '\\') {
                         escaped = true

@@ -175,14 +175,15 @@ class HudLayoutEngineTest {
         )
         assertTrue(line.contains("● 연결"))
         assertTrue(line.contains("내 차례"))
-        assertTrue(line.contains("🎤 안경"))
-        assertTrue(line.contains("🔒 잠금"))
+        // v1.7.2-HUD-GLYPH-FONT-POLISH-01: 상태줄 이모지 → sanitizeForHud ASCII 대체
+        assertTrue(line.contains("MIC 안경"))
+        assertTrue(line.contains("LOCK 잠금"))
         // v1.2: 배터리는 상단 우측 % 로 — 하단 상태줄에서는 뺐다
         assertFalse(line.contains("배터리"))
         val line2 = HudLayoutEngine.bottomStatusLine(null, connected = false, micLabel = "폰", turn = "other")
         assertTrue(line2.contains("○ 대기"))
         assertTrue(line2.contains("상대 차례"))
-        assertTrue(line2.contains("🔇 폰"))
+        assertTrue(line2.contains("MUTE 폰"))
         val line3 = HudLayoutEngine.bottomStatusLine(
             StatusMessage(connected = true, turn = "other", autoContinue = true, earbudTts = true), connected = true, micLabel = "폰"
         )
@@ -190,6 +191,6 @@ class HudLayoutEngineTest {
         assertTrue(line3.contains("이어폰 TTS"))
         // 저전력이면 경고 표시
         val low = HudLayoutEngine.bottomStatusLine(StatusMessage(batteryPercent = 10, micOn = true), connected = true)
-        assertTrue(low.contains("⚠ 저전력"))
+        assertTrue(low.contains("! 저전력"))
     }
 }

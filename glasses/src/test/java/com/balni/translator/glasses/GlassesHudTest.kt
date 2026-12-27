@@ -169,10 +169,10 @@ class GlassesHudTest {
         assertTrue(src.contains("message.main.length}자"))
     }
 
-    @Test fun `GlassesMicRecorder - 16kHz 모노 100ms 조각 · 즉시 반납`() {
+    @Test fun `GlassesMicRecorder - 16kHz 모노 200ms 조각 · 즉시 반납`() {
         val src = glassesSrc("GlassesMicRecorder.kt")
         assertTrue(src.contains("SAMPLE_RATE = 16000"))
-        assertTrue(src.contains("CHUNK_BYTES = 3200"))
+        assertTrue(src.contains("CHUNK_BYTES = 6400"))
         assertTrue(src.contains("CHANNEL_IN_MONO"))
         assertTrue(src.contains("ENCODING_PCM_16BIT"))
         assertTrue(src.contains("Base64.NO_WRAP"))

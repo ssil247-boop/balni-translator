@@ -6,7 +6,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * v1.7.1 (`versionCode 9`) 폰·안경 완결성 감사 — 분할 조각 증발 수정 · 답장 마이크 재개 · 큐잉 · 스트림 lean ·
+ * v1.7.1 (`versionCode 10`) 폰·안경 완결성 감사 — 분할 조각 증발 수정 · 답장 마이크 재개 · 큐잉 · 스트림 lean ·
  * 말풍선 페이지 실측 · 세션 세대 가드 · 전화 통역 자동 OFF · FGS 생명주기 · 자동감지 ML Kit · STT 마이크 · SPP 큐 · 오프라인 팩 버튼.
  */
 class V171PhoneAuditTest {
@@ -28,13 +28,13 @@ class V171PhoneAuditTest {
         return src.substring(i, j)
     }
 
-    @Test fun `v1_7_1 완결성 - 버전 1_7_1 code 9 · 폰·안경 동일 · 서명 release 유지`() {
+    @Test fun `v1_7_1 완결성 - 버전 1_7_1 code 9→10 · 폰·안경 동일 · 서명 release 유지`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 9"))
-        assertTrue(pg.contains("versionName = \"1.7.1\""))
+        assertTrue(pg.contains("versionCode = 10"))
+        assertTrue(pg.contains("versionName = \"1.7.2\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 9"))
-        assertTrue(gg.contains("versionName = \"1.7.1\""))
+        assertTrue(gg.contains("versionCode = 10"))
+        assertTrue(gg.contains("versionName = \"1.7.2\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -79,7 +79,7 @@ class V171PhoneAuditTest {
     @Test fun `v1_7_1 발화 큐 연결 - 번역 중 마이크 루프가 실제로 큐잉하고 끝나면 드레인한다`() {
         val svc = phoneSrc("TranslatorService.kt")
         assertTrue("번역 중 캡처 허용", svc.contains("val translatingMic = baseAllowed && rt.pendingRequest && rt.turnMachine.state == TurnState.TRANSLATING"))
-        assertTrue("분할·번역 중에도 다시 모은다", svc.contains("if (!(normalMic || translatingMic || continuingMic))"))
+        assertTrue("분할·번역 중에도 다시 모은다", svc.contains("if (!(normalMic || translatingMic || continuingMic || armedMic))"))
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("if (pendingRequest) {\n            // ③ 번역 요청 처리·안경 표시 중에도 다음 발화를 놓치지 않는다 — 큐에 넣고 순서대로 처리\n            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex))"))
         assertTrue(rt.contains("drainUtteranceQueue()"))
@@ -112,16 +112,16 @@ class V171PhoneAuditTest {
     @Test fun `v1_7_1 말풍선 페이지 - 실제 렌더 폭·줄 수 기준 분배 · 최대 페이지 수 동기화 · 발음 조각 우선`() {
         val policy = sharedSrc("hud/BubblePagePolicy.kt")
         assertTrue(policy.contains("BUBBLE_INNER_W"))
-        assertTrue(policy.contains("fun paginateMine(ko: String, foreign: String, pron: String, origLang: String = \"\"): MinePages"))
+        assertTrue(policy.contains("fun paginateMine(ko: String, foreign: String, pron: String, origLang: String = \"\", fontSizeKey: String = \"auto\"): MinePages"))
         assertTrue(policy.contains("val count: Int get() = maxOf(ko.size, orig.size, pron.size, 1)"))
-        assertTrue(policy.contains("fun paginateOther(text: String, hasReplies: Boolean): List<List<String>>"))
+        assertTrue(policy.contains("fun paginateOther(text: String, hasReplies: Boolean, fontSizeKey: String = \"auto\"): List<List<String>>"))
         val rt = phoneSrc("TranslatorRuntime.kt")
-        assertTrue(rt.contains("val mp = BubblePagePolicy.paginateMine(r.translationKo, r.targetText, pronText, origLang)"))
+        assertTrue(rt.contains("val mp = BubblePagePolicy.paginateMine(r.translationKo, r.targetText, pronText, origLang, fontKey)"))
         assertTrue(rt.contains("val pageCount = mp.count"))
         assertTrue(rt.contains("return (0 until pageCount).map { idx ->"))
-        assertTrue(rt.contains("val pagesLines = BubblePagePolicy.paginateOther(mainRaw, hasReplies)"))
+        assertTrue(rt.contains("val pagesLines = BubblePagePolicy.paginateOther(mainRaw, hasReplies, fontKey)"))
         assertTrue("답장 제안 유무를 페이지 분배에 전달", rt.contains("buildPages(r, mainRaw, badge, stateText, urgent, now, hasReplies = replies != null)"))
-        assertTrue("상대 말 원문 120자 상한 유지", rt.contains("original = if (idx == 0) TextCut.safeTruncate(r.targetText, 120) else \"\""))
+        assertTrue("v1.7.2: 상대 말 원문 페이지 분배", rt.contains("BubblePagePolicy.paginateOtherOriginal(r.targetText, origLang)"))
         val layout = sharedSrc("hud/HudLayoutEngine.kt")
         assertTrue("페이지 발음 조각을 먼저 쓴다", layout.contains("val mainIsPronFragment = mainFlat.isNotBlank()"))
         assertTrue(layout.contains("pronNoSp.startsWith(mainNoSp) -> true"))
@@ -153,12 +153,12 @@ class V171PhoneAuditTest {
         assertTrue(gist.contains("isCancelled = { !sessionActive || !sessionGeneration.isCurrent(gen) }"))
         val rescue = between(rt, "fun requestRescue()", "fun closeRescue()", "requestRescue")
         assertTrue(rescue.contains("val gen = sessionGen"))
-        assertTrue(rescue.contains("if (!sessionGeneration.isCurrent(gen)) { notifyListeners(); return@post }"))
-        assertTrue(rescue.contains("isCancelled = { !sessionGeneration.isCurrent(gen) }"))
+        assertTrue(rescue.contains("if (sessionWasActive && !sessionGeneration.isCurrent(gen)) { notifyListeners(); return@post }"))
+        assertTrue(rescue.contains("isCancelled = { sessionWasActive && !sessionGeneration.isCurrent(gen) }"))
         val pack = between(rt, "private fun requestOfflinePackInternal(force: Boolean)", "fun sendOfflinePhrase", "requestOfflinePackInternal")
         assertTrue(pack.contains("val gen = sessionGen"))
-        assertTrue(pack.contains("if (!sessionGeneration.isCurrent(gen)) { notifyListeners(); return@post }"))
-        assertTrue(pack.contains("isCancelled = { !sessionGeneration.isCurrent(gen) }"))
+        assertTrue(pack.contains("if (sessionWasActive && !sessionGeneration.isCurrent(gen)) { notifyListeners(); return@post }"))
+        assertTrue(pack.contains("isCancelled = { sessionWasActive && !sessionGeneration.isCurrent(gen) }"))
         // HTTP 취소
         val client = phoneSrc("GeminiClient.kt")
         assertTrue(client.contains("isCancelled: () -> Boolean = { false }"))
@@ -182,7 +182,7 @@ class V171PhoneAuditTest {
         assertTrue(rt.contains("echoGuard.onAudioMode(am.mode, System.currentTimeMillis())"))
         assertTrue(rt.contains("private val callModeWatchRunnable = object : Runnable"))
         assertTrue(rt.contains("main.postDelayed(callModeWatchRunnable, CALL_MODE_POLL_MS)"))
-        assertTrue(rt.contains("private const val CALL_MODE_POLL_MS = 500L"))
+        assertTrue(rt.contains("private const val CALL_MODE_POLL_MS = 1000L"))
         // EchoGuard: 비활성 프레임은 전화 통역 모드를 지우지 않는다
         val echo = sharedSrc("turn/TurnAndEcho.kt")
         assertTrue(echo.contains("fun onCallActive(active: Boolean, nowMs: Long)"))
@@ -266,7 +266,7 @@ class V171PhoneAuditTest {
         assertTrue(link.contains("old.close()"))
         assertTrue("소켓 하나당 송신 스레드 하나", link.contains("thread = Thread { writeLoop() }.also { it.start() }"))
         val queue = sharedSrc("protocol/SppOutboundQueue.kt")
-        assertTrue(queue.contains("class SppOutboundQueue(val capacity: Int = DEFAULT_CAPACITY)"))
+        assertTrue(queue.contains("class SppOutboundQueue(val capacity: Int = DEFAULT_CAPACITY, val controlReserve: Int = DEFAULT_CONTROL_RESERVE)"))
         assertTrue(queue.contains("fun offerBlocking(item: Item, maxWaitMs: Long = 5_000L): Boolean"))
     }
 

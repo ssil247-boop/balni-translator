@@ -34,7 +34,9 @@ data class PronunciationGuide(
     val syllables: List<PronSyllable> = emptyList()
 ) {
     val isJapanese: Boolean get() = lang == "ja"
-    val isChinese: Boolean get() = lang.startsWith("zh")
+    val isCantonese: Boolean get() = lang == "yue"
+    /** v1.7.2-YUE-TONE-GUIDE-01: 광둥어(yue)도 중국어 성조 안내 대상에 포함(1~6성) */
+    val isChinese: Boolean get() = lang.startsWith("zh") || lang == "yue"
     /** 안내(화살표)가 하나라도 있는가 — 없으면 카드 대신 기존 발음 표시 */
     val hasMarkers: Boolean get() = syllables.any { it.annotated && it.arrow.isNotBlank() }
     val hangulCount: Int get() = syllables.count { it.isHangul }
@@ -77,11 +79,11 @@ data class PronunciationGuide(
         }
     }.replace(Regex(" +"), " ").trim()
 
-    /** 중국어 성조 높이 줄 — 숫자 5/3/1 */
+    /** 중국어 성조 높이 줄 — 숫자 5/3/1 (광둥어는 1~6성) */
     fun toneLine(): String = syllables.joinToString(" ") { s ->
         when {
             s.isSpace -> ""
-            s.annotated -> if (s.tone in 1..5) s.tone.toString() else "·"
+            s.annotated -> if (s.tone in 1..6) s.tone.toString() else "·"
             else -> " "
         }
     }.replace(Regex(" +"), " ").trim()
@@ -98,12 +100,14 @@ data class PronunciationGuide(
 
     fun header(): String = when {
         isJapanese -> "한글 발음 · 고저/강약 억양"
+        isCantonese -> "한글 발음 · 광둥어 6성 성조/강약 화살표"
         isChinese -> "한글 발음 · 4성 성조/강약 화살표"
         else -> "한글 발음 · 강약/억양 화살표"
     }
 
     fun legend(): String = when {
         isJapanese -> "▲ 강하게(높음) → 평탄 ↘ 내려감 ↗ 끝 올려 묻기"
+        isCantonese -> "1·2·3·4·5·6성 (6 높음~1 낮음) · ▲ 강하게 ↗ 올림 ↘ 내림"
         isChinese -> "1성 → 높게 평탄 · 2성 ↗ 올림 · 3성 ↘↗ 내렸다 올림 · 4성 ↘ 떨어짐 · 경성 ·"
         else -> "▲ 강하게 · ↗ 올라감 · ↘ 내려감 · → 평탄 · ↑ 끝 올림"
     }
@@ -168,7 +172,7 @@ data class PronunciationGuide(
                 if (syl.isEmpty()) continue
                 val arrow = normalizeArrow(parts.getOrNull(1).orEmpty())
                 val strength = parts.getOrNull(2)?.trim()?.toIntOrNull()?.coerceIn(0, 3) ?: 0
-                val tone = parts.getOrNull(3)?.trim()?.toIntOrNull()?.coerceIn(0, 5) ?: 0
+                val tone = parts.getOrNull(3)?.trim()?.toIntOrNull()?.coerceIn(0, 6) ?: 0
                 out.add(Marker(syl, arrow, strength, tone))
             }
             return out
@@ -186,7 +190,7 @@ data class PronunciationGuide(
                         syllable = syl,
                         arrow = normalizeArrow((m["arrow"] as? String).orEmpty()),
                         strength = (m["strength"] as? Number)?.toInt()?.coerceIn(0, 3) ?: 0,
-                        tone = (m["tone"] as? Number)?.toInt()?.coerceIn(0, 5) ?: 0
+                        tone = (m["tone"] as? Number)?.toInt()?.coerceIn(0, 6) ?: 0
                     )
                 )
             }
@@ -245,7 +249,7 @@ data class PronunciationGuide(
                 val rawArrow = (row.getOrNull(1) as? String).orEmpty()
                 val arrow = if (rawArrow.isEmpty()) "" else normalizeArrow(rawArrow)
                 val strength = (row.getOrNull(2) as? Number)?.toInt()?.coerceIn(0, 3) ?: 0
-                val tone = (row.getOrNull(3) as? Number)?.toInt()?.coerceIn(0, 5) ?: 0
+                val tone = (row.getOrNull(3) as? Number)?.toInt()?.coerceIn(0, 6) ?: 0
                 list.add(PronSyllable(text, arrow, strength, tone))
                 if (list.size >= MAX_SYLLABLES) break
             }

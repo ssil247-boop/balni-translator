@@ -40,13 +40,48 @@ data class MedicalCard(
     val isEmpty: Boolean
         get() = listOf(bloodType, allergies, medications, conditions, insurance, emergencyContact).all { it.isBlank() }
 
-    fun lines(): List<String> = buildList {
-        if (bloodType.isNotBlank()) add("혈액형: $bloodType")
-        if (allergies.isNotBlank()) add("알레르기: $allergies")
-        if (medications.isNotBlank()) add("복용 중인 약: $medications")
-        if (conditions.isNotBlank()) add("기저질환: $conditions")
-        if (insurance.isNotBlank()) add("보험: $insurance")
-        if (emergencyContact.isNotBlank()) add("비상 연락처: $emergencyContact")
+    fun lines(): List<String> = lines(null)
+
+    /** v1.7.2-MEDICAL-CARD-BILINGUAL-01: 현지 의사·약사가 읽을 수 있게 영어(＋현지어) 병기 */
+    fun lines(lang: String?): List<String> {
+        val local = localLabels(lang)
+        fun row(ko: String, en: String, idx: Int, v: String): String {
+            val l = local.getOrNull(idx)
+            return when {
+                !l.isNullOrBlank() && l != en -> "$ko / $l / $en: $v"
+                else -> "$ko / $en: $v"
+            }
+        }
+        return buildList {
+            if (bloodType.isNotBlank()) add(row("혈액형", "Blood type", 0, bloodType))
+            if (allergies.isNotBlank()) add(row("알레르기", "Allergies", 1, allergies))
+            if (medications.isNotBlank()) add(row("복용 중인 약", "Medications", 2, medications))
+            if (conditions.isNotBlank()) add(row("기저질환", "Conditions", 3, conditions))
+            if (insurance.isNotBlank()) add(row("보험", "Insurance", 4, insurance))
+            if (emergencyContact.isNotBlank()) add(row("비상 연락처", "Emergency contact", 5, emergencyContact))
+        }
+    }
+
+    companion object Local {
+        private val EN = listOf("Blood type", "Allergies", "Medications", "Conditions", "Insurance", "Emergency contact")
+        private val JA = listOf("血液型", "アレルギー", "服用中のお薬", "既往歴", "保険", "緊急連絡先")
+        private val ZH = listOf("血型", "过敏史", "正在服用的药", "基础疾病", "保险", "紧急联系人")
+        private val ES = listOf("Tipo de sangre", "Alergias", "Medicamentos", "Enfermedades", "Seguro", "Contacto de emergencia")
+        private val FR = listOf("Groupe sanguin", "Allergies", "Médicaments", "Maladies", "Assurance", "Contact d'urgence")
+        private val DE = listOf("Blutgruppe", "Allergien", "Medikamente", "Vorerkrankungen", "Versicherung", "Notfallkontakt")
+        private val TH = listOf("กรุ๊ปเลือด", "อาการแพ้", "ยาที่ใช้อยู่", "โรคประจำตัว", "ประกัน", "ผู้ติดต่อฉุกเฉิน")
+        private val VI = listOf("Nhóm máu", "Dị ứng", "Thuốc đang dùng", "Bệnh nền", "Bảo hiểm", "Liên hệ khẩn cấp")
+        private val AR = listOf("فصيلة الدم", "الحساسية", "الأدوية", "الأمراض", "التأمين", "جهة اتصال الطوارئ")
+        private val RU = listOf("Группа крови", "Аллергии", "Лекарства", "Заболевания", "Страховка", "Экстренный контакт")
+        private val ID = listOf("Golongan darah", "Alergi", "Obat", "Penyakit", "Asuransi", "Kontak darurat")
+
+        fun localLabels(lang: String?): List<String> {
+            val base = LangRegistry.baseCode(lang).lowercase(Locale.ROOT)
+            return when (base) {
+                "ja" -> JA; "zh" -> ZH; "es" -> ES; "fr" -> FR; "de" -> DE; "th" -> TH; "vi" -> VI
+                "ar" -> AR; "ru" -> RU; "id" -> ID; else -> EN
+            }
+        }
     }
 }
 
@@ -68,7 +103,7 @@ object EmergencyCardPolicy {
 
     val COUNTRIES: List<EmergencyNumbers> = listOf(
         EmergencyNumbers("KR", "대한민국", "ko", "112", police = "112", ambulance = "119", fire = "119", extra = listOf("응급의료 상담" to "1339")),
-        EmergencyNumbers("US", "미국", "en", "911", police = "911", ambulance = "911", fire = "911", extra = listOf("NHS류 비응급 안내(예시)" to "311")),
+        EmergencyNumbers("US", "미국", "en", "911", police = "911", ambulance = "911", fire = "911", extra = listOf("지역 비응급 안내" to "311")),
         EmergencyNumbers("GB", "영국", "en-GB", "999", police = "999", ambulance = "999", fire = "999", extra = listOf("통합 응급" to "112", "NHS 비응급" to "111")),
         EmergencyNumbers("CA", "캐나다", "en", "911"),
         EmergencyNumbers("AU", "호주", "en", "000", extra = listOf("통합 응급" to "112")),
@@ -101,10 +136,39 @@ object EmergencyCardPolicy {
         EmergencyNumbers("DK", "덴마크", "da", "112"),
         EmergencyNumbers("CH", "스위스", "de", "112", police = "117", ambulance = "144", fire = "118"),
         EmergencyNumbers("AT", "오스트리아", "de", "112", police = "133", ambulance = "144", fire = "122"),
-        EmergencyNumbers("BE", "벨기에", "nl", "112"),
+        EmergencyNumbers("BE", "벨기에", "nl", "112", police = "101", ambulance = "112", fire = "112", extra = listOf("의사 당직(벨기에)" to "1733"), note = "네덜란드어·프랑스어·독일어 공용"),
         EmergencyNumbers("SA", "사우디아라비아", "ar", "999", police = "999", ambulance = "997", fire = "998"),
         EmergencyNumbers("AE", "아랍에미리트", "ar", "999", police = "999", ambulance = "998", fire = "997"),
-        EmergencyNumbers("ZA", "남아프리카공화국", "en", "10111", police = "10111", ambulance = "10177", fire = "10111", extra = listOf("통합 응급" to "112"))
+        EmergencyNumbers("ZA", "남아프리카공화국", "en", "10111", police = "10111", ambulance = "10177", fire = "10111", extra = listOf("통합 응급" to "112")),
+        // v1.7.2-EMERGENCY-COUNTRIES-GLOBAL-01: 유럽 미수록·중남미 4국·중동·아프리카·남아시아 추가
+        EmergencyNumbers("IE", "아일랜드", "en", "112", police = "999", ambulance = "999", fire = "999"),
+        EmergencyNumbers("FI", "핀란드", "fi", "112", police = "112", ambulance = "112", fire = "112"),
+        EmergencyNumbers("IS", "아이슬란드", "en", "112"),
+        EmergencyNumbers("LU", "룩셈부르크", "fr", "112", police = "113"),
+        EmergencyNumbers("CZ", "체코", "en", "112", police = "158", ambulance = "155", fire = "150"),
+        EmergencyNumbers("HU", "헝가리", "en", "112", police = "107", ambulance = "104", fire = "105"),
+        EmergencyNumbers("RO", "루마니아", "en", "112", police = "112", ambulance = "112", fire = "112"),
+        EmergencyNumbers("BG", "불가리아", "en", "112", police = "166", ambulance = "150", fire = "160"),
+        EmergencyNumbers("HR", "크로아티아", "en", "112", police = "192", ambulance = "194", fire = "193"),
+        EmergencyNumbers("SI", "슬로베니아", "en", "112", police = "113", ambulance = "112", fire = "112"),
+        EmergencyNumbers("SK", "슬로바키아", "en", "112", police = "158", ambulance = "155", fire = "150"),
+        EmergencyNumbers("EE", "에스토니아", "en", "112"),
+        EmergencyNumbers("LV", "라트비아", "en", "112", police = "110", ambulance = "113", fire = "112"),
+        EmergencyNumbers("LT", "리투아니아", "en", "112", police = "102", ambulance = "103", fire = "101"),
+        EmergencyNumbers("RS", "세르비아", "en", "112", police = "192", ambulance = "194", fire = "193"),
+        EmergencyNumbers("UA", "우크라이나", "uk", "112", police = "102", ambulance = "103", fire = "101"),
+        EmergencyNumbers("GR", "그리스", "en", "112", police = "100", ambulance = "166", fire = "199"),
+        EmergencyNumbers("IL", "이스라엘", "he", "112", police = "100", ambulance = "101", fire = "102"),
+        EmergencyNumbers("EG", "이집트", "ar", "122", police = "122", ambulance = "123", fire = "180", extra = listOf("통합 응급" to "112")),
+        EmergencyNumbers("MA", "모로코", "ar", "19", police = "19", ambulance = "15", fire = "15", extra = listOf("통합 응급" to "112")),
+        EmergencyNumbers("KE", "케냐", "en", "999", police = "999", ambulance = "999", fire = "999", extra = listOf("통합 응급" to "112")),
+        EmergencyNumbers("NG", "나이지리아", "en", "112", police = "112", ambulance = "112", fire = "112"),
+        EmergencyNumbers("BD", "방글라데시", "en", "999", police = "999", ambulance = "999", fire = "999", extra = listOf("통합 응급" to "112")),
+        EmergencyNumbers("PK", "파키스탄", "en", "112", police = "15", ambulance = "1122", fire = "16"),
+        EmergencyNumbers("CL", "칠레", "es-419", "131", police = "133", ambulance = "131", fire = "132"),
+        EmergencyNumbers("CO", "콜롬비아", "es-419", "123", police = "123", ambulance = "123", fire = "123"),
+        EmergencyNumbers("PE", "페루", "es-419", "105", police = "105", ambulance = "106", fire = "116"),
+        EmergencyNumbers("CU", "쿠바", "es-419", "106", police = "106", ambulance = "104", fire = "105")
     )
 
     private val byCode: Map<String, EmergencyNumbers> = COUNTRIES.associateBy { it.code }
@@ -113,8 +177,21 @@ object EmergencyCardPolicy {
         "ko" to "KR", "en" to "US", "en-gb" to "GB", "ja" to "JP", "zh" to "CN", "zh-tw" to "TW", "yue" to "HK",
         "th" to "TH", "vi" to "VN", "ms" to "MY", "id" to "ID", "fr" to "FR", "de" to "DE", "es" to "ES",
         "es-419" to "MX", "it" to "IT", "pt" to "PT", "pt-br" to "BR", "ru" to "RU", "hi" to "IN", "nl" to "NL",
-        "ar" to "SA", "tr" to "TR", "pl" to "PL", "sv" to "SE", "uk" to "UA"
+        // v1.7.2: ar → 사우디 고정 해제(국가 선택 필수) · 변이·추가 언어 매핑
+        "nl-be" to "BE", "fr-be" to "BE", "de-be" to "BE",
+        "en-ie" to "IE", "fi" to "FI", "tr" to "TR", "pl" to "PL", "sv" to "SE", "no" to "NO", "da" to "DK",
+        "uk" to "UA", "he" to "IL", "ar-eg" to "EG", "ar-ma" to "MA", "ar-sa" to "SA", "ar-ae" to "AE"
     )
+
+    /** 국가 선택 목록 — 응급 카드가 고른 국가의 번호를 보여 준다 */
+    fun countries(): List<EmergencyNumbers> = COUNTRIES
+
+    /** v1.7.2: 응급 카드 국가 선택/지역 감지 — 국가 코드가 있으면 그 나라, 없으면 언어 기반 */
+    fun resolve(lang: String?, countryCode: String? = null): EmergencyNumbers {
+        val cc = countryCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (cc.isNotBlank()) byCode[cc]?.let { return it }
+        return forLang(lang)
+    }
 
     /** 대상 언어로 그 나라를 찾는다 — 모르면 미국(911) 대신 국제 통합 응급(112) 안내 */
     fun forLang(lang: String?): EmergencyNumbers {
@@ -158,7 +235,7 @@ object EmergencyCardPolicy {
         )
     }
 
-    fun medicalCardText(card: MedicalCard): String = card.lines().joinToString("\n")
+    fun medicalCardText(card: MedicalCard, lang: String? = null): String = card.lines(lang).joinToString("\n")
 
     /** 원탭 다이얼 인텐트 주소 — `tel:` URI */
     fun dialUri(number: String): String = "tel:" + number.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }

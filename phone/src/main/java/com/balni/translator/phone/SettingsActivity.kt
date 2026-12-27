@@ -74,6 +74,12 @@ class SettingsActivity : AppCompatActivity() {
 
     // ── ⚙️ 통역 설정 ────────────────────────────────────────────────
     private val micButtons = LinkedHashMap<MicPath, Button>()
+    // v1.7.2: 마이크 입력 소스 · 화자 성별 · 출국 전 오프라인 준비
+    private val micSourceButtons = LinkedHashMap<com.balni.translator.shared.v172.MicSourceMode, Button>()
+    private val genderButtons = LinkedHashMap<String, Button>()
+    private val pretripButtons = LinkedHashMap<String, Button>()
+    private lateinit var tvPretripStatus: TextView
+    private var pretripLang: String = ""
     private lateinit var tvMicNote: TextView
     private val fontButtons = LinkedHashMap<String, Button>()
     private lateinit var swTts: Switch
@@ -443,6 +449,19 @@ class SettingsActivity : AppCompatActivity() {
         tvMicNote = note("")
         tvMicNote.id = R.id.tvMicNote
         micCard.addView(tvMicNote)
+        // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 폰 마이크 입력 소스 선택(자동 = 음성인식 → 저이득이면 MIC 폴백)
+        micCard.addView(label("폰 마이크 입력 소스 (기기별 저이득 편차 대응)"))
+        for (mode in com.balni.translator.shared.v172.MicSourceMode.all()) {
+            val b = makeChip(mode.label)
+            b.id = when (mode) {
+                com.balni.translator.shared.v172.MicSourceMode.AUTO -> R.id.btnMicSourceAuto
+                com.balni.translator.shared.v172.MicSourceMode.VOICE_RECOGNITION -> R.id.btnMicSourceVr
+                else -> R.id.btnMicSourceMic
+            }
+            micSourceButtons[mode] = b
+        }
+        micCard.addView(chipRow(micSourceButtons.values.toList()))
+        micCard.addView(note("자동: VOICE_RECOGNITION 으로 시작해 2.5초 동안 입력이 거의 0이면 MIC 소스로 자동 전환합니다. 음량 막대·문턱은 폰 메인 화면에 실시간으로 보입니다."))
         micCard.addView(note("안경 직접 녹음은 실기기 미확인 항목입니다(안경 마이크 권한·배터리). 문제가 있으면 폰 마이크(기본)로 바꾸세요."))
         content.addView(micCard)
 
@@ -545,6 +564,14 @@ class SettingsActivity : AppCompatActivity() {
         modelCard.addView(sectionTitle("언어 · 모델"))
         swAutoDetect = newSwitch(R.id.swAutoDetect)
         modelCard.addView(switchRow(textView("상대 언어 자동 감지", 15f, R.color.text), swAutoDetect))
+        // v1.7.2-SPEAKER-GENDER-REGIONAL-PROMPT-01: 화자 성별을 프롬프트에 알려 태국어 ครับ/ผม 등 1인칭·어미를 맞춘다
+        modelCard.addView(label("내(화자) 성별 — 프롬프트 1인칭·어미 (태국어 ครับ/ผม · 일본어 등)"))
+        for (g in listOf("auto", "male", "female")) {
+            val b = makeChip(when (g) { "male" -> "남성"; "female" -> "여성"; else -> "자동" })
+            b.id = when (g) { "male" -> R.id.btnGenderMale; "female" -> R.id.btnGenderFemale; else -> R.id.btnGenderAuto }
+            genderButtons[g] = b
+        }
+        modelCard.addView(chipRow(genderButtons.values.toList()))
         modelCard.addView(note("방향은 자동 감지가 아니라 턴(나/상대)으로만 정합니다 — 외국인이 한국어로 짧게 답해도 방향이 뒤집히지 않습니다. 자동 감지는 뱃지 참고용입니다."))
         modelCard.addView(note("자동 언어 감지 모드(기본 OFF)는 언어 선택 화면의 `🌐 자동 감지` 칩으로 켭니다. 상대 말의 감지 언어가 지원 14개 언어면 그 언어로 번역하고, 지원 밖이면 원문만 보여 줍니다. 방향은 계속 턴(나/상대)으로 정합니다."))
         modelCard.addView(label("Gemini 모델 ID"))
@@ -820,6 +847,48 @@ class SettingsActivity : AppCompatActivity() {
         v15Card.addView(note("인사·가격·천천히·병원·약국·화장실·택시·집주인·은행·응급 10문장을 이 나라 말로 미리 받아 둡니다. 버튼을 누르면 진행 상태가 아래에 표시되고, 받아 둔 팩이 있으면 10문장 미리보기·다시 받기 창이 열립니다."))
         content.addView(v15Card)
 
+        // v1.7.2-PRETRIP-OFFLINE-WIZARD-01: 출국 전 오프라인 준비 카드 — 국가별 ML Kit 모델 · 오프라인 팩 · 복구 문장 · 응급번호 · TTS 테스트
+        val pretripCard = newCard()
+        pretripCard.addView(sectionTitle("🌍 " + com.balni.translator.shared.v172.PretripOfflinePolicy.CARD_TITLE))
+        pretripCard.addView(note("출국 전에 고른 국가 언어로 ML Kit 오프라인 모델(지원 시) · 오프라인 필수 문장 · 복구 문장을 차례로 준비하고 응급번호·현지어 TTS 를 확인합니다. " + com.balni.translator.shared.v172.PretripOfflinePolicy.PHRASE_COUNT_NOTE))
+        val ptRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val ptRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val ptLangs = com.balni.translator.shared.v172.PretripOfflinePolicy.COUNTRY_LANGS
+        ptLangs.forEachIndexed { i, code ->
+            val b = makeChip(UiPolicy.langLabel(code))
+            pretripButtons[code] = b
+            b.setOnClickListener {
+                pretripLang = code
+                refreshPretripStatus()
+            }
+            val target = if (i < 8) ptRow1 else ptRow2
+            target.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = if (i % 8 == 0) 0 else dp(3) })
+        }
+        pretripCard.addView(ptRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        pretripCard.addView(ptRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        pretripCard.addView(newButton(com.balni.translator.shared.v172.PretripOfflinePolicy.BUTTON_TEXT, primary = true, small = true).apply {
+            id = R.id.btnPretripPrep
+            setOnClickListener {
+                val lang = pretripLang.ifBlank { TranslatorRuntime.effectiveOfflineLang() }
+                TranslatorRuntime.runPretripPrep(lang)
+                refreshPretripStatus()
+                Toast.makeText(this@SettingsActivity, "${UiPolicy.langLabel(lang)} 출국 전 오프라인 준비를 시작합니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        tvPretripStatus = note("")
+        tvPretripStatus.id = R.id.tvPretripStatus
+        tvPretripStatus.textSize = 14f
+        tvPretripStatus.setTextColor(col(R.color.text))
+        pretripCard.addView(tvPretripStatus)
+        pretripCard.addView(newButton("🔊 현지어 TTS 테스트", small = true).apply {
+            setOnClickListener {
+                val lang = pretripLang.ifBlank { TranslatorRuntime.effectiveOfflineLang() }
+                val started = TranslatorService.speak(this@SettingsActivity, "Hello, thank you", rate = 1.0f, lang = lang, force = true, fallbackText = "헬로, 땡큐")
+                Toast.makeText(this@SettingsActivity, if (started) "현지어 TTS 테스트를 재생합니다" else "TTS 를 재생하지 못했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        content.addView(pretripCard)
+
         // ⑨ v1.5 — 대화 기록함(6개월 보관) · 여행 전 일괄 비우기
         val archiveCard = newCard()
         archiveCard.addView(sectionTitle("대화 기록함 (6개월 보관) · 일괄 비우기"))
@@ -980,13 +1049,34 @@ class SettingsActivity : AppCompatActivity() {
         refreshProfiles()
     }
 
+    // ── v1.7.2-PRETRIP-OFFLINE-WIZARD-01: 출국 전 오프라인 준비 상태 줄 ──
+
+    private fun refreshPretripStatus() {
+        if (!::tvPretripStatus.isInitialized) return
+        val lang = pretripLang.ifBlank { TranslatorRuntime.effectiveOfflineLang() }
+        val plan = com.balni.translator.shared.v172.PretripOfflinePolicy.plan(lang)
+        val rt = TranslatorRuntime
+        val hasPack = rt.hasOfflinePack(lang)
+        val cache = com.balni.translator.shared.rescue.RescuePhrasePolicy.decodeCache(rt.prefs.rescueCacheJson)
+        val hasRescue = com.balni.translator.shared.rescue.RescuePhrasePolicy.lookup(com.balni.translator.shared.lang.LangRegistry.baseCode(lang), cache) != null
+        val sb = StringBuilder()
+        sb.append("${plan.label} 준비 현황 — 오프라인 팩 ").append(if (hasPack) "✓" else "−")
+        sb.append(" · 복구 문장 ").append(if (hasRescue) "✓" else "−")
+        sb.append(" · ML Kit ").append(if (plan.mlKitSupported) "지원" else "미지원")
+        sb.append("\n")
+        sb.append(plan.steps.joinToString("\n"))
+        tvPretripStatus.text = sb.toString()
+        for ((code, b) in pretripButtons) styleChip(b, code == plan.lang)
+    }
+
     // ── v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01: `이 나라 오프라인 팩 받기` 버튼 무반응 수정 ──
 
     /** 버튼 아래 상태 안내 — 받는 중… → 받아 둔 팩 있음 / 아직 받지 않음 */
     private fun offlinePackUiState(): String {
         val rt = TranslatorRuntime
-        val label = UiPolicy.langLabel(rt.prefs.targetLang)
-        val hasPack = rt.hasOfflinePack(rt.prefs.targetLang)
+        val effLang = rt.effectiveOfflineLang()
+        val label = UiPolicy.langLabel(effLang)
+        val hasPack = rt.hasOfflinePack(effLang)
         val visibleCount = if (rt.offlinePackVisible) rt.offlinePackPhrases.size else 0
         return com.balni.translator.shared.offline.OfflinePhrasePack.settingStatusLine(
             langLabel = label,
@@ -1001,7 +1091,7 @@ class SettingsActivity : AppCompatActivity() {
         if (!::btnOfflinePackSetting.isInitialized) return
         val rt = TranslatorRuntime
         val busy = rt.offlinePackBusy
-        val label = UiPolicy.langLabel(rt.prefs.targetLang)
+        val label = UiPolicy.langLabel(rt.effectiveOfflineLang())
         btnOfflinePackSetting.text = com.balni.translator.shared.offline.OfflinePhrasePack.buttonLabel(label) +
             if (busy) " · 받는 중…" else ""
         btnOfflinePackSetting.isEnabled = !busy
@@ -1024,7 +1114,7 @@ class SettingsActivity : AppCompatActivity() {
             refreshOfflinePackUi()
             return
         }
-        val hadCache = rt.hasOfflinePack(rt.prefs.targetLang)
+        val hadCache = rt.hasOfflinePack(rt.effectiveOfflineLang())
         TranslatorRuntime.requestOfflinePack()
         if (rt.offlinePackBusy) {
             offlinePackWasBusy = true
@@ -1068,7 +1158,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun showOfflinePackSettingDialog() {
         val rt = TranslatorRuntime
         val phrases = rt.offlinePackPhrases
-        val lang = rt.offlinePackLang.ifBlank { rt.prefs.targetLang }
+        val lang = rt.offlinePackLang.ifBlank { rt.effectiveOfflineLang() }
         val label = UiPolicy.langLabel(lang)
         AlertDialog.Builder(this)
             .setTitle("📴 오프라인 필수 문장 팩 · $label")
@@ -1435,6 +1525,25 @@ class SettingsActivity : AppCompatActivity() {
                         refreshCaption()
                     }
                 }
+                // v1.7.2: 마이크 입력 소스 선택(자동/음성인식/MIC)
+                for ((mode, b) in micSourceButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.micSourceMode = mode
+                        if (TranslatorRuntime.sessionActive) {
+                            TranslatorRuntime.beginServiceRestart()
+                            TranslatorService.stopSession(this)
+                            TranslatorService.startSession(this)
+                        }
+                        refreshCaption()
+                    }
+                }
+                // v1.7.2: 화자 성별(프롬프트)
+                for ((g, b) in genderButtons) {
+                    b.setOnClickListener {
+                        TranslatorRuntime.prefs.speakerGender = g
+                        refreshCaption()
+                    }
+                }
                 for ((key, b) in fontButtons) {
                     b.setOnClickListener {
                         TranslatorRuntime.prefs.fontSizeKey = key
@@ -1589,8 +1698,13 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshCaption() {
         val prefs = TranslatorRuntime.prefs
         for ((path, b) in micButtons) styleChip(b, path == prefs.micPath)
+        for ((mode, b) in micSourceButtons) styleChip(b, mode == prefs.micSourceMode)
+        for ((g, b) in genderButtons) styleChip(b, g == prefs.speakerGender)
         tvMicNote.text = prefs.micPath.note + if (prefs.micPath.warning.isNotBlank()) "\n${prefs.micPath.warning}" else ""
         tvMicNote.setTextColor(col(if (prefs.micPath == MicPath.HFP) R.color.warn_text else R.color.dim))
+        if (pretripLang.isBlank()) pretripLang = TranslatorRuntime.effectiveOfflineLang()
+        for ((code, b) in pretripButtons) styleChip(b, code == pretripLang)
+        if (::tvPretripStatus.isInitialized) refreshPretripStatus()
         for ((key, b) in fontButtons) styleChip(b, key == prefs.fontSizeKey)
         swTts.isChecked = prefs.ttsOn
         swAutoContinue.isChecked = prefs.autoContinue3s

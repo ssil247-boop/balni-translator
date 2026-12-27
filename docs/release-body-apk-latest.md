@@ -3,83 +3,88 @@
 >
 > **이 저장소와 APK 빌드는 개인 실험·개발 중인 테스트 빌드이며, 실기기(폰·로키드 AI 글래스) 동작이 일부 확인 전입니다. 일반 사용자는 다운로드 및 설치하지 마세요.**
 
-VERSION_CODE=9
-VERSION_NAME=1.7.1
+VERSION_CODE=10
+VERSION_NAME=1.7.2
 
-# Balni 양방향 통역 v1.7.1 (versionCode 9)
+# Balni 양방향 통역 v1.7.2 (versionCode 10)
 
-폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 3종) 양방향 통역**을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.7.1 업데이트입니다.
-기존 v1.7 과 같은 debug 키로 서명해 덮어쓰기 업데이트가 됩니다. 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
+폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 4종 — en-GB · en-AU · es-419 · pt-BR) 양방향 통역**을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.7.2 업데이트입니다.
+기존 v1.7.1 과 **같은 debug 키**로 서명해 덮어쓰기 업데이트가 됩니다(인증서 SHA-256 `e1044484…7a8462`). 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
+이번 버전부터 릴리스 빌드에 **R8 코드·리소스 축소**를 적용했습니다 — 폰 APK 31.8MB → **19.8MB**, 안경 APK 7.95MB → **1.48MB**(안경 SPP 펌업 전송 시간 대폭 단축).
 
 ## 내려받기
 | 파일 | 설명 |
 | --- | --- |
-| `BalniTranslator-Phone-v1.7.1.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 9, versionName 1.7.1 (31,785,283 bytes · 30.3MB) |
-| `BalniTranslator-Glasses-v1.7.1.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 9, versionName 1.7.1 (7,954,098 bytes · 7.6MB) |
+| `BalniTranslator-Phone-v1.7.2.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 10, versionName 1.7.2 (**19,789,463 bytes · 18.9MB** · R8 축소) |
+| `BalniTranslator-Glasses-v1.7.2.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 10, versionName 1.7.2 (**1,476,873 bytes · 1.41MB** · R8 축소) |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱이 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 
-- `BalniTranslator-Phone-v1.7.1.apk` — `dc4d091f6443c645ce45a7defe4fccb5784884eaacb3fc19efa8feff1c6db4d9`
-- `BalniTranslator-Glasses-v1.7.1.apk` — `285b1802e41deebbf135e8cd5daad759cfce695b32253a343194f1af92202829`
-- 서명: 기존 v1.0~v1.7 과 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
+- `BalniTranslator-Phone-v1.7.2.apk` — `d69e7d181278852fab5dcc2681264aaf85f4e66bb1394ede594cea66be3a0371`
+- `BalniTranslator-Glasses-v1.7.2.apk` — `7326d0716b2dad30c83887a4fb19719c05287f1775be1a97a20f5a84260d7642`
+- 서명: 기존 v1.0~v1.7.1 과 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
 - 사전 확인: 비공개 피드백 저장소 `ssil247-boop/Balni-navi-feedback-` `translator-feedback/` 폴더 HTTP 404 → **반영할 신규 음성제보 0건**.
 
-## v1.7.1 핵심 변경 — 오류 점검 대기 목록 1~12번 전부 반영
+## P0 — 실기기 제보 최우선 4건 (53~56번)
 
-### 🎤 1. 빠른 발화 중간 분할 뒤 뒷말 증발 회귀 수정 (`v1.7.1-CHUNK-DROP-FIX-01`)
-- 4.5초 호흡 틈·12초 강제 분할로 앞 조각을 보낸 직후, 번역 중(`pendingRequest`)이라 마이크 루프가 `vad.reset(); chunker.reset()` 으로 **같은 발화의 뒷부분을 통째로 버리던** v1.7 회귀를 고쳤습니다.
-- 이제 분할한 발화는 `continuingUtterance` 로 표시해 번역이 끝날 때까지 **뒷조각을 계속 모으고** 조각 번호(0,1,2…)를 붙여 보냅니다 — 폰 마이크·안경 직접 녹음 모두. 남은 무음/후속 발화는 VAD 종료와 함께 별도 조각으로 처리합니다.
-- **답장 대기(`REPLY_WAIT`)에서 상대의 이어 말을 답장 음성으로 오인하던 경로 차단**: 답장 음성 인식은 `partIndex == 0` 이면서 내 차례(`me`)일 때만 탑니다. 상대의 이어 말·새 상대 발화가 들어오면 앞 결과로 열린 답장 대기를 닫고 턴을 맞춥니다.
+### 🎬 53. 영상·말이 먼저 나와도 즉시 감지 (`v1.7.2-VAD-CONTINUOUS-SPEECH-P0-01`)
+- **증상**: 태블릿 영상·배경 대화가 흐르는 상태에서 번역을 시작하면, 초기 0.6초 보정 구간에 들어온 소리를 "소음 바닥"으로 학습해 문턱이 실제 볼륨 위로 치솟고, 말이 이어져도 인식되지 않았습니다.
+- **수정**: `AdaptiveVadDetector` 재설계 — ① 초기 3프레임(≈300ms) 워밍업 ② **저분산(정지) 프레임만** 소음 바닥 학습 ③ `noiseFloor` 상한(900) ④ 음성이 출렁이는 프레임은 소음 바닥을 오염시키지 않고 문턱 이상이면 바로 `SPEECH_START` ⑤ 최소 발화 180ms.
+- **회귀 테스트**: 시작 직후 연속 음성(700·1500·600·1800…) 주입 시 4프레임 이내 `SPEECH_START`, 일정한 소음 650 은 26프레임 오발화 0, 소음 위 1800 은 즉시 감지, `noiseFloor` 상한 확인.
 
-### 🎙 2. 답장 음성 뒤 폰 마이크 먹통 수정 (`v1.7.1-REPLY-MIC-RESUME-FIX-01`)
-- 답장 음성 STT 동안 폰 마이크를 풀었다가, 그 사이 **10초 만료·답장 선택(`KIND_PICK`)·안경 1탭(`KIND_TOGGLE`)이 먼저 처리돼 `REPLY_WAIT` 를 벗어나면 `resumePhoneMic()` 이 불리지 않아 세션 재시작까지 폰 마이크가 죽던** 버그를 고쳤습니다.
-- 이제 STT 콜백은 상태와 상관없이 **항상 먼저 폰 마이크 루프를 되살리고**, 루프 안의 게이트가 상태에 맞게 듣습니다. 기한이 이미 지났으면 10초를 다시 기다리지 않고 1.5초만 더 듣습니다(타임아웃 순서 정리).
+### 🎚 54. 마이크 입력 소스 선택·자동 폴백 + 실시간 음량 막대 (`v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01`)
+- **원인**: 일부 기기는 `VOICE_RECOGNITION` 입력 소스의 이득이 거의 0이라 목소리가 문턱을 못 넘었습니다.
+- **수정**: ① `MicSourcePolicy` — `자동`(VOICE_RECOGNITION → 2.5초 동안 최대 RMS<8 이면 `MIC` 로 자동 전환), `음성인식 우선`, `일반 마이크(MIC)` 를 설정에서 선택. ② 폰 메인 화면 상태줄 아래 **실시간 음량 막대**(`▮▮▮▯▯▯▯▯▯▯`) + 현재 값 + **문턱** + 수집 상태(`듣는 중` / `소리 감지됨` / `일시정지 (무음 대기·음성제보 녹음·통화 중·마이크 잠금)` / `번역 중`) + 입력 소스 표시. ③ 안경 직접 녹음 경로도 같은 음량·문턱·상태를 폰 화면에 표시.
 
-### 📥 3. 번역 중 다음 발화 실제 큐잉·드레인 (`v1.7.1-UTTERANCE-QUEUE-FIX-01`)
-- v1.7 에서는 `pendingRequest` 동안 마이크 루프가 닫혀 `utteranceQueue` 가 정상 경로로 채워질 수 없었습니다. 이제 **번역 중(`TRANSLATING`)에도 마이크를 닫지 않고** VAD 로 다음 발화를 모아 큐(최대 2건)에 넣고, 결과가 오면 `drainUtteranceQueue()` 가 순서대로 이어서 번역합니다(폰·안경 경로 모두).
-- 긴 발화의 둘째 조각 결과가 앞 조각의 `SHOW_OTHER`·`REPLY_WAIT` 에 도착해도 `TurnStateMachine` 이 **`RESULT_OTHER` 를 무시해 턴이 `me` 로 남던 오표시**를 수정했습니다(SHOW_OTHER·REPLY_WAIT → SHOW_OTHER, SHOW_MINE 유지).
+### 🔗 55. 안경 SPP `seq` 1조각 누락 시 영구 드롭 수정 (`v1.7.2-GLASSES-SEQ-RESYNC-P0-01`)
+- **증상**: 안경이 보낸 `chunk.seq` 1조각만 유실돼도 새 녹음(`seq=0`)이 올 때까지 이후 모든 소리를 버렸습니다.
+- **수정**: `GlassesSeqTracker` — 갭 감지 즉시 `expected = seq + 1` 로 **재동기화**(버퍼·VAD·청커만 정리하고 계속 수신), 이미 지나간 seq 는 중복 드롭, 중간부터 들어온 첫 조각은 `seq=0` 대기.
+- **회귀 테스트**: `0,1,2,4,5` 주입 → `ACCEPT, ACCEPT, ACCEPT, RESYNC, ACCEPT, ACCEPT(6)` 확인.
 
-### ⚡ 4. 스트리밍 잘림 시 lean 재요청 누락 수정 (`v1.7.1-STREAM-LEAN-FALLBACK-01`)
-- 스트리밍 결과가 `truncated=true` 면 **lean(1,600 토큰·되묻기/발음가이드 생략) 재요청을 건너뛰고 바로 반환하던 누락**을 고쳤습니다.
-- 스트림 JSON 이 미완성으로 끊겼거나 연결이 끊겨 일부 글자만 왔을 때는, 비스트리밍 3회 재시도 → lean 까지 가던 최악 3회 호출·지연 폭증을 없애고 **바로 lean 1회**만 보냅니다(`StreamRetryPolicy`). SSE 가 아닌 응답·빈 응답만 기존 `:generateContent` 로 폴백합니다.
+### 🔁 56. `주변 전체` 모드에서 상대 듣기 유지 (`v1.7.2-AMBIENT-KEEP-LISTEN-OTHER-P0-01`)
+- `주변 전체`(`WIDE`) 모드에서는 외국어 문장 표시가 끝나거나 10초 답장 대기가 지나도 **자동으로 내 차례(`LISTEN_ME`)로 넘어가지 않고 상대 듣기(`LISTEN_OTHER`)를 유지**합니다. 3초 자동 이어듣기 타임아웃도 WIDE 에서는 내 차례로 바꾸지 않습니다. 내 말은 폰 버튼·안경 1탭으로 즉시 전환. 1:1 대화 모드는 기존 동작 그대로입니다.
+- **회귀 테스트**: WIDE → `RESULT_OTHER` → `DISPLAY_DONE` 이벤트가 `LONG_PRESS_OTHER` 로 매핑되어 `LISTEN_OTHER` 유지, 1:1 은 `LISTEN_ME` 확인.
 
-### 📐 5. 3단 말풍선 페이지 분배 — 실제 렌더 폭·줄 수 기준 + 최대 페이지 수 동기화 (`v1.7.1-BUBBLE-PAGE-FIT-FIX-01`)
-- v1.7 의 `paginate(448px/3줄)` 이 말풍선 바깥 기준이라 실제 말풍선(안쪽 폭 **380px**)에서 페이지 경계 글자가 `…` 로 잘리고, 외국어 원문은 3줄로 나눴는데 렌더러는 2줄만 그려 잘리던 문제를 고쳤습니다.
-- `BubblePagePolicy` 가 실제 렌더 치수로 나눕니다 — 내 말 3단: ① 한국어 원문 28px·3줄(태그 폭 제외) ② 외국어 원문 18px·2줄 ③ 한글 발음 24px·4줄. 상대 말: 번역 28px(답장 제안이 붙으면 3줄, 없으면 5줄)·원문 18px·2줄.
-- **페이지 수는 세 갈래 중 가장 많은 쪽(최대 페이지 수)에 맞춥니다** — 발음보다 긴 한국어 원문·외국어 원문 페이지가 통째로 숨지 않습니다.
-- 폰이 나눈 줄을 `\n` 그대로 넘겨 렌더러가 다시 줄바꿈하지 않게 했습니다(태국어 무공백 단어 경계 틀어짐 방지).
+## 나머지 1~52번 반영 요약
 
-### 🛡 6. 세션 종료 뒤 늦게 온 응답 차단 (`v1.7.1-SESSION-GEN-GUARD-01`)
-- `SessionGeneration` 세대 토큰을 도입해 `startSession`/`stopSession` 마다 세대를 올리고, `handleOutcome`·스트리밍 부분 자막·`sendFavorite`·직접 답변·`generateQuickGist`·`requestRescue`·`requestOfflinePack` 이 **세션이 끝난 뒤 도착한 응답으로 초기화된 `lastResult`·대화 기록·`prefs.last*`·안경 자막을 되살리지 않게** 했습니다.
-- 진행 중 HTTP 도 취소합니다 — `GeminiClient` 의 `isCancelled` 가 재시도·스트림 읽기 사이사이에 확인하고 `cancelled=true` 로 끝나면 ML Kit 폴백 없이 조용히 버립니다.
+- **1 `BLANK-MAIN-PAGE-DROP-FIX-01`**: `main` 이 비어도 `koSource`/`original` 이 있으면 자막 통과 + 내 말 발음 페이지 폴백 — 오프라인 ML Kit '내 말'·발음 없는 2페이지 이상 증발 해결(`encode→decode→HudLayoutEngine.build` 왕복 테스트).
+- **2 `BLOCKED-NET-FAST-FALLBACK-01`**: 차단망 학습(검증 안 된 망에서 타임아웃·네트워크 오류 1회 → 5분간 온라인 재시도 1회) + 자동 감지·오프라인 첫 턴에 언어 선택 안내 및 ML Kit(en/ja/zh) 순차 폴백. 오디오 시도 최대 2회·데이터 절약 1회.
+- **3 `PRETRIP-OFFLINE-WIZARD-01`**: 설정 `출국 전 오프라인 준비` 카드(15개 언어 칩 · ML Kit 모델 · 오프라인 팩 · 복구 문장 · 응급번호 · 현지어 TTS 테스트 · 준비 현황). 오프라인 문장 30문장 확장은 무료 한도·토큰 검토 후 보류(10문장 유지).
+- **4 `REPLY-WAIT-OTHER-CONTINUE-01`**: 답장 대기 10초 중 외국인이 이어 말하면(한국어 음절 없음) 답장 대기를 닫고 **상대 말 번역으로 자동 전환**.
+- **5·35·36·51 `KEYINFO-*`**: 일본 `万/億円`(8万5000円→8만5000엔 · 1億2000万円→1억2000만엔), `NT$/HK$/S$/US$`, `RM`, `₹1,00,000`, `lakh/crore`, 숫자 뒤 통화코드(`1.250,00 EUR`), `руб/рублей`, `lira`/`reais`/`soles`/`TL`/`ريال` 등, 유럽식 천·소수점, `14.30 Uhr`→`14:30`, `2027年2月28日`→`2027-02-28`, 아랍·중국·힌디 12시간제, 전각 `￥１，５００`→`¥1,500`, 벵골·크메르·미얀마·구자라트·타밀 숫자 정규화.
+- **6·39·40 `EMERGENCY-*`**: 응급 카드 **국가 선택** 버튼(선택 저장) · 벨기에 `112`/경찰 `101`/의사 `1733` · `en-GB` 999 vs 미국 911 분리 · `ar` 사우디 고정 해제 · 국가 27개 추가(칠레·콜롬비아·페루·쿠바·우크라이나·이스라엘·이집트·모로코·케냐·나이지리아·방글라데시·파키스탄·아일랜드·핀란드·아이슬란드·룩셈부르크·체코·헝가리·루마니아·불가리아·크로아티아·슬로베니아·슬로바키아·에스토니아·라트비아·리투아니아·세르비아·그리스) · 미국 카드의 "(예시)" 문구 제거 · **의료 카드 한+영(＋현지어) 병기**.
+- **7 `GERMAN-LONG-SPLIT-FIX-01`**: 독일어·일본어 종료 무음 700→1,100ms, 최소 분할 8.5초(최대 12초), 최대 직전 문장 끝 우선 절단(80ms), 분할 뒷조각에 앞 조각 문맥 전달.
+- **8·11·15·45·46·48·50 HUD**: 말풍선 글자 크기 설정 반영(작게 24/보통 28/크게 32px), 말풍선 모드에서도 발음 강약·억양 카드 렌더, 상태줄 이모지 ASCII 대체(□ 방지: `MIC`·`MUTE`·`LOCK`·`! 저전력`), 태국어 줄간격 1.35×, 상대 말 원문 페이지 분배(120자 잘림 완화), 답장 3칸+안내 줄 동시 표시 시 안내 생략, 광둥어 6성 성조 가이드, 레거시 비말풍선 `\n` 보존·RTL 정렬, RTL 답장·하단 스트립 오른쪽 정렬.
+- **9 `SPEAKER-GENDER-REGIONAL-PROMPT-01`**: 설정에 화자 성별(자동/남/여) 추가 — 태국어 `ครับ/ผม`·`ค่ะ/ฉัน` 등 1인칭·어미를 프롬프트에 반영, 스페인 `vosotros`·중남미 `ustedes`·말레이시아 망글리시·벨기에·인도네시아 지역 지시.
+- **10·38·49 LOCALE**: 자동 감지 변이 보존(`en-GB`, `zh-Hant-TW`→`zh-tw`, `zh-HK`→`yue`), 중남미 `es-AR/CO/CL/PE…`→`es-419`, `en-AU` 변이 추가, `zh-yue`→`yue`, 지원 밖 언어(tr·pl·he…)도 감지어 보존해 답장·TTS 에 사용.
+- **12 `CAPTIVE-PORTAL-FIX-01`**: 숙소 Wi-Fi 로그인(캡티브 포털) 감지 복원(`NET_CAPABILITY_CAPTIVE_PORTAL`).
+- **13 `OFFLINE-PACK-GEN-GUARD-01`**: 설정(세션 비활성)에서 오프라인 팩·복구 문장을 받는 도중 세션이 시작돼도 응답을 버리지 않음.
+- **14 `DIRECT-SPEAK-TTS-LANG-01`**: `[직접 말하기]` TTS 가 한국어 음성이 아니라 대상 언어로 읽음.
+- **17 `SUBMIT-TEXT-TURN-STUCK-FIX-01`**: 직접 입력 시 턴 상태를 보정하고 답장 대기를 닫아 마이크 닫힘 고착 방지.
+- **18 `TRANSLATING-CAPTURE-DROP-FIX-01`**: 번역 중 시작한 다음 발화가 결과가 먼저 와도 끝까지 수신(폰·안경).
+- **19 `APK-PUSH-FAIL-CHECK-01`**: 안경 APK 전송 시 큐 넣기 실패 즉시 감지·중단, 전체 90초 상한.
+- **20 `ARCHIVE-ASYNC-INDEX-OPT-01`**: 기록함 파일 쓰기를 단일 백그라운드 스레드 + 날짜별 캐시 + 증분 카운트로 이동.
+- **21 `SUSPEND-MIC-NONBLOCK-01`**: 마이크 정지 시 메인 스레드 `join(500)` 제거 — 세대 토큰 + 비동기 stop/release.
+- **22 `CALL-MODE-SHORT-CALL-OFF-01`**: 5초 틱 전에 끝나는 짧은 통화도 종료 전이에서 즉시 전화 통역 모드 OFF.
+- **23·24 SPP 큐**: `CLEAR` 시 옛 자막·상태 비우고 맨 앞에 — 순서 역전 방지, APK 로 가득 차도 `CLEAR`·`MIC_REQ` 는 예약 칸으로 드롭 없이 전송, `seq` 부여.
+- **25 `OFFLINE-PACK-LABEL-AUTOLANG-01`**: 설정 오프라인 팩 라벨·보유 판정을 자동 감지어 기준으로 통일.
+- **26 `ABNORMAL-STOP-WIPE-01`**: 서비스 비정상 종료·기동 실패 시 최근 번역 데이터 초기화.
+- **27 `RELEASE-R8-SHRINK-OPT-01`**: 릴리스 빌드 R8 코드·리소스 축소 + 보수적 keep 규칙(WorkManager·ML Kit·직렬화 클래스) — 폰 18.9MB·안경 1.41MB. 같은 debug 키 서명 유지. (실기기 설치·동작은 미확인)
+- **28 `WAV-BASE64-BG-OPT-01`**: WAV 복사·Base64 인코딩을 백그라운드 스레드로 이동.
+- **29 `STREAM-PARTIAL-THROTTLE-OPT-01`**: 스트리밍 부분 자막 200ms 스로틀 + 안경 `HudView` 프레임 캐시.
+- **30 `TIMERS-SCOPED-OPT-01`**: 5초 타이머 2개를 세션 중에만 기동, 통화 폴링은 안경 경로·1초 주기로 축소.
+- **31 `REQUEST-BODY-PROMPT-OPT-01`**: 요청 본문 StringBuilder 초기 용량을 오디오 길이만큼 예약.
+- **32 `GLASSES-MIC-CHUNK-OPT-01`**: 안경 마이크 조각 100ms(3,200B) → 200ms(6,400B) — 전송·파싱 빈도 절반.
+- **33 `MINOR-CLEANUP-OPT-01`**: API 키 메모리 캐시(매 턴 Keystore 복호화 제거) · 큐 `wait` 정리.
+- **34·42·43·44 TextCut**: 키릴·힌디·베트남·프랑스·스웨덴·튀르키예·폴란드·그리스·벵골·타밀 등 유니코드 낱말 중간 절단 방지, 아랍어 유니코드 시각 보호, 줄 첫머리 금칙 문장부호(`?`·`.`·`,`) 방지, 한·일 숫자+단위(`3시`·`2층`·`105호`·`3時`·`500円`) 보호, 독일어 긴 복합어 하이픈 분절.
+- **37 `EMERGENCY-NUM-FALSEPOS-01`**: `Room 112`·`Flight 119`·`버스 119번`·`010-9112-3456` 응급 오탐 제거(독립 토큰만) + 인도네시아어 응급 키워드.
+- **41 `PARTNER-NOTICE-ARCHIVE-01`**: 상대 안내 카드가 `기록함 ON` 일 때도 "기록된다"는 안내를 보여 줌.
+- **47 `GEMINI-STREAM-UNICODE-ESC-01`**: 스트림 조각 `\uXXXX` 이스케이프 디코드.
+- **16 `LIVING-CONVENIENCE-01`**: 팁 계산(15/18/20%)·모호한 날짜(`03/04`) DD/MM·MM/DD 병기·벨기에 3개 공용어 프리셋·일본어 후리가나 안내 **정책·단위테스트만 반영**(결과 카드 UI 노출은 축소).
+- **52 `MINOR-ID-EMERGENCY-TIME-01`**: 인도네시아 응급 키워드·아랍/중국/힌디/독일 시각 표기 반영.
 
-### ☎ 7. 전화 통역 모드 5초 자동 OFF 회귀 수정 (`v1.7.1-CALL-MODE-AUTO-OFF-FIX-01`)
-- 통화 전에 켜 둔 `☎ 전화 통역` 이 5초 안에 꺼지거나, HFP 경로가 매 프레임 `onCallActive(false)` 를 불러 전화 통역 모드를 지우고, 안경 직접 녹음 경로에서는 통화를 아예 감지하지 못하던 문제를 고쳤습니다.
-- `EchoGuard.onCallActive` 는 **통화 중(true→false) 전이에서만** 모드를 끄고, 런타임은 **통화 활성을 최초로 감지한 뒤 비활성으로 넘어갈 때만** 자동 OFF 합니다. 안경 경로는 0.5초마다 `AudioManager.mode` 를 폴링해 통화를 감지합니다.
-
-### 🔄 8. TranslatorService 생명주기 정리 (`v1.7.1-FGS-LIFECYCLE-FIX-01`)
-- `onStartCommand` 는 세션이 없거나 시스템 재시작(`intent == null`)이면 바로 `stopForeground`·`stopSelf`(`START_NOT_STICKY`) — 강제 종료 뒤 좀비 알림·마이크 점유를 남기지 않습니다.
-- 전경 서비스 기동 예외(ForegroundServiceStartNotAllowed 등)가 나면 `sessionActive` 를 롤백하고 안내합니다(배경 안경 1탭 뒤 세션 고착 방지). 마이크 경로 변경용 서비스 재시작은 세션을 끝내지 않습니다.
-- `onTimeout`·`onDestroy` 에서 런타임 상태를 동기화합니다(`onServiceStopped`).
-
-### 🌐 9. 자동 감지 + 오프라인 ML Kit·데이터 절약 STT 언어 통일 (`v1.7.1-AUTOLANG-OFFLINE-MLKIT-01`)
-- `🌐 자동 감지` 모드에서 오프라인 ML Kit 폴백·데이터 절약 STT 가 수동 `prefs.targetLang` 대신 `AutoLangDetect.effectiveTargetLang`(감지된 대상 언어)을 쓰도록 통일했습니다 — 안내 문구·ML Kit 언어쌍·STT 언어가 모두 같은 언어입니다.
-
-### 🔇 10. 오프라인 STT 동안 폰 마이크 해제 (`v1.7.1-OFFLINE-STT-MIC-SUSPEND-01`)
-- 오프라인 ML Kit 폴백의 기기 음성인식·데이터 절약 STT 호출 전후에 `suspendPhoneMic()` / `resumePhoneMic()` 를 적용해 폰 `AudioRecord` 와 `SpeechRecognizer` 가 같은 마이크를 동시에 열지 않게 했습니다(성공·실패·취소 모두 재개).
-
-### 📡 11. 안경 SPP 송신 비동기 큐 (`v1.7.1-SPP-ASYNC-QUEUE-FIX-01`)
-- 메인 스레드에서 하던 동기 `write/flush` 를 없애고 **연결마다 송신 스레드 1개 + 유한 큐**(`SppOutboundQueue`)로 분리했습니다(ANR 방지).
-- 상태(`status`)·자막(`subtitle`)은 전용 슬롯에 **최신값 덮어쓰기**하고 APK 조각보다 먼저 나가며, APK 조각은 버리지 않도록 자리가 날 때까지 잠시 기다립니다. APK 전송과 상태 송신 락이 분리됐습니다.
-- 같은 본드 주소로 새 세션이 들어오면 **기존 중복 소켓을 닫고** 새 세션만 유지합니다.
-
-### 📴 12. 설정 `이 나라 오프라인 팩 받기` 버튼 무반응 수정 (`v1.7.1-OFFLINE-PACK-SETTING-BTN-FIX-01`) [v1.7 실기기 제보]
-- `SettingsActivity` 가 `TranslatorRuntime.addListener` 를 등록하지 않아 진행 상태를 전혀 받지 못했고, 어떤 경우에도 화면 반응이 없던 문제를 고쳤습니다.
-- 버튼 아래 **상태 안내 문구**(`받는 중… (영어 · 10문장)` → 완료/실패)와 진행 표시(버튼 비활성·`받는 중…`), 즉시 **Toast**, 받아 둔 팩이 있으면 **10문장 미리보기 / [다시 받기]** 다이얼로그가 뜹니다. API 키 없음·오프라인도 안내를 바로 띄웁니다.
-- 안내 오타 **`계속 수 있어요` → `계속 쓸 수 있어요`** 를 고치고 회귀 테스트를 추가했습니다.
-
-### 검증
-- JVM 테스트 **333건(debug) / 666건(debug+release) 통과, 실패 0** — 신규 `V171SharedFeatureTest`(14) · `V171PhoneAuditTest`(14). 기존 v1.0~v1.7 계약 갱신 후 유지.
-- `HudOverlapChecker` **480×640 · 320×480 겹침 0건** — 새 페이지 분배로 긴 3단 말풍선(한국어·아랍어·태국어·영어)을 실제 말풍선으로 렌더해 `…` 잘림 0·글자 누락 0 확인.
-- 두 APK 같은 서명 `e1044484…7a8462` · `aapt2 badging` versionCode 9 / versionName 1.7.1 · `sha256.txt` 일치 · GitHub 릴리스에서 재다운로드 `sha256sum -c` + `cmp` 바이트 일치.
-- v1.7 기능 보존 확인: 안경 HUD 바탕 투명(`0x00000000`, 채움 박스 0) · 폰 헤더 폰·안경 배터리 `%` 상시 · 스트리밍 자막 · 키·토큰 하드코딩 0 · 새 권한 0.
-- **실기기 미확인(adb 기기 0대)**: 분할 뒷부분 이어받기 체감, 번역 중 다음 발화 큐, 답장 음성 뒤 마이크 복귀(만료·선택·안경 1탭 경합), 스트림 잘림 lean 재요청, 3단 말풍선 실기기 줄바꿈·가독성, 전화 통역 모드 HFP·안경 경로 통화 감지와 자동 OFF, FGS 생명주기(강제 종료·배경 1탭), 자동 감지 오프라인 ML Kit/데이터 절약 STT, 오프라인 STT 마이크 해제, SPP 비동기 큐·중복 연결 정리, 설정 오프라인 팩 버튼 진행 표시·미리보기 다이얼로그.
+## 검증
+- JVM 테스트 **367건(debug) / 734건(debug+release) 통과, 실패 0** — 신규 `V172SharedFeatureTest`(24) · `V172PhoneAuditTest`(10). 기존 v1.0~v1.7.1 계약을 v1.7.2 동작에 맞게 갱신.
+- `HudOverlapChecker` **겹침 0건** — 말풍선 글자 크기(작게/크게) · 발음 가이드 · 답장 3칸+안내 생략 · RTL 답장 · 레거시 RTL · 상대 원문 여러 페이지 · 빈 main 왕복 페이지.
+- 두 APK 같은 서명 `e1044484…7a8462` · `aapt2 badging` versionCode 10 / versionName 1.7.2 · `sha256.txt` 일치 · GitHub 릴리스 재다운로드 `sha256sum -c` + `cmp` 바이트 일치.
+- R8 축소: 폰 31,785,283B → 19,789,463B(-37.7%), 안경 7,954,098B → 1,476,873B(-81.4%). release 빌드는 debuggable 해제·보수적 keep 규칙 적용.
+- **실기기 미확인(adb 연결 기기 0대)**: 영상 먼저 재생→번역 시작 순서의 즉시 감지 체감, 마이크 소스 자동 폴백·음량 막대 표시, 안경 SPP seq 누락 실주행 재동기화, 주변 전체 모드 상대 듣기 유지, R8 축소 빌드 설치·실행 안정성(ML Kit·WorkManager·직렬화), 벨기에·신규 국가 응급번호 실제 연결, 실해외망 차단망 학습·오프라인 폴백, 실안경 글리프(상태줄 ASCII) 시인성.

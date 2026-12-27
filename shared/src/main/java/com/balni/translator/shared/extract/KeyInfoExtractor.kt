@@ -41,15 +41,30 @@ object KeyInfoExtractor {
 
     /** 브라질 R$ — $ 50(말락) 오독 방지: 다른 금액보다 먼저 소비한다 */
     private val AMOUNT_BRL = Regex("(?i)R\\$\\s?($NUM)")
-    private val AMOUNT_PREFIX_SYMBOL = Regex("([₩$€£¥₹฿₺₽₱₪₴])\\s?($NUM)")
+    /** v1.7.2-KEYINFO-GLOBAL-CURRENCY-FIX-01: NT$·HK$·S$·US$ 등 달러 계열 접두 통화 */
+    private val AMOUNT_DOLLAR_PREFIX = Regex("(?i)(NT|HK|S|US|A|C|NZ|MX)\\$\\s?($NUM)")
+    /** v1.7.2: 인도 루피 `₹1,00,000`(인도식 그룹) — 기호 파서보다 먼저 소비 */
+    private val AMOUNT_INR = Regex("(?:₹|Rs\\.?\\s?)(\\d{1,2}(?:,\\d{2})*,\\d{3}|\\d+(?:\\.\\d+)?)")
+    /** v1.7.2: 말레이시아 링깃 `RM 25` */
+    private val AMOUNT_RM = Regex("(?i)\\bRM\\s?($NUM)")
+    private val AMOUNT_PREFIX_SYMBOL = Regex("([₩$€£¥￥₹฿₺₽₱₪₴])\\s?($NUM)")
     private val AMOUNT_SUFFIX_EURO = Regex("($NUM)\\s?€")
-    private val AMOUNT_SUFFIX_LOCAL = Regex("($NUM)\\s?(zł|kr|Kč|₺|₽|₱)")
+    private val AMOUNT_SUFFIX_LOCAL = Regex("($NUM)\\s?(zł|kr|Kč|₺|₽|₱|TL)")
     private val AMOUNT_SUFFIX_DONG = Regex("($NUM)\\s?(₫|đ)")
     private val AMOUNT_RP = Regex("(?i)\\bRp\\.?\\s?($NUM)")
     private val AMOUNT_CODE = Regex(
-        "(?i)\\b(KRW|USD|JPY|CNY|EUR|THB|IDR|VND|SGD|MYR|PHP|GBP|AUD|HKD|TWD|CHF|CAD" +
+        "(?i)\\b(KRW|USD|JPY|CNY|RMB|EUR|THB|IDR|VND|SGD|MYR|PHP|GBP|AUD|HKD|TWD|CHF|CAD" +
             "|INR|RUB|TRY|PLN|SEK|NOK|DKK|BRL|MXN|ARS|COP|CLP|PEN|ZAR|KES|AED|SAR|ILS|NZD|CZK|HUF|RON|BGN|UAH|PKR|BDT|LKR|NPR)\\s?($NUM)"
     )
+    /** v1.7.2: 숫자 뒤 통화코드 `1.250,00 EUR`·`5000 JPY` */
+    private val AMOUNT_CODE_SUFFIX = Regex(
+        "(?i)($NUM)\\s?(USD|EUR|GBP|CHF|MYR|RUB|JPY|CNY|RMB|KRW|THB|IDR|VND|SGD|AUD|HKD|TWD|CAD" +
+            "|INR|TRY|PLN|SEK|NOK|DKK|BRL|MXN|ARS|COP|CLP|PEN|ZAR|KES|AED|SAR|ILS|NZD|CZK|HUF|RON|BGN|UAH|PKR|BDT|LKR|NPR)\\b"
+    )
+    /** v1.7.2: 일본어 `8万5000円`·`1億2000万` — 万=만, 億=억 */
+    private val AMOUNT_JA = Regex("(?<![\\d.])((?:\\d+億)?(?:\\d+万)?\\d+|\\d+億(?:\\d+万)?|\\d+万)\\s?円")
+    /** v1.7.2: 인도 lakh/crore — `2 lakh`→20만, `1.5 crore`→1,500만 */
+    private val AMOUNT_LAKH = Regex("(?i)($NUM)\\s?(lakhs?|lacs?|crores?|cr)\\b")
     private val AMOUNT_KO_BIG = Regex("(?<!\\d)($NUM)\\s?(만|억)\\s?(?:($NUM)\\s?(천|백|십)?\\s?)?원")
     private val AMOUNT_KO_SMALL = Regex("(?<!\\d)($NUM)\\s?(천|백)\\s?원")
     /** v1.7-KEYINFO-CJK-VN-TH-01: 중국어 금액 `3万元`·`500元`·`100块/塊` (万/萬 = 1만), `3万` 단독은 `3만` */
@@ -61,22 +76,34 @@ object KeyInfoExtractor {
     private val AMOUNT_SUFFIX_THB = Regex("($NUM)\\s?฿")
     private val AMOUNT_WORD = Regex(
         "(?i)($NUM)\\s?(원|달러|엔|유로|위안|바트|동|링깃|페소|루피아|루피|리라|루블|円|원화|달러화|엔화|유로화" +
-            "|บาท|đồng|đ|元|块|塊" +
+            "|บาท|đồng|đ|元|块|塊|ريال|درهم|جنيه|دينار" +
+            "|рублей|рубль|руб|reais|real|soles|sol" +
             "|won|dollars?|yen|euros?|baht|yuan|dong|ringgit|pesos?|rupiah|rupees?|lira|zloty|zł|koruna|krona|krone|ruble|rubles)"
     )
 
     /** YYYY-MM-DD · DD/MM/YYYY · DD.MM.YYYY — v1.5 유럽·영국·호주 표기 추가 */
     private val DATE = Regex("(?<!\\d)(?:\\d{4}[-./]\\d{1,2}[-./]\\d{1,2}|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4})(?!\\d)")
+    /** v1.7.2: 일본어 날짜 `2027年2月28日` */
+    private val DATE_JA = Regex("(\\d{4})年(\\d{1,2})月(\\d{1,2})日")
     private val PHONE = Regex("(?<!\\d)\\d{2,3}-\\d{3,4}-\\d{4}(?!\\d)")
     private val CONTRACT_CODE = Regex("(?i)\\b[A-Za-z]{1,4}-\\d{1,4}(?:-[A-Za-z0-9]{1,4}){0,2}\\b")
 
-    private val GATE = Regex("(?i)(?:boarding\\s+gate|gate|게이트|탑승구)\\s?([A-Za-z]?\\s?\\d{1,3})")
+    private val GATE = Regex("(?i)(?:boarding\\s+gate|gate|게이트|탑승구|بوابة)\\s?([A-Za-z]?\\s?\\d{1,3})")
     private val GATE_SHORT = Regex("(?i)(?<![A-Za-z])G\\s?(\\d{1,3})(?!\\d)")
     private val TIME_AMPM = Regex("(?i)(?<![\\d:])(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s?(a\\.?m\\.?|p\\.?m\\.?)(?![A-Za-z])")
     private val TIME_HM = Regex("(?<![\\d:])([01]?\\d|2[0-3]):([0-5]\\d)(?![\\d:])")
     private val TIME_KO = Regex("(오전|오후)\\s?(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
     private val TIME_KO_PLAIN = Regex("(?<![\\d])(\\d{1,2})시(?!간)(?:\\s?(\\d{1,2})분|\\s?반)?")
     private val TIME_JA = Regex("(?<![\\d])(\\d{1,2})時(?:\\s?(\\d{1,2})分)?")
+    /** v1.7.2: 독일어 `14.30 Uhr`·`14 Uhr` */
+    private val TIME_DE_UHR_HM = Regex("(?<![\\d.])(\\d{1,2})\\.([0-5]\\d)\\s?Uhr\\b")
+    private val TIME_DE_UHR_H = Regex("(?<![\\d.])(\\d{1,2})\\s?Uhr\\b")
+    /** v1.7.2: 아랍어 12시간제 오후 표지 (`٦:٣٠ مساءً` → 18:30) */
+    private val TIME_ARABIC = Regex("(?<![\\d:])(\\d{1,2})[:：]([0-5]\\d)\\s?(مساءً|مساء|عصراً|عصر|ظهراً|ظهر|ليلاً|ليلا|صباحاً|صباح|ص|م)")
+    /** v1.7.2: 중국어 오전·오후 표지 `下午3点` → 15:00 */
+    private val TIME_CN = Regex("(上午|下午|凌晨|晚上|中午)\\s?(\\d{1,2})\\s?[点时](?:\\s?(\\d{1,2})\\s?分?|\\s?半)?")
+    /** v1.7.2: 힌디어 오전·오후 표지 `सुबह 9 बजे` */
+    private val TIME_HI = Regex("(सुबह|दोपहर|शाम|रात)\\s?(\\d{1,2})(?:[:.](\\d{2}))?\\s?बजे")
     /** v1.7: 프랑스식 시각 표기 `14h30`·`9h` → 14:30 / 09:00 */
     private val TIME_FR_HM = Regex("(?<![\\d:])(\\d{1,2})\\s?h\\s?([0-5]\\d)(?![\\d])")
     private val TIME_FR_H = Regex("(?<![\\d:])(\\d{1,2})\\s?h(?![\\dA-Za-z])")
@@ -108,16 +135,26 @@ object KeyInfoExtractor {
         "rupiah" -> "루피아"
         "rupee", "rupees" -> "루피"
         "lira" -> "리라"
-        "ruble", "rubles" -> "루블"
+        "ruble", "rubles", "руб", "рубль", "рублей" -> "루블"
+        "reais", "real" -> "헤알"
+        "soles", "sol" -> "솔"
+        "ريال" -> "리얄"
+        "درهم" -> "디르함"
+        "جنيه" -> "파운드"
+        "دينار" -> "디나르"
         else -> u
     }
 
-    /** 유니코드 숫자(태국 ๐-๙ · 아랍-인도 ٠-٩ · 데바나가리 ०-९)를 ASCII 로 옮긴다 */
+    /** 유니코드 숫자(태국·아랍-인도·데바나가리·벵골·구자라트·타밀·크메르·미얀마·전각)와 아랍 소수/천단위 구분자를 ASCII 로 옮긴다 */
     private fun normalizeDigits(text: String): String {
         var needs = false
         for (c in text) {
             val code = c.code
-            if (code in 0x0660..0x0669 || code in 0x06F0..0x06F9 || code in 0x0966..0x096F || code in 0x0E50..0x0E59) {
+            if (code in 0x0660..0x0669 || code in 0x06F0..0x06F9 || code in 0x0966..0x096F || code in 0x0E50..0x0E59 ||
+                code in 0x09E6..0x09EF || code in 0x0AE6..0x0AEF || code in 0x0BE6..0x0BEF || code in 0x17E0..0x17E9 ||
+                code in 0x1040..0x1049 || code in 0xFF10..0xFF19 || code == 0x066B || code == 0x066C || code == 0xFFE5 || code == 0xFF1A ||
+                code == 0xFF0C || code == 0xFF0E
+            ) {
                 needs = true; break
             }
         }
@@ -130,9 +167,24 @@ object KeyInfoExtractor {
                 in 0x06F0..0x06F9 -> code - 0x06F0
                 in 0x0966..0x096F -> code - 0x0966
                 in 0x0E50..0x0E59 -> code - 0x0E50
+                in 0x09E6..0x09EF -> code - 0x09E6
+                in 0x0AE6..0x0AEF -> code - 0x0AE6
+                in 0x0BE6..0x0BEF -> code - 0x0BE6
+                in 0x17E0..0x17E9 -> code - 0x17E0
+                in 0x1040..0x1049 -> code - 0x1040
+                in 0xFF10..0xFF19 -> code - 0xFF10
                 else -> -1
             }
-            if (d >= 0) sb.append(('0' + d)) else sb.append(c)
+            when {
+                d >= 0 -> sb.append(('0' + d))
+                code == 0x066C -> sb.append(',')
+                code == 0x066B -> sb.append('.')
+                code == 0xFFE5 -> sb.append('¥')
+                code == 0xFF1A -> sb.append(':')
+                code == 0xFF0C -> sb.append(',')
+                code == 0xFF0E -> sb.append('.')
+                else -> sb.append(c)
+            }
         }
         return sb.toString()
     }
@@ -155,12 +207,32 @@ object KeyInfoExtractor {
 
             // 1) 금액 — R$ 먼저(달러 오독 방지) · 기호/코드/현지 통화/한국어 큰 단위/단어 단위
             for (m in AMOUNT_BRL.findAll(text)) accept(m, "R\$ " + m.groupValues[1], 1)
+            // v1.7.2: 달러 계열 접두(NT$·HK$·S$·US$) · 인도 ₹1,00,000 · RM
+            for (m in AMOUNT_DOLLAR_PREFIX.findAll(text)) accept(m, m.groupValues[1].uppercase(Locale.ROOT) + "\$ " + m.groupValues[2], 1)
+            for (m in AMOUNT_INR.findAll(text)) accept(m, "₹" + m.groupValues[1], 1)
+            for (m in AMOUNT_RM.findAll(text)) accept(m, "RM " + m.groupValues[1], 1)
             for (m in AMOUNT_PREFIX_SYMBOL.findAll(text)) accept(m, m.groupValues[1] + m.groupValues[2], 1)
             for (m in AMOUNT_SUFFIX_EURO.findAll(text)) accept(m, "€" + m.groupValues[1], 1)
-            for (m in AMOUNT_SUFFIX_LOCAL.findAll(text)) accept(m, m.groupValues[1].replace(" ", " ") + m.groupValues[2], 1)
+            for (m in AMOUNT_SUFFIX_LOCAL.findAll(text)) accept(m, m.groupValues[1] + m.groupValues[2], 1)
             for (m in AMOUNT_SUFFIX_DONG.findAll(text)) accept(m, m.groupValues[1] + "₫", 1)
             for (m in AMOUNT_RP.findAll(text)) accept(m, "Rp " + m.groupValues[1], 1)
             for (m in AMOUNT_CODE.findAll(text)) accept(m, "${m.groupValues[1].uppercase(java.util.Locale.ROOT)} ${m.groupValues[2]}", 1)
+            for (m in AMOUNT_CODE_SUFFIX.findAll(text)) accept(m, "${m.groupValues[1].replace(" ", "")} ${m.groupValues[2].uppercase(Locale.ROOT)}", 1)
+            // v1.7.2: 일본어 万/億円 · 인도 lakh/crore
+            for (m in AMOUNT_JA.findAll(text)) {
+                val v = m.groupValues[1].replace("億", "억").replace("万", "만")
+                accept(m, v + "엔", 1)
+            }
+            for (m in AMOUNT_LAKH.findAll(text)) {
+                val num = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
+                val unit = m.groupValues[2].lowercase(Locale.ROOT)
+                val man = if (unit.startsWith("cr")) num * 1000.0 else num * 10.0
+                val fmt = if (man == Math.floor(man)) {
+                    val iv = man.toLong()
+                    if (iv >= 1000) "%,d".format(Locale.US, iv) else iv.toString()
+                } else "%,.1f".format(Locale.US, man).trimEnd('0').trimEnd('.')
+                accept(m, fmt + "만", 1)
+            }
             for (m in AMOUNT_KO_BIG.findAll(text)) {
                 val v = m.value.replace(Regex("\\s+"), "")
                 accept(m, v, 1)
@@ -193,6 +265,7 @@ object KeyInfoExtractor {
 
             // 2) 날짜 · 전화 · 계약/비자 코드
             for (m in DATE.findAll(text)) accept(m, m.value.replace(' ', '-'), 2)
+            for (m in DATE_JA.findAll(text)) accept(m, "%04d-%02d-%02d".format(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()), 2)
             for (m in PHONE.findAll(text)) accept(m, m.value, 2)
             for (m in CONTRACT_CODE.findAll(text)) accept(m, m.value, 2)
 
@@ -217,6 +290,46 @@ object KeyInfoExtractor {
                 val h = to24(if (m.groupValues[3].lowercase(Locale.ROOT).startsWith("p")) "오후" else "오전", m.groupValues[1].toInt())
                 val min = m.groupValues[2].ifBlank { "00" }.toInt()
                 accept(m, "%02d:%02d".format(h, min), 3)
+            }
+            // v1.7.2: 아랍어 12시간제 · 중국어·힌디 AM/PM · 독일어 Uhr
+            for (m in TIME_ARABIC.findAll(text)) {
+                val mark = m.groupValues[3]
+                val pm = mark.contains("مساء") || mark.contains("عصر") || mark.contains("ظهر") || mark.contains("ليل") || mark == "م"
+                val h12 = m.groupValues[1].toInt()
+                val h = when {
+                    pm && h12 < 12 -> h12 + 12
+                    !pm && h12 == 12 -> 0
+                    else -> h12
+                }
+                if (h in 0..23) accept(m, "%02d:%02d".format(h, m.groupValues[2].toInt()), 3)
+            }
+            for (m in TIME_CN.findAll(text)) {
+                val mark = m.groupValues[1]
+                val pm = mark == "下午" || mark == "晚上"
+                val h12 = m.groupValues[2].toInt()
+                val h = if (pm && h12 < 12) h12 + 12 else h12
+                val min = when {
+                    m.value.endsWith("半") -> 30
+                    m.groupValues[3].isNotBlank() -> m.groupValues[3].toInt()
+                    else -> 0
+                }
+                if (h in 0..23) accept(m, "%02d:%02d".format(h, min), 3)
+            }
+            for (m in TIME_HI.findAll(text)) {
+                val mark = m.groupValues[1]
+                val pm = mark == "दोपहर" || mark == "शाम" || mark == "रात"
+                val h12 = m.groupValues[2].toInt()
+                val h = if (pm && h12 < 12) h12 + 12 else h12
+                val min = m.groupValues[3].ifBlank { "00" }.toInt()
+                if (h in 0..23) accept(m, "%02d:%02d".format(h, min), 3)
+            }
+            for (m in TIME_DE_UHR_HM.findAll(text)) {
+                val h = m.groupValues[1].toInt()
+                if (h in 0..23) accept(m, "%02d:%02d".format(h, m.groupValues[2].toInt()), 3)
+            }
+            for (m in TIME_DE_UHR_H.findAll(text)) {
+                val h = m.groupValues[1].toInt()
+                if (h in 0..23) accept(m, "%02d:00".format(h), 3)
             }
             for (m in TIME_HM.findAll(text)) {
                 if (m.value.startsWith("+")) continue

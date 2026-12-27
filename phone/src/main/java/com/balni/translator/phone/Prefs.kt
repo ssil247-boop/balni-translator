@@ -106,10 +106,25 @@ class Prefs(context: Context) {
 
     // ── API 키 (암호화 저장) ──────────────────────────────────────────
 
+    /** v1.7.2-MINOR-CLEANUP-OPT-01: API 키 메모리 캐시 — 매 턴 Keystore 복호화를 반복하지 않는다 */
+    @Volatile private var apiKeyCache: String? = null
+
     var geminiApiKey: String
-        get() = keyStore.getApiKey()
+        get() {
+            apiKeyCache?.let { return it }
+            val loaded = keyStore.getApiKey()
+            apiKeyCache = loaded
+            return loaded
+        }
         set(value) {
-            if (value.isBlank()) keyStore.clearApiKey() else keyStore.setApiKey(SettingsPolicy.normalizeApiKey(value))
+            if (value.isBlank()) {
+                keyStore.clearApiKey()
+                apiKeyCache = ""
+            } else {
+                val norm = SettingsPolicy.normalizeApiKey(value)
+                keyStore.setApiKey(norm)
+                apiKeyCache = norm
+            }
         }
 
     val hasApiKey: Boolean get() = geminiApiKey.isNotBlank()
@@ -135,6 +150,16 @@ class Prefs(context: Context) {
         set(value) { sp.edit().putString("mic_path", value.key).apply() }
 
     val micPathKey: String get() = micPath.key
+
+    /** v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 폰 마이크 입력 소스 — `auto`(음성인식 → MIC 폴백) / `vr` / `mic` */
+    var micSourceMode: com.balni.translator.shared.v172.MicSourceMode
+        get() = com.balni.translator.shared.v172.MicSourceMode.fromKey(sp.getString("mic_source", "auto"))
+        set(value) { sp.edit().putString("mic_source", value.key).apply() }
+
+    /** v1.7.2-SPEAKER-GENDER-REGIONAL-PROMPT-01: 화자 성별 — `auto` / `male` / `female` */
+    var speakerGender: String
+        get() = sp.getString("speaker_gender", "auto")?.let { if (it in setOf("male", "female")) it else "auto" } ?: "auto"
+        set(value) { sp.edit().putString("speaker_gender", if (value in setOf("male", "female")) value else "auto").apply() }
 
     var fontSizeKey: String
         get() = normalizeFontSizeKey(sp.getString("font_size", DEFAULT_FONT_SIZE_KEY))
@@ -248,6 +273,11 @@ class Prefs(context: Context) {
     var pronGuideOn: Boolean
         get() = sp.getBoolean("pron_guide_on", DEFAULT_PRON_GUIDE_ON)
         set(value) { sp.edit().putBoolean("pron_guide_on", value).apply() }
+
+    /** v1.7.2: 응급 카드에서 고른 국가 코드(빈 값이면 언어 기본값) */
+    var emergencyCountryCode: String
+        get() = sp.getString("emergency_country", "") ?: ""
+        set(value) { sp.edit().putString("emergency_country", value.trim().uppercase(java.util.Locale.ROOT).take(3)).apply() }
 
     /** v1.4 #5: 현지어 TTS 속도·목소리 */
     var ttsSpeed: String

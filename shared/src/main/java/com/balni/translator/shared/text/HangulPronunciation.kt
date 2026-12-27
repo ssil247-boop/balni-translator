@@ -83,7 +83,7 @@ object HangulPronunciation {
         "urgent", "danger", "lost", "passport", "pharmacy", "medicine", "stolen",
         "chest pain", "heart attack", "stroke", "seizure", "bleeding", "fainted", "unconscious",
         "can't breathe", "cannot breathe", "breathing", "labor", "water broke", "water breaking",
-        "contractions", "giving birth", "pregnant", "baby fever", "high fever", "fire", "119", "911", "112",
+        "contractions", "giving birth", "pregnant", "baby fever", "high fever", "fire",
         // 한국어
         "도와", "응급", "병원", "의사", "경찰", "구급", "알레르기", "위급", "분실", "여권", "약국", "약을", "긴급",
         "쓰러", "흉통", "가슴 통증", "호흡곤란", "숨을 못", "출산", "양수", "진통", "경련", "출혈",
@@ -109,6 +109,8 @@ object HangulPronunciation {
         "ziekenhuis", "ambulance", "politie", "apotheek", "flauwgevallen", "bloedverlies",
         // 말레이어
         "kecemasan", "ambulans", "polisi", "farmasi", "pengsan", "sesak nafas", "pendarahan",
+        // v1.7.2-MINOR-ID-EMERGENCY-TIME-01: 인도네시아어 응급 키워드
+        "rumah sakit", "tolong", "apotek", "pingsan",
         // 아랍어
         "مستشفى", "ساعدني", "إسعاف", "شرطة", "صيدلية", "أغمي", "أتنفس", "ألم شديد",
         // 러시아어·힌디어
@@ -119,10 +121,19 @@ object HangulPronunciation {
         "(?i)[₩$€£¥₹฿]\\s?\\d|\\d[\\d,.]*\\s?(?:만|억|천|백|십)?\\s?(?:원|달러|엔|유로|바트|동|위안|엔화|baht|won|dollar|yen|euro|dong|yuan)|Rp\\s?\\d|\\d[\\d.]*₫"
     )
 
+    /** v1.7.2-EMERGENCY-NUM-FALSEPOS-01: 응급번호는 독립 토큰일 때만 — `Room 112`·`버스 119번`·`010-9112-3456` 오탐 제거 */
+    private val EMERGENCY_NUMBER = Regex("(?<![\\p{L}\\p{N}])(112|119|911)(?![\\p{L}\\p{N}])")
+    private val NUMBER_CONTEXT_BEFORE = Regex("(?i)(room|flight|bus|gate|seat|platform|버스|호|번|층|객실|탑승구|게이트)\\s*$")
+
     /** 응급 키워드가 있는가 — 단순 금액은 여기 포함하지 않는다(v1.1 분리) */
     fun isEmergency(text: String): Boolean {
         val t = text.lowercase(java.util.Locale.ROOT)
-        return EMERGENCY_KEYWORDS.any { t.contains(it) }
+        if (EMERGENCY_KEYWORDS.any { t.contains(it) }) return true
+        for (m in EMERGENCY_NUMBER.findAll(text)) {
+            val before = text.substring(0, m.range.first).takeLast(14)
+            if (!NUMBER_CONTEXT_BEFORE.containsMatchIn(before)) return true
+        }
+        return false
     }
 
     /** 금액·가격 표현이 있는가 — 응급과 별개로 24px 전환에만 쓴다 */

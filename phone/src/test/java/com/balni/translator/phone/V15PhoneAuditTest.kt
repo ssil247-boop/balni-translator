@@ -56,11 +56,11 @@ class V15PhoneAuditTest {
 
     @Test fun `v1_5 완결성 - 버전 1_5 code 6 · 매니페스트 ACTION_SEND · 권한 추가 없음 · 키 하드코딩 0`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 9"))
-        assertTrue(pg.contains("versionName = \"1.7.1\""))
+        assertTrue(pg.contains("versionCode = 10"))
+        assertTrue(pg.contains("versionName = \"1.7.2\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 9"))
-        assertTrue(gg.contains("versionName = \"1.7.1\""))
+        assertTrue(gg.contains("versionCode = 10"))
+        assertTrue(gg.contains("versionName = \"1.7.2\""))
 
         val manifest = resource("AndroidManifest.xml")
         assertTrue("SHARE-IN: ACTION_SEND 필터", manifest.contains("android.intent.action.SEND"))
@@ -96,7 +96,7 @@ class V15PhoneAuditTest {
         assertTrue(prefs.contains("fun wipeAllForTrip(): Int"))
         assertTrue(prefs.contains("\"session_json\"") && prefs.contains("\"favorite_phrases_json\"") && prefs.contains("\"offline_pack_cache_json\"") && prefs.contains("\"medical_card_json\""))
         assertEquals(18, Prefs.SUPPORTED_TARGET_LANGS.size)
-        assertEquals(listOf("en-GB", "es-419", "pt-BR"), Prefs.VARIANT_TARGET_LANGS)
+        assertEquals(listOf("en-GB", "en-AU", "es-419", "pt-BR"), Prefs.VARIANT_TARGET_LANGS)
         // 정규화 계약
         assertEquals("yue", Prefs.normalizeTargetLang("zh-HK"))
         assertEquals("nl", Prefs.normalizeTargetLang("NL"))
@@ -110,7 +110,7 @@ class V15PhoneAuditTest {
     @Test fun `v1_5 Repository - NET VALIDATED 오판 제거 · 자동감지 언어 전달 · 데이터 절약 글자 우선 · WAV 재전송 금지`() {
         val repo = phoneSrc("TranslatorRepository.kt")
         assertTrue(repo.contains("online = FallbackPolicy.shouldAttemptGemini(hasInternet, validated)"))
-        assertTrue(repo.contains("captivePortal = false"))
+        assertTrue("v1.7.2: 캡티브 포털 감지 복원", repo.contains("NET_CAPABILITY_CAPTIVE_PORTAL"))
         assertTrue("VALIDATED=false 만으로 차단하지 않는다", repo.contains("NET_CAPABILITY_INTERNET"))
         assertTrue(repo.contains("NET_CAPABILITY_VALIDATED"))
         assertTrue(repo.contains("NET_CAPABILITY_NOT_METERED"))
@@ -123,7 +123,7 @@ class V15PhoneAuditTest {
         assertTrue("오프라인 팩 안내 전달", repo.contains("offlinePackReady = offlinePackReady"))
         assertTrue("데이터 절약 글자 우선 STT", repo.contains("if (dataSaver && audioPcm != null && audioPcm.isNotEmpty()) {"))
         assertTrue(repo.contains("OfflineSpeechRecognizer.recognize(context, sttLang) {"))
-        assertTrue("데이터 절약은 1회 시도", repo.contains("val attempts = if (dataSaver && audioWav != null) 1 else"))
+        assertTrue("v1.7.2: 차단망·오디오 시도 상한 정책", repo.contains("val attempts = BlockedNetPolicy.attemptsFor(") && repo.contains("dataSaver = dataSaver"))
         assertTrue(repo.contains("client.call(request, nowMs, maxAttempts = attempts, onPartial = onPartial, isCancelled = isCancelled)"))
         assertTrue(repo.contains("DataSaverPolicy.estimateLine(audioSec, textFirst = audioWav == null, textLen = typedText?.length ?: 0)"))
         assertTrue(repo.contains("OfflineSpeechRecognizer.recognize(context, sourceLang)"))
@@ -149,8 +149,8 @@ class V15PhoneAuditTest {
         // 말풍선 데이터
         assertTrue(rt.contains("langName = if (idx == 0) LangRegistry.ttsName(lang) else \"\""))
         assertTrue(rt.contains("koSource = mp.koText(idx)"))
-        assertTrue("v1.5/v1.7: 상대 말 원문 120자 상한 유지", rt.contains("TextCut.safeTruncate(r.targetText, 120)"))
-        assertTrue("태국어 줄바꿈 langTag", rt.contains("BubblePagePolicy.paginateOther(mainRaw, hasReplies)") &&
+        assertTrue("v1.7.2: 상대 말 원문도 페이지 분배(120자 잘림 완화)", rt.contains("BubblePagePolicy.paginateOtherOriginal(r.targetText, origLang)"))
+        assertTrue("태국어 줄바꿈 langTag", rt.contains("BubblePagePolicy.paginateOther(mainRaw, hasReplies, fontKey)") &&
             projectFile("shared", "src/main/java/com/balni/translator/shared/hud/BubblePagePolicy.kt").readText().contains("\"th\""))
         assertTrue(rt.contains("var lang = activeTargetLang()") || rt.contains("val lang = activeTargetLang()"))
         // LOG-TIME
@@ -234,7 +234,7 @@ class V15PhoneAuditTest {
         assertTrue(main.contains("showOfflinePackDialog()"))
         assertTrue(main.contains("TranslatorRuntime.sendOfflinePhrase(i)"))
         assertTrue(main.contains("showEmergencyCard()"))
-        assertTrue(main.contains("EmergencyCardPolicy.forLang(lang)"))
+        assertTrue("v1.7.2: 국가 선택/지역 감지", main.contains("EmergencyCardPolicy.resolve(lang, rt.prefs.emergencyCountryCode)"))
         assertTrue(main.contains("Intent.ACTION_DIAL"))
         assertTrue(main.contains("EmergencyCardPolicy.dialUri(number)"))
         assertTrue("180° 회전", main.contains("cardView.rotation = if (rotated) 180f else 0f"))

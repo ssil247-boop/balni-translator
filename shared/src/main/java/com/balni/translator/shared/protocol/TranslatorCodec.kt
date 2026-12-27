@@ -305,12 +305,16 @@ object TranslatorCodec {
         val map = runCatching { MiniJson.parseObject(line) }.getOrNull() ?: return null
         if (map.str(Protocol.TYPE) != Protocol.MessageType.SUBTITLE) return null
         val main = map.str(Protocol.MAIN)
-        if (main.isBlank()) return null
+        val original = map.str(Protocol.ORIG)
+        val koSource = map.str(Protocol.KO_SOURCE)
+        // v1.7.2-BLANK-MAIN-PAGE-DROP-FIX-01: 오프라인 ML Kit ‘내 말’(발음="")·발음 없는 2페이지+ 안경 증발 방지 —
+        //  main 이 비어도 koSource/original 이 있으면 버리지 않는다
+        if (main.isBlank() && original.isBlank() && koSource.isBlank()) return null
         return SubtitleMessage(
             id = map.str(Protocol.ID),
             mode = map.str(Protocol.MODE).ifBlank { HudMode.OTHER_KO },
             main = main,
-            original = map.str(Protocol.ORIG),
+            original = original,
             pronunciation = map.str(Protocol.PRON),
             badge = map.str(Protocol.BADGE),
             fontSize = map.str(Protocol.FONT_SIZE).ifBlank { "auto" },

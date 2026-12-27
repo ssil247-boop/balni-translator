@@ -379,6 +379,23 @@ object HudLayoutEngine {
         return iso.ifBlank { fallback }
     }
 
+    /** v1.7.2-BUBBLE-MODE-REGRESSION-FIX-01: 글자 크기 설정을 말풍선 글자 크기에 반영 (자동 28 / 작게 24 / 보통 28 / 크게 32) */
+    fun bubbleFontFor(fontSizeKey: String): Float = when (fontSizeKey) {
+        "small" -> 24f
+        "large" -> 32f
+        else -> BUBBLE_FONT_BIG
+    }
+
+    /** 말풍선 글자 크기별 최대 줄 수 */
+    fun bubbleMaxLinesFor(fontSizeKey: String): Int = when (fontSizeKey) {
+        "small" -> 4
+        "large" -> 2
+        else -> BUBBLE_MAX_BIG_LINES
+    }
+
+    /** v1.7.2-HUD-GLYPH-FONT-POLISH-01: 태국어 성조·모음은 줄간격 1.35× (그 외 1.2×) */
+    fun lineFactor(text: String): Float = if (text.any { it.code in 0x0E00..0x0E7F }) 1.35f else 1.22f
+
     /** 글자 폭 근사 — 안경 monospace: 한글 1em, 라틴 0.58em, 숫자 0.62em, 공백 0.40em */
     fun estimateWidth(text: String, sizePx: Float): Float = TextMetrics.widthPx(text, sizePx)
 
@@ -572,11 +589,12 @@ object HudLayoutEngine {
             else -> "상대 차례"
         }
         parts.add(turnLabel)
+        // v1.7.2-HUD-GLYPH-FONT-POLISH-01: 상태줄 이모지(🎤/🔇/🔒/⚠)는 HudGlyphPolicy.sanitizeForHud 로 ASCII 대체(□ 방지)
         val mic = if (status?.micOn == true) "🎤 $micLabel" else "🔇 $micLabel"
-        parts.add(mic)
+        parts.add(HudGlyphPolicy.sanitizeForHud(mic))
         val bat = status?.batteryPercent?.takeIf { it in 0..100 } ?: batteryPercent.takeIf { it in 0..100 }
-        if (bat != null && bat <= 15) parts.add("⚠ 저전력")
-        if (status?.locked == true || locked) parts.add("🔒 잠금")
+        if (bat != null && bat <= 15) parts.add(HudGlyphPolicy.sanitizeForHud("⚠ 저전력"))
+        if (status?.locked == true || locked) parts.add(HudGlyphPolicy.sanitizeForHud("🔒 잠금"))
         if (status?.autoContinue == true || autoContinue) parts.add("3초 이어듣기 대기")
         if (status?.earbudTts == true || earbudTts) parts.add("이어폰 TTS")
         return parts.joinToString(" · ")
@@ -653,6 +671,8 @@ object HudLayoutEngine {
             }
         }
         val replyTopBase = if (replyCount > 0) replyBlockTop(replyCount, replyHasCustom) - replyExtraH else mainBottom
+        // v1.7.2-BUBBLE-REPLY3-OVERFLOW-01: 답장 3칸 + 데이터 절약 안내 줄이 동시에 오면 안내를 생략해야 자막 줄이 유지된다
+        val effNotice = if (replyCount >= 3) "" else notice
         val headerSize = replyM.header * scale
         val noticeSize = NOTE_SIZE_BASE * scale
         // 안내(notice)는 자막이 있어도 보여 준다(P1-08) — 답장 블록이 있으면 그 위, 없으면 메인 영역 끝에
@@ -661,7 +681,7 @@ object HudLayoutEngine {
         val contentLimit: Float
         if (replyCount > 0) {
             replyTop = replyTopBase
-            if (notice.isNotBlank()) {
+            if (effNotice.isNotBlank()) {
                 noticeBaseline = replyTopBase - 6f
                 contentLimit = noticeBaseline - noticeSize * 0.82f - 2f
             } else {
@@ -670,7 +690,7 @@ object HudLayoutEngine {
             }
         } else {
             replyTop = mainBottom
-            if (subtitle != null && notice.isNotBlank()) {
+            if (subtitle != null && effNotice.isNotBlank()) {
                 noticeBaseline = mainBottom - noticeSize * 0.24f
                 contentLimit = noticeBaseline - noticeSize * 0.82f - 2f
             } else {
@@ -704,10 +724,12 @@ object HudLayoutEngine {
             sizePx: Float,
             bold: Boolean,
             shade: HudShade,
-            maxWidth: Float = maxW
+            maxWidth: Float = maxW,
+            align: HudAlign = HudAlign.LEFT,
+            x: Float = pad
         ): HudText {
             val t = HudText(
-                text = text, x = pad, baseline = baseline, sizePx = sizePx, align = HudAlign.LEFT,
+                text = text, x = x, baseline = baseline, sizePx = sizePx, align = align,
                 bold = bold, shade = shade, maxWidth = maxWidth, region = HudRegion.BOTTOM
             )
             texts.add(t)
@@ -774,8 +796,10 @@ object HudLayoutEngine {
                 val noteSize = NOTE_SIZE_BASE * scale
                 addMain(fitTextToWidth(sub, maxW, noteSize), cursorY + noteSize * 0.82f, noteSize, bold = false, shade = HudShade.NORMAL)
             }
-        } else if (avatarBubble) {
+        } else if (avatarBubble && !(subtitle.mode == HudMode.MY_PRON && subtitle.pronGuide.isNotBlank() &&
+                PronunciationGuide.decode(subtitle.pronGuide)?.hasMarkers == true)) {
             // ── v1.5-AVATAR-BUBBLE-01: 화자별 라인 아바타 + 꼬리 말풍선 ───────────────
+            //  v1.7.2-BUBBLE-MODE-REGRESSION-FIX-01: 발음 강약·억양 카드(pronGuide)는 말풍선 모드에서도 카드로 보여 준다
             //  오른쪽 = 상대방(`듣는 중` + 한국어 번역 크게 + 원문 작게)
             //  왼쪽  = 나(`나 · 실시간` + 외국어 번역 크게 + 한글 발음 + 한국어 원문 작게)
             val rtlPolicy = com.balni.translator.shared.text.RtlPolicy
@@ -855,14 +879,17 @@ object HudLayoutEngine {
             val smallTagSize = 12f * scale
             val tagW = estimateWidth(smallTag, smallTagSize) + 8f * scale
             val smallMaxW = (innerW - tagW).coerceAtLeast(40f)
+            // v1.7.2-BUBBLE-MODE-REGRESSION-FIX-01: fontSizeKey(작게/보통/크게) 말풍선 글자 크기 반영
+            val keyBigFont = bubbleFontFor(subtitle.fontSize) * scale
+            val keyMaxBig = bubbleMaxLinesFor(subtitle.fontSize)
             var bubbleH: Float
-            var bigFont = BUBBLE_FONT_BIG * scale
+            var bigFont = keyBigFont
             var bLines: List<String> = emptyList()
             var mLines: List<String> = emptyList()
             var sLines: List<String> = emptyList()
             var rtlBig = false
             var rtlSmall = false
-            var aFont = BUBBLE_FONT_BIG * scale
+            var aFont = keyBigFont
             var aLines: List<String> = emptyList()
             var b2Lines: List<String> = emptyList()
             var cLines: List<String> = emptyList()
@@ -875,6 +902,10 @@ object HudLayoutEngine {
             var koMaxW = innerW
             var origMaxW = innerW
             var pronMaxW = innerW
+            var koLF = 1.22f
+            var origLF = 1.22f
+            var bigLF = 1.22f
+            var smallLF = 1.22f
             if (mineSteps) {
                 val koRaw = subtitle.koSource.replace("\n", " ").trim()
                 val koSourceRaw = subtitle.koSource.trim()
@@ -922,15 +953,17 @@ object HudLayoutEngine {
                     val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else cutLines(pageWrap(pronRaw, pronMaxW, pronFont, maxPron), pronMaxW, pronFont)
                     return Triple(a, b, c)
                 }
+                koLF = lineFactor(koSourceRaw)
+                origLF = lineFactor(origRawText)
                 fun stepsHeight(koFont: Float, nA: Int, nB: Int, nC: Int): Float {
-                    var h = bpad + nA * koFont * 1.22f
-                    if (nB > 0) h += 4f * scale + nB * BUBBLE_FONT_MID * scale * 1.2f
-                    if (nC > 0) h += BUBBLE_DIVIDER_H * scale + nC * pronFont * 1.2f
+                    var h = bpad + nA * koFont * koLF
+                    if (nB > 0) h += 4f * scale + nB * BUBBLE_FONT_MID * scale * origLF
+                    if (nC > 0) h += BUBBLE_DIVIDER_H * scale + nC * pronFont * 1.22f
                     return h + bpad
                 }
-                var maxKo = 3
-                var maxOrig = 2
-                var maxPron = 4
+                var maxKo = if (subtitle.fontSize == "small") 4 else if (subtitle.fontSize == "large") 2 else 3
+                var maxOrig = if (subtitle.fontSize == "small") 3 else 2
+                var maxPron = if (subtitle.fontSize == "small") 5 else if (subtitle.fontSize == "large") 3 else 4
                 var st = wrapSteps(maxKo, maxOrig, maxPron)
                 aLines = st.first; b2Lines = st.second; cLines = st.third
                 while (stepsHeight(aFont, aLines.size, b2Lines.size, cLines.size) > available && aFont > BUBBLE_FONT_BIG_MIN * scale + 0.01f) {
@@ -981,11 +1014,13 @@ object HudLayoutEngine {
                 }
                 rtlBig = rtlPolicy.alignRight(bigRaw, null)
                 rtlSmall = rtlPolicy.alignRight(smallRaw, null)
+                bigLF = lineFactor(bigRaw)
+                smallLF = lineFactor(smallRaw)
                 // 원문 태그 폭을 먼저 빼고 작은 줄을 줄바꿈한다(태그가 글자를 밀어 잘리지 않게)
                 fun bubbleHeight(bigFont: Float, bN: Int, mN: Int, sN: Int): Float {
-                    var h = bpad + bN * bigFont * 1.22f
-                    if (mN > 0) h += mN * BUBBLE_FONT_MID * scale * 1.2f + 4f * scale
-                    if (sN > 0) h += BUBBLE_DIVIDER_H * scale + sN * BUBBLE_FONT_SMALL * scale * 1.2f
+                    var h = bpad + bN * bigFont * bigLF
+                    if (mN > 0) h += mN * BUBBLE_FONT_MID * scale * 1.22f + 4f * scale
+                    if (sN > 0) h += BUBBLE_DIVIDER_H * scale + sN * BUBBLE_FONT_SMALL * scale * smallLF
                     return h + bpad
                 }
                 fun cutBig(w: WrapResult, font: Float, maxW: Float): List<String> {
@@ -995,22 +1030,23 @@ object HudLayoutEngine {
                     return out
                 }
                 fun bubbleWrapped(bigFont: Float, maxBig: Int, maxSmall: Int): Triple<List<String>, List<String>, List<String>> {
-                    val b = cutBig(pageWrap(bigPage, innerW, bigFont, maxBig), bigFont, innerW)
+                    val b = if (bigPage.isBlank()) emptyList() else cutBig(pageWrap(bigPage, innerW, bigFont, maxBig), bigFont, innerW)
                     val m = if (midPage.isBlank()) emptyList() else cutBig(pageWrap(midPage, innerW, BUBBLE_FONT_MID * scale, 2), BUBBLE_FONT_MID * scale, innerW)
+                    // v1.7.2-OTHER-ORIG-PAGING-01: 상대 말 원문도 페이지로 나눠 온 `\n` 줄을 그대로 그린다
                     val s = if (smallRaw.isBlank() || maxSmall <= 0) emptyList() else cutBig(pageWrap(smallRaw, smallMaxW, BUBBLE_FONT_SMALL * scale, maxSmall), BUBBLE_FONT_SMALL * scale, smallMaxW)
                     return Triple(b, m, s)
                 }
-                var t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2)
+                var t = bubbleWrapped(bigFont, keyMaxBig, 2)
                 bLines = t.first; mLines = t.second; sLines = t.third
                 while (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available && bigFont > BUBBLE_FONT_BIG_MIN * scale + 0.01f) {
                     bigFont = (bigFont - 2f * scale).coerceAtLeast(BUBBLE_FONT_BIG_MIN * scale)
-                    t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 2); bLines = t.first; mLines = t.second; sLines = t.third
+                    t = bubbleWrapped(bigFont, keyMaxBig, 2); bLines = t.first; mLines = t.second; sLines = t.third
                 }
                 if (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available) {
-                    t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 1); bLines = t.first; mLines = t.second; sLines = t.third
+                    t = bubbleWrapped(bigFont, keyMaxBig, 1); bLines = t.first; mLines = t.second; sLines = t.third
                 }
                 if (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available) {
-                    t = bubbleWrapped(bigFont, BUBBLE_MAX_BIG_LINES, 0); bLines = t.first; mLines = t.second; sLines = t.third
+                    t = bubbleWrapped(bigFont, keyMaxBig, 0); bLines = t.first; mLines = t.second; sLines = t.third
                 }
                 while (bubbleHeight(bigFont, bLines.size, mLines.size, sLines.size) > available && bLines.size > 1) {
                     t = bubbleWrapped(bigFont, bLines.size - 1, sLines.size); bLines = t.first; mLines = t.second; sLines = t.third
@@ -1054,7 +1090,7 @@ object HudLayoutEngine {
                         )
                         if (idx == 0) addMain("내 말 · KO", base - (aFont - tagSize) * 0.55f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = koTagW)
                     }
-                    y += aFont * 1.22f
+                    y += aFont * koLF
                 }
                 // ② 상대 외국어 원문 — 보통 굵기
                 if (b2Lines.isNotEmpty()) {
@@ -1075,7 +1111,7 @@ object HudLayoutEngine {
                             )
                             if (idx == 0) addMain(origTagText, base - (midFont - tagSize) * 0.55f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = origTagW)
                         }
-                        y += midFont * 1.2f
+                        y += midFont * origLF
                     }
                 }
                 // ③ 상대 외국어 발음 한글 표기 — 굵게
@@ -1090,11 +1126,11 @@ object HudLayoutEngine {
                             x = bubbleLeft + bpad, maxWidth = pronMaxW
                         )
                         if (idx == 0) addMain("한글 발음", base - (pronFont - tagSize) * 0.55f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = pronTagW)
-                        y += pronFont * 1.2f
+                        y += pronFont * 1.22f
                     }
                 }
             } else {
-                val bigLH = bigFont * 1.22f
+                val bigLH = bigFont * bigLF
                 for (line in bLines) {
                     val base = y + bigFont * 0.82f
                     addMain(
@@ -1112,7 +1148,7 @@ object HudLayoutEngine {
                             text = fitTextToWidth(line, innerW, midFont), baseline = y + midFont * 0.82f, sizePx = midFont,
                             bold = false, shade = HudShade.NORMAL, x = bubbleLeft + bpad, maxWidth = innerW
                         )
-                        y += midFont * 1.2f
+                        y += midFont * 1.22f
                     }
                 }
                 if (sLines.isNotEmpty()) {
@@ -1138,7 +1174,7 @@ object HudLayoutEngine {
                             )
                             if (idx == 0) addMain(tag, base - (smallFont - tagSize) * 0.6f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = tagW)
                         }
-                        y += smallFont * 1.2f
+                        y += smallFont * smallLF
                     }
                 }
             }
@@ -1188,7 +1224,7 @@ object HudLayoutEngine {
 
                 fun annFor(s: PronSyllable): String {
                     if (!s.annotated) return ""
-                    return if (guide.isChinese && s.tone in 1..5) s.arrow + s.tone.toString() else s.arrow
+                    return if (guide.isChinese && s.tone in 1..6) s.arrow + s.tone.toString() else s.arrow
                 }
 
                 data class GuideCell(val s: PronSyllable, val w: Float, val ann: String)
@@ -1251,9 +1287,9 @@ object HudLayoutEngine {
                                 // v1.7: 강약 막대도 채움 없이 1px 테두리만
                                 boxes.add(HudBox(x + 2f, rowTop + barTopExtra + 2f, (colW - 4f).coerceAtLeast(4f), 5f, shade, 1f, filled = false))
                             }
-                            if (guide.isChinese && s.annotated && s.tone in 1..5) {
+                            if (guide.isChinese && s.annotated && s.tone in 1..6) {
                                 val cx = x + colW / 2f
-                                val cy = rowTop + barTopExtra + 3f + (5 - s.tone) / 4f * 10f
+                                val cy = rowTop + barTopExtra + 3f + (6 - s.tone) / 5f * 10f
                                 if (prevToneOk) rules.add(HudRule(prevToneX, prevToneY, cx, cy, HudShade.NORMAL, 1.2f))
                                 prevToneX = cx; prevToneY = cy; prevToneOk = true
                             }
@@ -1283,15 +1319,21 @@ object HudLayoutEngine {
                 }
             } else {
                 val fontSize = adaptiveMainFont(subtitle, maxW, contentLimit - cursorY) * scale
-                val lineHeight = fontSize * 1.25f
+                val mainLF = lineFactor(subtitle.main)
+                val lineHeight = fontSize * mainLF
                 val maxLines = maxLinesFor(subtitle)
-                val wrapped = TextCut.wrap(subtitle.main, maxW, fontSize, maxLines)
+                // v1.7.2-LEGACY-NONBUBBLE-CLEAN-01: `\n` 페이지 줄 보존(pageWrap) + RTL 정렬 적용
+                val wrapped = pageWrap(subtitle.main, maxW, fontSize, maxLines)
                 var lines = wrapped.lines
                 if (lines.isEmpty()) lines = listOf("")
                 var baseline = cursorY + fontSize * 0.82f
+                val rtlMain = com.balni.translator.shared.text.RtlPolicy.alignRight(subtitle.main, null)
                 for (line in lines) {
                     if (baseline + fontSize * 0.24f > contentLimit) break
-                    addMain(fitTextToWidth(line, maxW, fontSize), baseline, fontSize, bold = true, shade = HudShade.BRIGHT)
+                    addMain(
+                        fitTextToWidth(line, maxW, fontSize), baseline, fontSize, bold = true, shade = HudShade.BRIGHT,
+                        align = if (rtlMain) HudAlign.RIGHT else HudAlign.LEFT, x = if (rtlMain) width - pad else pad, maxWidth = maxW
+                    )
                     baseline += lineHeight
                 }
                 var lastBottom = baseline - lineHeight + fontSize * 0.24f
@@ -1299,13 +1341,18 @@ object HudLayoutEngine {
                 // 원문(작게) — 상대 말 원문 또는 내 말의 현지어 원문
                 if (subtitle.original.isNotBlank()) {
                     val origSize = ORIGINAL_SIZE_BASE * scale
-                    val wrappedOrig = TextCut.wrap(subtitle.original, maxW, origSize, 2)
+                    val origLF = lineFactor(subtitle.original)
+                    val wrappedOrig = pageWrap(subtitle.original, maxW, origSize, 2)
                     var origBaseline = lastBottom + 8f + origSize * 0.82f
+                    val rtlOrig = com.balni.translator.shared.text.RtlPolicy.alignRight(subtitle.original, null)
                     for (line in wrappedOrig.lines) {
                         if (origBaseline - origSize * 0.82f + origSize * 1.06f > contentLimit) break
-                        addMain(fitTextToWidth(line, maxW, origSize), origBaseline, origSize, bold = false, shade = HudShade.NORMAL)
+                        addMain(
+                            fitTextToWidth(line, maxW, origSize), origBaseline, origSize, bold = false, shade = HudShade.NORMAL,
+                            align = if (rtlOrig) HudAlign.RIGHT else HudAlign.LEFT, x = if (rtlOrig) width - pad else pad, maxWidth = maxW
+                        )
                         lastBottom = origBaseline + origSize * 0.24f
-                        origBaseline += origSize * 1.16f
+                        origBaseline += origSize * origLF
                     }
                 }
 
@@ -1326,8 +1373,8 @@ object HudLayoutEngine {
         }
 
         // 안내 한 줄 — 자막이 있어도 표시한다(P1-08)
-        if (subtitle != null && noticeBaseline > 0f && notice.isNotBlank()) {
-            addMain(fitTextToWidth(notice, maxW, noticeSize), noticeBaseline, noticeSize, bold = true, shade = HudShade.NORMAL)
+        if (subtitle != null && noticeBaseline > 0f && effNotice.isNotBlank()) {
+            addMain(fitTextToWidth(effNotice, maxW, noticeSize), noticeBaseline, noticeSize, bold = true, shade = HudShade.NORMAL)
         }
 
         // ── ② 답장 블록 (추천 답변 3단 × 최대 2건 + v1.3 `[직접 말하기]` 1건) ──
@@ -1346,6 +1393,15 @@ object HudLayoutEngine {
             val gap = replyM.gap * scale
             val speakerBtn = REPLY_SPEAKER_BTN * scale
             val speakerX = width - pad - speakerBtn
+            // v1.7.2-RTL-REPLY-STRIP-ALIGN-01: 답장 외국어 줄이 RTL 이면 오른쪽 정렬(스피커 버튼 왼쪽까지)
+            fun addReply(text: String, baseline: Float, size: Float, bold: Boolean, shade: HudShade) {
+                val rtl = com.balni.translator.shared.text.RtlPolicy.alignRight(text, null)
+                addMain(
+                    fitTextToWidth(text, replyRowMaxW, size), baseline, size, bold = bold, shade = shade,
+                    align = if (rtl) HudAlign.RIGHT else HudAlign.LEFT,
+                    x = if (rtl) speakerX - 4f else pad, maxWidth = replyRowMaxW
+                )
+            }
             for (i in 0 until replyCount) {
                 val row = replyOpts[i]
                 val isCustom = row.isCustom
@@ -1367,16 +1423,16 @@ object HudLayoutEngine {
                 if (isCustom) {
                     // [직접 말하기] 순서 — 한국어(인식 원문) → 현지어(번역) → 한글 발음
                     val ko = row.meaningKo.trim().ifBlank { row.text.trim() }
-                    addMain(fitTextToWidth(prefix + ko, replyRowMaxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain, maxWidth = replyRowMaxW)
+                    addReply(prefix + ko, y + origSize * 0.82f, origSize, sel || isPicked, shadeMain)
                     y += origSize * 1.06f + pad1
                     val foreign = row.text.trim()
                     if (foreign.isNotBlank()) {
-                        addMain(fitTextToWidth(foreign, replyRowMaxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel || isPicked, shade = shadeMain, maxWidth = replyRowMaxW)
+                        addReply(foreign, y + pronSize * 0.82f, pronSize, sel || isPicked, shadeMain)
                     }
                     y += pronSize * 1.06f + pad2
                     val pron = HangulPronunciation.normalize(row.pronunciation)
                     if (pron.isNotBlank()) {
-                        addMain(fitTextToWidth(pron, replyRowMaxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel || isPicked) HudShade.NORMAL else HudShade.DIM, maxWidth = replyRowMaxW)
+                        addReply(pron, y + meanSize * 0.82f, meanSize, false, if (sel || isPicked) HudShade.NORMAL else HudShade.DIM)
                     }
                     y += meanSize * 1.06f
                 } else {
@@ -1387,18 +1443,18 @@ object HudLayoutEngine {
                     } else listOf(fitTextToWidth(origFull, replyRowMaxW, origSize))
                     for (ln in origLines) {
                         val cut = if (ln == origLines.last()) ln else ln
-                        addMain(fitTextToWidth(cut, replyRowMaxW, origSize), y + origSize * 0.82f, origSize, bold = sel || isPicked, shade = shadeMain, maxWidth = replyRowMaxW)
+                        addReply(cut, y + origSize * 0.82f, origSize, sel || isPicked, shadeMain)
                         y += origSize * 1.06f
                     }
                     y += pad1
                     val pron = HangulPronunciation.normalize(row.pronunciation)
                     if (pron.isNotBlank()) {
-                        addMain(fitTextToWidth(pron, replyRowMaxW, pronSize), y + pronSize * 0.82f, pronSize, bold = sel || isPicked, shade = shadeMain, maxWidth = replyRowMaxW)
+                        addReply(pron, y + pronSize * 0.82f, pronSize, sel || isPicked, shadeMain)
                     }
                     y += pronSize * 1.06f + pad2
                     val meaning = row.meaningKo.trim()
                     if (meaning.isNotBlank()) {
-                        addMain(fitTextToWidth("→ $meaning", replyRowMaxW, meanSize), y + meanSize * 0.82f, meanSize, bold = false, shade = if (sel || isPicked) HudShade.NORMAL else HudShade.DIM, maxWidth = replyRowMaxW)
+                        addReply("→ $meaning", y + meanSize * 0.82f, meanSize, false, if (sel || isPicked) HudShade.NORMAL else HudShade.DIM)
                     }
                     y += meanSize * 1.06f
                 }
@@ -1431,7 +1487,12 @@ object HudLayoutEngine {
         val cleanStrip = stripText.ifBlank { subtitle?.strip.orEmpty() }.trim()
         if (cleanStrip.isNotBlank()) {
             val fitted = fitTextToWidth(cleanStrip, statusMaxW, stripSize)
-            addBottom(fitted, stripCursor + stripSize * 0.82f, stripSize, bold = true, shade = HudShade.BRIGHT, maxWidth = statusMaxW)
+            // v1.7.2-RTL-REPLY-STRIP-ALIGN-01: 하단 스트립 RTL 정렬 보강
+            val rtlStrip = com.balni.translator.shared.text.RtlPolicy.alignRight(fitted, null)
+            addBottom(
+                fitted, stripCursor + stripSize * 0.82f, stripSize, bold = true, shade = HudShade.BRIGHT, maxWidth = statusMaxW,
+                align = if (rtlStrip) HudAlign.RIGHT else HudAlign.LEFT, x = if (rtlStrip) width - pad else pad
+            )
             stripCursor += stripSize * 1.20f + 6f
         } else {
             stripCursor += 6f

@@ -19,11 +19,11 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 완결성 - 버전 1_7 code 8 · 폰·안경 동일 · 서명 release`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 9"))
-        assertTrue(pg.contains("versionName = \"1.7.1\""))
+        assertTrue(pg.contains("versionCode = 10"))
+        assertTrue(pg.contains("versionName = \"1.7.2\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 9"))
-        assertTrue(gg.contains("versionName = \"1.7.1\""))
+        assertTrue(gg.contains("versionCode = 10"))
+        assertTrue(gg.contains("versionName = \"1.7.2\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -50,7 +50,7 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 빠른 발화 ② - 폰·안경 마이크에 호흡 틈 중간 분할 연결`() {
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("com.balni.translator.shared.audio.UtteranceChunker()"))
+        assertTrue(svc.contains("UtteranceChunker(minChunkMs = chunkMin, maxChunkMs = chunkMax)"))
         assertTrue(svc.contains("if (chunker.onFrame(rms, frameMs, vad.currentThreshold()))"))
         assertTrue(svc.contains("rt.onUtteranceChunk(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)"))
         val rt = phoneSrc("TranslatorRuntime.kt")
@@ -83,11 +83,11 @@ class V17PhoneAuditTest {
     @Test fun `v1_7 내 말 카드 - 페이지별 koSource·original 분배 · pronunciation 은 첫 페이지에만`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         // v1.7.1: 페이지 나눔은 말풍선 실제 폭·줄 수 기준 BubblePagePolicy 로 이동(최대 페이지 수 동기화)
-        assertTrue(rt.contains("val mp = BubblePagePolicy.paginateMine(r.translationKo, r.targetText, pronText, origLang)"))
+        assertTrue(rt.contains("val mp = BubblePagePolicy.paginateMine(r.translationKo, r.targetText, pronText, origLang, fontKey)"))
         assertTrue(rt.contains("val pageCount = mp.count"))
         assertTrue(rt.contains("koSource = mp.koText(idx)"))
         assertTrue(rt.contains("original = mp.origText(idx)"))
-        assertTrue(rt.contains("main = mp.pronText(idx)"))
+        assertTrue(rt.contains("main = mp.pronText(idx).ifBlank { mp.origText(idx) }"))
         assertTrue("pronunciation 은 첫 페이지에만", rt.contains("pronunciation = if (idx == 0 || !isMine) r.pronunciationHangul else \"\""))
         val layout = sharedSrc("hud/HudLayoutEngine.kt")
         assertTrue(layout.contains("fun cutLines(w: WrapResult, maxW: Float, font: Float)"))

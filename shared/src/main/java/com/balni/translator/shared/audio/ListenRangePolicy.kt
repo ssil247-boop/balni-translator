@@ -35,11 +35,26 @@ object ListenRangePolicy {
         "앞사람 1:1 — 주변 소음에 덜 반응하고 짧은 무음(0.7초)에 발화를 끝내 응답이 빠릅니다."
     }
 
-    fun vadParams(key: String?): VadParams = if (normalize(key) == WIDE) {
-        VadParams(baseThresholdRms = 180.0, noiseMultiplier = 1.8, endSilenceMs = 1_100, minSpeechMs = 200, maxUtteranceMs = 30_000)
-    } else {
-        VadParams(baseThresholdRms = 250.0, noiseMultiplier = 2.2, endSilenceMs = 700, minSpeechMs = 200, maxUtteranceMs = 25_000)
+    fun vadParams(key: String?, lang: String? = null): VadParams {
+        val base = if (normalize(key) == WIDE) {
+            VadParams(baseThresholdRms = 180.0, noiseMultiplier = 1.8, endSilenceMs = 1_100, minSpeechMs = 200, maxUtteranceMs = 30_000)
+        } else {
+            VadParams(baseThresholdRms = 250.0, noiseMultiplier = 2.2, endSilenceMs = 700, minSpeechMs = 200, maxUtteranceMs = 25_000)
+        }
+        // v1.7.2-GERMAN-LONG-SPLIT-FIX-01: 독일어·일본어는 문장이 길고 복합어가 많아 종료 무음 1.1초로 늘린다
+        return if (isLongClauseLang(lang)) base.copy(endSilenceMs = maxOf(base.endSilenceMs, LONG_CLAUSE_SILENCE_MS)) else base
     }
+
+    const val LONG_CLAUSE_SILENCE_MS = 1_100
+
+    /** 독일어(de)·일본어(ja) — 최소 분할을 8~10초로 늘리고 종료 무음을 1.1초로 */
+    fun isLongClauseLang(lang: String?): Boolean {
+        val base = com.balni.translator.shared.lang.LangRegistry.baseCode(lang).lowercase(java.util.Locale.ROOT)
+        return base == "de" || base == "ja"
+    }
+
+    /** 언어별 청커(중간 분할) 파라미터 — (최소 분할 ms, 최대 강제 분할 ms) */
+    fun chunkParams(lang: String?): Pair<Int, Int> = if (isLongClauseLang(lang)) 8_500 to 12_000 else 4_500 to 12_000
 
     /** 읽기 잠금을 30초 상한으로 자른다 */
     fun capReadingLockMs(ms: Long): Long = ms.coerceIn(2_500L, READING_LOCK_CAP_MS)

@@ -94,8 +94,8 @@ class V15SharedFeatureTest {
         }
         assertEquals(18, PartnerNotice.LANGS.size)
         assertEquals(18, AutoLangDetect.SUPPORTED.size)
-        // 지역 변이 3종
-        assertEquals(listOf("en-GB", "es-419", "pt-BR"), LangRegistry.VARIANT_CODES)
+        // 지역 변이 4종 (v1.7.2: en-AU 추가)
+        assertEquals(listOf("en-GB", "en-AU", "es-419", "pt-BR"), LangRegistry.VARIANT_CODES)
         assertEquals("en-GB", TtsVoice.localeTag("en-GB"))
         assertEquals("es-419", TtsVoice.localeTag("es-419"))
         assertEquals("pt-BR", TtsVoice.localeTag("pt-BR"))
@@ -320,7 +320,13 @@ class V15SharedFeatureTest {
         assertEquals("GB", EmergencyCardPolicy.forLang("en-GB").code)
         assertEquals("NL", EmergencyCardPolicy.forLang("nl").code)
         assertEquals("US", EmergencyCardPolicy.forLang("en").code)
-        assertEquals("SA", EmergencyCardPolicy.forLang("ar").code)
+        // v1.7.2-EMERGENCY-COUNTRIES-GLOBAL-01: 아랍어(ar)는 사우디 고정 해제 — 국가 선택 필수(기본은 국제 112 안내)
+        assertEquals("INTL", EmergencyCardPolicy.forLang("ar").code)
+        assertEquals("EG", EmergencyCardPolicy.forLang("ar-EG").code)
+        assertEquals("BE", EmergencyCardPolicy.forLang("fr-BE").code)
+        assertEquals("GB", EmergencyCardPolicy.forLang("en-GB").code)
+        assertEquals("US", EmergencyCardPolicy.forLang("en").code)
+        assertEquals("SA", EmergencyCardPolicy.forCountry("SA")?.code)
         val kr = EmergencyCardPolicy.forLang("ko")
         assertEquals("112", kr.police)
         assertEquals("119", kr.ambulance)
@@ -331,7 +337,10 @@ class V15SharedFeatureTest {
         val card = MedicalCard("A+", "페니실린", "혈압약", "천식", "삼성화재 1234", "010-0000-0000")
         val back = EmergencyCardPolicy.decodeMedical(EmergencyCardPolicy.encodeMedical(card))
         assertEquals(card, back)
-        assertTrue(EmergencyCardPolicy.medicalCardText(card).contains("알레르기: 페니실린"))
+        // v1.7.2-MEDICAL-CARD-BILINGUAL-01: 의료 카드 라벨 한+영(＋현지어) 병기
+        assertTrue(EmergencyCardPolicy.medicalCardText(card).contains("알레르기 / Allergies: 페니실린"))
+        assertTrue(EmergencyCardPolicy.medicalCardText(card, "ja").contains("血液型"))
+        assertTrue(EmergencyCardPolicy.medicalCardText(card, "ar").contains("فصيلة الدم"))
         assertTrue(MedicalCard().isEmpty)
         assertTrue(EmergencyCardPolicy.decodeMedical("oops").isEmpty)
         // 현지어 응급 키워드 확장
@@ -577,10 +586,11 @@ class V15SharedFeatureTest {
         assertTrue(HudGlyphPolicy.auditLine("가".repeat(20), 30f, 200f).isNotEmpty())
         assertTrue(HudGlyphPolicy.QA_CHECKLIST.size >= 8)
         assertTrue(HudGlyphPolicy.QA_CHECKLIST.any { it.contains("태국어") } && HudGlyphPolicy.QA_CHECKLIST.any { it.contains("아랍어") })
-        // HUD 상태줄·배지 글리프 점검 — 위험 글리프가 남아 있으면 sanitizeForHud 로 대체 가능함을 확인
+        // v1.7.2-HUD-GLYPH-FONT-POLISH-01: 상태줄 이모지는 sanitizeForHud 로 ASCII 대체되어 위험 글리프가 없다
         val line = HudLayoutEngine.bottomStatusLine(StatusMessage(micOn = true, locked = true), connected = true, micLabel = "안경")
-        assertTrue(HudGlyphPolicy.riskyGlyphs(line).isNotEmpty())
-        assertFalse(HudGlyphPolicy.riskyGlyphs(HudGlyphPolicy.sanitizeForHud(line)).isNotEmpty())
+        assertFalse("상태줄에 위험 글리프 없음", HudGlyphPolicy.riskyGlyphs(line).isNotEmpty())
+        assertTrue(line.contains("MIC 안경"))
+        assertTrue(line.contains("LOCK 잠금"))
     }
 
     // ── 18. PROFILE-PACK-01 · TRIP-WIPE-01 · WORLD 프리셋 ───────────────

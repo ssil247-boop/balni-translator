@@ -64,6 +64,8 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvStatus: TextView
+    /** v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 실시간 마이크 입력 음량(RMS) 막대 + 문턱·수집 상태 */
+    private lateinit var tvMicMeter: TextView
     /** v1.7-PHONE-BATTERY-DISPLAY-01: 폰 배터리 · 안경 배터리 상시 표시 한 줄 */
     private lateinit var tvBattery: TextView
     private var phoneBatteryPercent: Int = -1
@@ -376,6 +378,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         root.addView(tvStatus)
+        // v1.7.2: 실시간 마이크 음량 막대 + 현재 문턱 + 수집 상태(듣는 중 / 소리 감지됨 / 일시정지)
+        tvMicMeter = textView("", 12.5f, R.color.dim, bold = true).apply {
+            id = R.id.tvMicMeter
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(tvMicMeter)
 
         // v1.6-VOICE-FEEDBACK-TAB-01: [🎤 통역] [🎙 음성제보] 탭
         val tabRow = LinearLayout(this).apply {
@@ -1400,6 +1408,11 @@ class MainActivity : AppCompatActivity() {
 
         tvStatus.text = UiPolicy.headerStatus(rt.sessionActive, prefs.glassesLinkOn, rt.linkClientCount(), rt.turnMachine.turn, rt.glassesBatteryFresh(now))
         tvStatus.setTextColor(col(if (rt.sessionActive) R.color.primary else R.color.dim))
+        // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 음량 막대·문턱·수집 상태 — 소리가 들어오는지·문턱을 넘는지 바로 보인다
+        if (::tvMicMeter.isInitialized) {
+            tvMicMeter.text = rt.micMeterLine()
+            tvMicMeter.setTextColor(col(if (rt.sessionActive && rt.micRms >= rt.micThreshold && rt.micThreshold > 0.0) R.color.primary else R.color.dim))
+        }
         // v1.7-PHONE-BATTERY-DISPLAY-01: 폰 + 안경 배터리 상시 한 줄(헤더) — 미연결·미수신이면 `안경 --%`
         if (::tvBattery.isInitialized) {
             val glassesPct = rt.glassesBatteryFresh(now)
@@ -1602,7 +1615,8 @@ class MainActivity : AppCompatActivity() {
         val noticeLang = if (prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else targetLang
         val showPartnerNotice = rt.sessionActive && rt.partnerNoticePending
         partnerNoticeCard.visibility = if (showPartnerNotice) View.VISIBLE else View.GONE
-        if (showPartnerNotice) tvPartnerNotice.text = PartnerNotice.text(noticeLang, prefs.sessionLogOn)
+        // v1.7.2-PARTNER-NOTICE-ARCHIVE-01: 기록함 ON 일 때도 저장된다는 안내를 보여 준다(오고지 방지)
+        if (showPartnerNotice) tvPartnerNotice.text = PartnerNotice.text(noticeLang, prefs.sessionLogOn || prefs.archiveOn)
 
         // v1.3 ⑦: 세션 요약 카드
         val summary = rt.sessionSummary
@@ -1858,9 +1872,22 @@ class MainActivity : AppCompatActivity() {
     private fun showEmergencyCard() {
         val rt = TranslatorRuntime
         val lang = if (rt.prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else rt.prefs.targetLang
-        val numbers = EmergencyCardPolicy.forLang(lang)
+        // v1.7.2-EMERGENCY-COUNTRY-SELECT-01: 국가 선택/지역 감지 — 벨기에·영국 등 지역별 번호(112/999/911) 분리
+        val numbers = EmergencyCardPolicy.resolve(lang, rt.prefs.emergencyCountryCode)
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
         container.addView(textView("${numbers.nameKo} (${numbers.code}) · 현지어 ${UiPolicy.langLabel(lang)}", 14f, R.color.primary, bold = true))
+        // 국가 선택 버튼 — 아랍어(ar)처럼 한 나라 고정이 아닌 언어는 직접 고른다
+        val btnCountry = Button(this).apply {
+            id = R.id.btnEmergencyCountry
+            text = "🌍 국가 선택 (${numbers.nameKo})"
+            isAllCaps = false
+            textSize = 13f
+            minHeight = dp(44)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(col(R.color.surface_2)); setStroke(dp(1), col(R.color.primary_dark)) }
+            setTextColor(col(R.color.primary))
+            setOnClickListener { showEmergencyCountryPicker(lang) }
+        }
+        container.addView(btnCountry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         val dialRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
         numbers.dials().take(4).forEachIndexed { i, (label, num) ->
             val b = Button(this).apply {
@@ -1884,7 +1911,7 @@ class MainActivity : AppCompatActivity() {
 
         // 의료 카드 — 로컬 · 오프라인 · 180° 회전 보여주기
         val card = rt.medicalCard()
-        val cardView = textView(if (card.isEmpty) "저장된 의료 카드가 없어요 — [수정]에서 알레르기·복용약·보험을 적어 두세요" else EmergencyCardPolicy.medicalCardText(card), 15f, R.color.text, bold = true).apply {
+        val cardView = textView(if (card.isEmpty) "저장된 의료 카드가 없어요 — [수정]에서 알레르기·복용약·보험을 적어 두세요" else EmergencyCardPolicy.medicalCardText(card, lang), 15f, R.color.text, bold = true).apply {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             setLineSpacing(0f, 1.25f)
             background = GradientDrawable().apply {
@@ -1924,6 +1951,24 @@ class MainActivity : AppCompatActivity() {
         container.addView(cardRow)
         container.addView(textView(EmergencyCardPolicy.MEDICAL_WARNING + "\n" + EmergencyCardPolicy.NO_CALL_PERMISSION_NOTE, 12f, R.color.dim).apply { setPadding(0, dp(4), 0, 0) })
         AlertDialog.Builder(this).setTitle("🚨 " + EmergencyCardPolicy.TITLE).setView(ScrollView(this).apply { addView(container) }).setNegativeButton("닫기", null).show()
+    }
+
+    /** v1.7.2: 응급 카드 국가 선택 목록 — 고른 나라를 저장하고 카드를 다시 연다 */
+    private fun showEmergencyCountryPicker(lang: String) {
+        val list = EmergencyCardPolicy.countries()
+        val names = list.map { "${it.nameKo} (${it.code}) · ${it.general}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("🌍 응급번호 국가 선택")
+            .setItems(names) { _, which ->
+                TranslatorRuntime.prefs.emergencyCountryCode = list[which].code
+                showEmergencyCard()
+            }
+            .setNeutralButton("언어 기본값으로") { _, _ ->
+                TranslatorRuntime.prefs.emergencyCountryCode = ""
+                showEmergencyCard()
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun showMedicalCardEdit() {
@@ -2086,7 +2131,7 @@ class MainActivity : AppCompatActivity() {
         val rt = TranslatorRuntime
         val prefs = rt.prefs
         val lang = if (prefs.autoLangMode && rt.autoDetectedLang.isNotBlank()) rt.autoDetectedLang else prefs.targetLang
-        val notice = PartnerNotice.text(lang, prefs.sessionLogOn)
+        val notice = PartnerNotice.text(lang, prefs.sessionLogOn || prefs.archiveOn)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(20))

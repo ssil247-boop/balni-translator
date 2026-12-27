@@ -120,17 +120,21 @@ object TextCut {
     private const val NUM_TOKEN = "(?:\\d{1,3}(?:[.,\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d+)?)"
 
     private val KEEP_TOGETHER = Regex(
-        "(?:[₩$€£¥₹฿₺₽₱₪₴]?\\s?" + NUM_TOKEN + "\\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소|mg|kg|ml|mL|%)?" +
+        "(?:[₩$€£¥￥₹฿₺₽₱₪₴]?\\s?" + NUM_TOKEN + "\\s?(?:원|달러|엔|유로|위안|바트|동|링깃|페소|mg|kg|ml|mL|%)?" +
             "|(?i)R\\$\\s?" + NUM_TOKEN +
             "|(?i)Rp\\s?" + NUM_TOKEN +
             "|\\d[\\d.]*₫" +
-            "|\\d{1,2}:\\d{2}" +
+            // v1.7.2-TEXTCUT-ARABIC-TIME-01: 유니코드 숫자 시각(`١٠:٤٥`)도 한 토큰으로
+            "|[\\p{Nd}]{1,2}[:：][\\p{Nd}]{2}" +
+            // v1.7.2-TEXTCUT-KO-JA-COUNTER-01: 한·일 숫자+단위(시·분·초·번·층·호·개·명·잔·時·分·円·人·番) 보호
+            "|[\\p{Nd}]+\\s?(?:시|분|초|번|층|호|개|명|잔|時|分|円|人|番|개월|시간|년|주|달)" +
             "|(?i)gate\\s?[A-Z]?\\d{1,3}" +
             "|(?i)@[A-Za-z0-9_.]{2,30}" +
             "|[A-Za-z]{1,3}-\\d[\\d-]*" +
             "|[A-Z]\\d{1,3}" +
             "|[\\u0590-\\u05FF\\u0600-\\u06FF]{2,}" +
-            "|[A-Za-z]{2,})"
+            // v1.7.2-TEXTCUT-UNICODE-WORD-WRAP-01: 모든 유니코드 문자(라틴·키릴·그리스·데바나가리·벵골·타밀·베트남·태국 등) 단어 토큰
+            "|[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)*)"
     )
 
     /** 줄 첫머리에 올 수 없는 닫는 문장부호(일본어·중국어 금칙 포함) — v1.5: 다다(।)·»·태국 문장부호 추가 */
@@ -276,6 +280,32 @@ object TextCut {
             current = StringBuilder()
         }
 
+        val german = langTag.trim().lowercase(Locale.ROOT).substringBefore('-').substringBefore('_') == "de"
+
+        /** v1.7.2-HUD-GLYPH-FONT-POLISH-01: 독일어 긴 복합어는 줄 끝에 `-` 로 분절한다 */
+        fun appendHyphenated(word: String) {
+            val gs = TextMetrics.graphemes(word)
+            var i = 0
+            while (i < gs.size) {
+                var take = 0
+                while (i + take < gs.size && TextMetrics.widthPx(current.toString() + gs.subList(i, i + take + 1).joinToString(""), sizePx) <= maxWidthPx) take++
+                if (i + take >= gs.size) {
+                    current.append(gs.subList(i, gs.size).joinToString(""))
+                    return
+                }
+                // 더 남았으면 최소 2글자 + 하이픈이 들어가게 잘라 줄끝에 `-`
+                var cut = take
+                while (cut > 2 && TextMetrics.widthPx(current.toString() + gs.subList(i, i + cut).joinToString("") + "-", sizePx) > maxWidthPx) cut--
+                if (cut < 2) {
+                    if (current.isNotEmpty()) { flushLine(); continue }
+                    cut = take.coerceAtLeast(1)
+                }
+                current.append(gs.subList(i, i + cut).joinToString("")).append('-')
+                flushLine()
+                i += cut
+            }
+        }
+
         fun appendGraphemes(t2: String) {
             val gs = TextMetrics.graphemes(t2)
             for (gi in gs.indices) {
@@ -306,6 +336,23 @@ object TextCut {
             if (TextMetrics.widthPx(current.toString() + trimmed, sizePx) <= maxWidthPx) {
                 current.append(trimmed)
                 return
+            }
+            // v1.7.2-TEXTCUT-NO-LINE-START-01: 토큰 경계에서도 닫는 문장부호(`?`, `.`, `)`)가 줄 첫머리에 오지 않게
+            //  현재 줄 마지막 그래핌을 함께 내려 보낸다
+            val t0 = trimmed.trimStart()
+            val firstCh = t0.firstOrNull() ?: ' '
+            if (current.isNotEmpty() && firstCh in NO_LINE_START) {
+                val curG = TextMetrics.graphemes(current.toString().trimEnd())
+                if (curG.size > 1) {
+                    val lastG = curG.last()
+                    current = StringBuilder(curG.dropLast(1).joinToString("").trimEnd())
+                    flushLine()
+                    if (TextMetrics.widthPx(lastG + t0, sizePx) <= maxWidthPx) {
+                        current.append(lastG).append(t0)
+                        return
+                    }
+                    current.append(lastG)
+                }
             }
             // 현재 줄이 비어 있지 않으면 줄바꿈 후 다시 시도
             if (current.isNotEmpty()) flushLine()
@@ -342,6 +389,12 @@ object TextCut {
                         current.append(w)
                     }
                 }
+                splitTokens.add(t2)
+                return
+            }
+            // v1.7.2: 독일어 긴 복합어 — 하이픈 분절
+            if (german && t2.all { it.isLetter() } && TextMetrics.graphemes(t2).size > 6) {
+                appendHyphenated(t2)
                 splitTokens.add(t2)
                 return
             }

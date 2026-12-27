@@ -27,8 +27,8 @@ class GlassesMicRecorder(
     companion object {
         private const val TAG = "GlassesMicRecorder"
         const val SAMPLE_RATE = 16000
-        /** 100ms · 16bit 모노 */
-        const val CHUNK_BYTES = 3200
+        /** v1.7.2-GLASSES-MIC-CHUNK-OPT-01: 100ms → 200ms(6,400바이트) — JSON·SPP flush 빈도 절반 */
+        const val CHUNK_BYTES = 6400
     }
 
     @Volatile private var running = false

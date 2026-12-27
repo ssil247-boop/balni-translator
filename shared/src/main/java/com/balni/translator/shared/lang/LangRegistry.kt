@@ -55,6 +55,7 @@ object LangRegistry {
     /** 지역 변이 — TTS 로케일·프롬프트 이름이 달라지는 선택 코드(기본 언어는 그대로) */
     val VARIANTS: List<LangInfo> = listOf(
         LangInfo("en-GB", "영어(영국)", "한↔영UK", "en-GB", "영어(영국)", "English (UK)", "EN-GB", base = "en"),
+        LangInfo("en-AU", "영어(호주)", "한↔영AU", "en-AU", "영어(호주)", "English (Australia)", "EN-AU", base = "en"),
         LangInfo("es-419", "스페인어(중남미)", "한↔스419", "es-419", "스페인어(중남미)", "Latin American Spanish", "ES-419", base = "es"),
         LangInfo("pt-BR", "포르투갈어(브라질)", "한↔포BR", "pt-BR", "포르투갈어(브라질)", "Brazilian Portuguese", "PT-BR", base = "pt")
     )
@@ -121,15 +122,21 @@ object LangRegistry {
         if (raw.isEmpty()) return null
         return when {
             raw == "en-gb" || raw == "en-uk" || raw.startsWith("en-gb-") || raw.startsWith("en-uk-") -> "en-GB"
-            raw == "es-419" || raw == "es-mx" || raw.startsWith("es-419-") -> "es-419"
+            // v1.7.2-LOCALE-NORM-LATAM-AU-YUE-01: 중남미 스페인어·호주 영어·광둥어 정규화 보강
+            raw == "en-au" || raw.startsWith("en-au-") -> "en-AU"
+            raw == "es-419" || raw == "es-mx" || raw.startsWith("es-419-") ||
+                raw.substringBefore('-') == "es" && raw.substringAfter('-', "") in LATAM_ES_REGIONS -> "es-419"
             raw == "pt-br" || raw.startsWith("pt-br-") -> "pt-BR"
             raw == "zh-tw" || raw == "zh-hant" || raw.startsWith("zh-tw-") || raw.startsWith("zh-hant") -> "zh-tw"
-            raw == "zh-hk" || raw == "zh-mo" || raw == "yue" || raw.startsWith("yue-") -> "yue"
+            raw == "zh-hk" || raw == "zh-mo" || raw == "yue" || raw.startsWith("yue-") || raw == "zh-yue" || raw.startsWith("zh-yue-") -> "yue"
             raw == "zh" || raw == "zh-cn" || raw == "zh-hans" || raw.startsWith("zh-cn") -> "zh"
             raw.substringBefore('-') in SUPPORTED_CODES -> raw.substringBefore('-')
             else -> null
         }
     }
+
+    /** v1.7.2: 중남미 국가별 스페인어 → es-419 */
+    private val LATAM_ES_REGIONS = setOf("ar", "co", "cl", "pe", "ve", "uy", "py", "ec", "bo", "cr", "pa", "gt", "do", "pr", "ni", "hn", "sv")
 
     fun info(code: String?): LangInfo? {
         val strict = normalizeStrict(code) ?: return null
@@ -193,11 +200,19 @@ object LangRegistry {
         return base in MLKIT_CODES
     }
 
-    /** 자동 감지 `detected_lang` 문자열 정규화 — 지원 코드 또는 "ko"/원문 대문자 */
+    /** 자동 감지 `detected_lang` 문자열 정규화 — 지원 코드(변이 포함) 또는 "ko"/원문 대문자 */
     fun normalizeDetected(raw: String?): String {
         val t = raw?.trim()?.uppercase(Locale.ROOT)?.replace('_', '-')?.replace(" ", " ").orEmpty()
         if (t.isEmpty()) return ""
         val lower = t.lowercase(Locale.ROOT)
+        // v1.7.2-DETECTED-LOCALE-KEEP-01: en-GB·zh-Hant-TW 같은 변이 감지어를 보존한다
+        if (lower == "en-gb" || lower == "en-uk" || lower.startsWith("en-gb-") || lower.startsWith("en-uk-")) return "en-GB"
+        if (lower == "en-au" || lower.startsWith("en-au-")) return "en-AU"
+        if (lower == "zh-tw" || lower.startsWith("zh-hant-tw") || lower.startsWith("zh-tw-") || lower == "zh-hant") return "zh-tw"
+        if (lower == "zh-hk" || lower == "zh-mo" || lower.startsWith("zh-hk-") || lower.startsWith("zh-mo-") || lower == "yue" || lower.startsWith("yue-") || lower == "zh-yue") return "yue"
+        if (lower == "es-419" || lower.startsWith("es-419-")) return "es-419"
+        if (lower.substringBefore('-') == "es" && lower.substringAfter('-', "") in LATAM_ES_REGIONS) return "es-419"
+        if (lower == "pt-br" || lower.startsWith("pt-br-")) return "pt-BR"
         DETECT_ALIASES[lower]?.let { return it }
         if (lower.startsWith("en-")) return "en"
         if (lower.startsWith("ja-")) return "ja"
@@ -214,7 +229,6 @@ object LangRegistry {
         if (lower.startsWith("hi-")) return "hi"
         if (lower.startsWith("nl-")) return "nl"
         if (lower.startsWith("ms-")) return "ms"
-        if (lower.startsWith("yue-")) return "yue"
         if (lower.startsWith("ar-")) return "ar"
         return t
     }

@@ -36,8 +36,14 @@ class HudView @JvmOverloads constructor(
             // v1.3: 같은 상태가 다시 오면 다시 그리지 않는다(중복 invalidate 정리)
             if (field == value) return
             field = value
+            frameCache = null
+            frameCacheKey = null
             invalidate()
         }
+
+    // v1.7.2-STREAM-PARTIAL-THROTTLE-OPT-01: onDraw 프레임 캐시 — 상태·크기가 같으면 레이아웃을 다시 계산하지 않는다
+    private var frameCache: HudFrame? = null
+    private var frameCacheKey: Triple<Int, Int, HudState>? = null
 
     /** v1.6: 1탭 — 좌표를 넘긴다(답장 스피커 버튼 히트 테스트용) */
     var onSingleTap: ((Float, Float) -> Unit)? = null
@@ -98,6 +104,15 @@ class HudView @JvmOverloads constructor(
 
     /** 현재 상태로 HUD 프레임을 만든다 — 미리보기·테스트와 같은 계산 */
     fun buildFrame(width: Int, height: Int): HudFrame {
+        val key = Triple(width, height, state)
+        frameCacheKey?.let { if (it == key) frameCache?.let { f -> return f } }
+        val frame = buildFrameUncached(width, height)
+        frameCacheKey = key
+        frameCache = frame
+        return frame
+    }
+
+    private fun buildFrameUncached(width: Int, height: Int): HudFrame {
         val turn = state.subtitle?.turn ?: state.status?.turn ?: "other"
         val micLabel = state.subtitle?.mic ?: "폰"
         return HudLayoutEngine.build(

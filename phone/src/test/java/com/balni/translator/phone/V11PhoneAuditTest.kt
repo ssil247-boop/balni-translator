@@ -72,7 +72,7 @@ class V11PhoneAuditTest {
         val onUtt = rt.substring(rt.indexOf("fun onUtterance("), rt.indexOf("fun submitText("))
         assertTrue("pendingRequest 뒤 안경 마이크 닫기", onUtt.contains("pendingRequest = true") && onUtt.contains("updateGlassesMicRequest()"))
         assertTrue(rt.contains("expectedGlassesSeq"))
-        assertTrue(rt.contains("if (chunk.seq != expectedGlassesSeq)"))
+        assertTrue(rt.contains("glassesSeq.accept(chunk.seq)"))
         assertTrue(rt.contains("AdaptiveVadDetector"))
         val svc = phoneSrc("TranslatorService.kt")
         assertTrue(svc.contains("AdaptiveVadDetector("))
