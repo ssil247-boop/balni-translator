@@ -125,15 +125,21 @@ class VadDetector(
 }
 
 /**
- * **소음 적응형 VAD**(v1.1 → v1.7.2 재설계) — 고정 520/800 RMS 문턱을 없앤다.
+ * **소음 적응형 VAD**(v1.1 → v1.7.2 재설계 → v1.7.3 노이즈플로어 상한 보강) — 고정 520/800 RMS 문턱을 없앤다.
  *
  *  · v1.7.2 P0(`VAD-CONTINUOUS-SPEECH-P0-01`): **영상/말이 먼저 나오는 상태에서 번역을 시작해도 즉시 감지**한다.
  *    - 초기 [calibrationMs] 보정은 **저분산(정지된 배경 소음) 구간만** 학습한다 — 연속 음성(태블릿 영상·배경 대화)처럼
  *      에너지가 출렁이는 구간은 소음 바닥([noiseFloor])에 넣지 않는다(문턱이 목소리 위로 치솟지 않게).
  *    - 첫 [warmupFrames] 프레임은 정지/음성 판별용 통계만 모으고, 그 뒤 정지 소음이면 보정, 음성처럼 출렁이면 바로 문턱 검사.
  *    - [noiseFloor] 는 [maxNoiseFloor] 상한을 둔다 — 큰 소리가 섞여도 문턱이 무한정 올라가지 않는다.
- *  · 발화 문턱 = `max(baseThresholdRms, noiseFloor × noiseMultiplier)` — 조용한 곳의 속삭임(320)은 잡고,
- *    시끄러운 곳의 배경 소음(650)은 배경으로 남긴다.
+ *  · v1.7.3 P0(`v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01`): 태블릿 등 일정 볼륨 외부 스피커 음성(400~1,200 RMS)을
+ *    "정지 소음"으로 학습해 금방 무시하던 문제를 막는다.
+ *    - 소음 바닥 상한을 **`maxNoiseFloor = 220`** 으로 낮추고, **최종 문턱 상한 `maxThresholdRms = 380`** 을 따로 둔다
+ *      (이전: 900 × 2.2 = 1,980 RMS 까지 치솟아 1,200 RMS 스피커 음성도 삼켰다).
+ *    - 정지(저분산)라도 **음성/중간 볼륨 대역(`rms > maxNoiseFloor`)에서는 소음 바닥 상승 학습을 차단**한다.
+ *    - 무음 복귀(`rms < noiseFloor × 0.5`) 시 [silenceDecayRate] 로 **소음 바닥을 빠르게 하향 복구**한다.
+ *  · 발화 문턱 = `max(baseThresholdRms, min(min(noiseFloor, maxNoiseFloor) × noiseMultiplier, maxThresholdRms))`
+ *    — 조용한 곳의 속삭임(320)은 잡고, 일정 볼륨 스피커 음성(400~1,200)도 문턱이 삼키지 않는다.
  *  · 말이 없을 때는 정지(저분산) 구간에서만 [noiseFloor] 를 천천히 따라간다.
  *  · **짧은 기침 필터** — 0.4초 미만의 아주 큰 소리(기침·박수)는 발화로 치지 않는다.
  *  · **최소 발화 창** — 짧은 대답("Yes")은 살리고 아주 짧은 맞장구는 버린다(기본 180ms).
@@ -149,14 +155,24 @@ class AdaptiveVadDetector(
     val coughMaxMs: Int = 400,
     val coughPeakRatio: Double = 6.0,
     val initialNoiseFloor: Double = 120.0,
-    /** v1.7.2: 소음 바닥 상한 — 초기 보정·적응이 이 값을 넘지 않는다 */
-    val maxNoiseFloor: Double = 900.0,
+    /** v1.7.3: 소음 바닥 상한 — 이 위의 중간 볼륨/음성 대역은 정지 상태여도 소음으로 흡수하지 않는다(900 → 220) */
+    val maxNoiseFloor: Double = DEFAULT_MAX_NOISE_FLOOR,
+    /** v1.7.3: 최종 문턱 상한 — 문턱이 일정 볼륨 스피커 음성(400~1,200 RMS)을 삼키지 않게 380 RMS 로 제한 */
+    val maxThresholdRms: Double = DEFAULT_MAX_THRESHOLD_RMS,
     /** v1.7.2: 첫 3프레임은 정지/음성 판별용 워밍업 */
     val warmupFrames: Int = 3,
     /** v1.7.2: 정지 소음 판정 — 평균 편차가 평균의 이 비율 이하이면 정지(저분산) */
-    val stationaryDevRatio: Double = 0.18
+    val stationaryDevRatio: Double = 0.18,
+    /** v1.7.3: 무음 복귀 시 빠른 하향 복구 계수 */
+    val silenceDecayRate: Double = 0.40
 ) {
     enum class Event { NONE, SPEECH_START, UTTERANCE_END, TOO_LONG }
+
+    companion object {
+        const val MIN_NOISE_FLOOR = 20.0
+        const val DEFAULT_MAX_NOISE_FLOOR = 220.0
+        const val DEFAULT_MAX_THRESHOLD_RMS = 380.0
+    }
 
     var speaking: Boolean = false
         private set
@@ -175,8 +191,19 @@ class AdaptiveVadDetector(
     private var devAvg = 0.0
     private var warmupDone = false
 
-    /** 현재 발화 문턱 — 소음 바닥에 따라 움직이고 상한이 있다 */
-    fun currentThreshold(): Double = maxOf(baseThresholdRms, minOf(noiseFloor, maxNoiseFloor) * noiseMultiplier)
+    /** 현재 발화 문턱 — 소음 바닥에 따라 움직이고, 소음 바닥·문턱 상한이 있다 */
+    fun currentThreshold(): Double = maxOf(
+        baseThresholdRms,
+        minOf(minOf(noiseFloor, maxNoiseFloor) * noiseMultiplier, maxThresholdRms)
+    )
+
+    /** v1.7.3: 최종 문턱이 상한(maxThresholdRms)에 닿았는가 — 음량 막대 옆 디버깅 표시용 */
+    val thresholdCapped: Boolean
+        get() = minOf(noiseFloor, maxNoiseFloor) * noiseMultiplier >= maxThresholdRms - 0.001
+
+    /** v1.7.3: 소음 바닥이 상한(maxNoiseFloor)에 닿았는가 */
+    val noiseFloorCapped: Boolean
+        get() = noiseFloor >= maxNoiseFloor - 0.001
 
     private val isStationary: Boolean
         get() = statFrames >= warmupFrames && devAvg <= maxOf(25.0, rmsAvg * stationaryDevRatio)
@@ -195,7 +222,15 @@ class AdaptiveVadDetector(
     }
 
     private fun learnNoise(rms: Double, rate: Double) {
-        noiseFloor = (noiseFloor * (1.0 - rate) + rms * rate).coerceIn(20.0, maxNoiseFloor)
+        // v1.7.3: 상승 학습은 조용한 대역(maxNoiseFloor 이하)에서만 — 중간 볼륨/음성 대역은 정지 상태여도 흡수하지 않는다
+        if (rms > noiseFloor && rms > maxNoiseFloor) return
+        noiseFloor = (noiseFloor * (1.0 - rate) + rms * rate).coerceIn(MIN_NOISE_FLOOR, maxNoiseFloor)
+    }
+
+    /** v1.7.3: 무음 복귀 시 빠른 하향 복구 — 높아진 소음 바닥이 다음 발화를 막지 않게 */
+    private fun decayNoiseQuickly(rms: Double) {
+        if (rms >= noiseFloor) return
+        noiseFloor = (noiseFloor * (1.0 - silenceDecayRate) + rms * silenceDecayRate).coerceAtLeast(MIN_NOISE_FLOOR)
     }
 
     fun reset() {
@@ -213,13 +248,15 @@ class AdaptiveVadDetector(
         val t = frameMs.coerceAtLeast(1)
         if (!speaking) {
             feedStats(rms)
+            // v1.7.3: 무음 복귀 시 소음 바닥을 빠르게 하향 복구
+            if (rms < noiseFloor * 0.5) decayNoiseQuickly(rms)
             val th = currentThreshold()
             if (!warmupDone && calibratedMs < calibrationMs && statFrames <= warmupFrames) {
                 // 첫 프레임들(초기 1회만) — 아직 정지/음성 판별 전(큰 소리가 바로 시작하면 워밍업 뒤 즉시 감지)
                 return Event.NONE
             }
-            if (isStationary) {
-                // 저분산(정지된 배경 소음) 구간만 소음 바닥으로 학습한다
+            if (isStationary && rms <= maxNoiseFloor) {
+                // 조용한 대역의 저분산(정지된 배경 소음) 구간만 소음 바닥으로 학습한다
                 if (calibratedMs < calibrationMs) {
                     learnNoise(rms, 0.35)
                     calibratedMs += t
@@ -230,7 +267,7 @@ class AdaptiveVadDetector(
                     return Event.NONE
                 }
             }
-            // 음성처럼 출렁이는 구간(또는 이미 보정된 큰 소리) — 학습하지 않고 바로 문턱 검사
+            // 음성처럼 출렁이는 구간·중간 볼륨 이상 정지 음성(태블릿 영상 등) — 학습하지 않고 바로 문턱 검사
             if (rms >= th) {
                 speaking = true
                 speechMs = t
@@ -253,6 +290,8 @@ class AdaptiveVadDetector(
             if (rms > peakRms) peakRms = rms
         } else {
             silenceMs += t
+            // v1.7.3: 무음이 이어지면 소음 바닥을 빠르게 하향 복구
+            if (rms < noiseFloor * 0.5) decayNoiseQuickly(rms)
         }
         if (totalMs >= maxUtteranceMs) {
             reset()

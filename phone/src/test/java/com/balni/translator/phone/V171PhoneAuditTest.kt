@@ -30,11 +30,11 @@ class V171PhoneAuditTest {
 
     @Test fun `v1_7_1 완결성 - 버전 1_7_1 code 9→10 · 폰·안경 동일 · 서명 release 유지`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 10"))
-        assertTrue(pg.contains("versionName = \"1.7.2\""))
+        assertTrue(pg.contains("versionCode = 11"))
+        assertTrue(pg.contains("versionName = \"1.7.3\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 10"))
-        assertTrue(gg.contains("versionName = \"1.7.2\""))
+        assertTrue(gg.contains("versionCode = 11"))
+        assertTrue(gg.contains("versionName = \"1.7.3\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -81,7 +81,7 @@ class V171PhoneAuditTest {
         assertTrue("번역 중 캡처 허용", svc.contains("val translatingMic = baseAllowed && rt.pendingRequest && rt.turnMachine.state == TurnState.TRANSLATING"))
         assertTrue("분할·번역 중에도 다시 모은다", svc.contains("if (!(normalMic || translatingMic || continuingMic || armedMic))"))
         val rt = phoneSrc("TranslatorRuntime.kt")
-        assertTrue(rt.contains("if (pendingRequest) {\n            // ③ 번역 요청 처리·안경 표시 중에도 다음 발화를 놓치지 않는다 — 큐에 넣고 순서대로 처리\n            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex))"))
+        assertTrue(rt.contains("if (pendingRequest) {\n            // ③ 번역 요청 처리·안경 표시 중에도 다음 발화를 놓치지 않는다 — 큐에 넣고 순서대로 처리\n            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex, finalPart))"))
         assertTrue(rt.contains("drainUtteranceQueue()"))
         val handle = between(rt, "private fun handleOutcome(", "private fun applyResult(", "handleOutcome")
         assertTrue("성공 뒤 드레인", handle.contains("applyResult(turn, outcome)\n        drainUtteranceQueue()"))
@@ -303,9 +303,10 @@ class V171PhoneAuditTest {
     }
 
     // ── v1.7 기능 보존 + 완결성 ─────────────────────────────────────────
-    @Test fun `v1_7_1 v1_7 기능 보존 - 투명 HUD·폰 헤더 배터리·스트리밍 · 키·토큰 하드코딩 0 · 새 권한 없음`() {
+    @Test fun `v1_7_1 v1_7 기능 보존(v1_7_3 HUD 바탕 순수 검정 원복) - 폰 헤더 배터리·스트리밍 · 키·토큰 하드코딩 0 · 새 권한 없음`() {
         val layout = sharedSrc("hud/HudLayoutEngine.kt")
-        assertTrue(layout.contains("0x00000000"))
+        // v1.7.3-HUD-FORCE-PURE-BLACK-01: v1.7 투명(0x00000000) → 불투명 순수 검정(0xFF000000) 원복
+        assertTrue("v1.7.3: HUD 바탕 순수 검정", layout.contains("val background: Int = 0xFF000000.toInt()"))
         val main = phoneSrc("MainActivity.kt")
         assertTrue(main.contains("BatteryDisplayPolicy.line(phoneBatteryPercent, glassesPct, rt.linkConnected())"))
         val repo = phoneSrc("TranslatorRepository.kt")

@@ -75,6 +75,7 @@ import com.balni.translator.shared.v172.AmbientTurnPolicy
 import com.balni.translator.shared.v172.GlassesSeqTracker
 import com.balni.translator.shared.v172.MicMeterPolicy
 import com.balni.translator.shared.v172.TurnBootstrap
+import com.balni.translator.shared.v173.ReplyHintDeferPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -193,8 +194,14 @@ object TranslatorRuntime {
         private set
 
     /** v1.7.1-FAST-SPEECH-STREAM-CHUNK-01 ③: 번역·표시 중에 들어온 다음 발화를 놓치지 않게 버퍼링(최대 2건) */
-    private data class QueuedUtterance(val turn: String, val pcm: ByteArray, val sampleRate: Int, val partIndex: Int)
+    private data class QueuedUtterance(val turn: String, val pcm: ByteArray, val sampleRate: Int, val partIndex: Int, val finalPart: Boolean = true)
     private val utteranceQueue = UtteranceQueue<QueuedUtterance>(2)
+    /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
+    private var pendingPartIntermediate: Boolean = false
+    /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
+    @Volatile private var otherMicSpeaking: Boolean = false
+    /** v1.7.3: 연속 발화 중 억제해 보관한 답변힌트 후보 — 발화가 끝난 뒤 1회만 사용 */
+    private var deferredReplyMessage: ReplyMessage? = null
     /** v1.7 ①: 스트리밍으로 받는 중인 부분 번역(폰 카드·안경에 나오는 대로 표시) */
     @Volatile var streamingPreview: String = ""
         private set
@@ -227,13 +234,31 @@ object TranslatorRuntime {
         private set
     @Volatile var micSourceLabel: String = ""
         private set
+    // v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: 음량 막대 옆 디버깅용 소음 바닥/상한 상태
+    @Volatile var micNoiseFloor: Double = 0.0
+        private set
+    @Volatile var micNoiseMax: Double = 0.0
+        private set
+    @Volatile var micThresholdCapped: Boolean = false
+        private set
     @Volatile private var lastMicMeterNotifyAt: Long = 0L
 
-    internal fun updateMicMeter(rms: Double, threshold: Double, state: String, source: String) {
+    internal fun updateMicMeter(
+        rms: Double,
+        threshold: Double,
+        state: String,
+        source: String,
+        noiseFloor: Double = 0.0,
+        maxNoiseFloor: Double = 0.0,
+        thresholdCapped: Boolean = false
+    ) {
         micRms = rms
         micThreshold = threshold
         micCaptureState = state
         micSourceLabel = source
+        micNoiseFloor = noiseFloor
+        micNoiseMax = maxNoiseFloor
+        micThresholdCapped = thresholdCapped
         val now = System.currentTimeMillis()
         if (now - lastMicMeterNotifyAt >= 150L) {
             lastMicMeterNotifyAt = now
@@ -241,10 +266,18 @@ object TranslatorRuntime {
         }
     }
 
-    /** 폰 메인 화면 음량 막대 한 줄 — 예: `🎚 입력 ▮▮▮▯▯▯▯▯▯▯ 420 / 문턱 250 · 듣는 중 · 음성인식` */
+    /** 폰 메인 화면 음량 막대 한 줄 — 예: `🎚 입력 ▮▮▮▯▯▯▯▯▯▯ 420 / 문턱 250 · 소음 120/220 · 듣는 중 · 음성인식` */
     fun micMeterLine(): String {
         if (!sessionActive) return "🎚 마이크 입력 대기 — 통역을 시작하면 음량·문턱이 보여요"
-        return MicMeterPolicy.line(micRms, if (micThreshold > 0.0) micThreshold else 250.0, micCaptureState, micSourceLabel.ifBlank { "폰" })
+        return MicMeterPolicy.line(
+            micRms,
+            if (micThreshold > 0.0) micThreshold else 250.0,
+            micCaptureState,
+            micSourceLabel.ifBlank { "폰" },
+            if (micNoiseMax > 0.0) micNoiseFloor else null,
+            if (micNoiseMax > 0.0) micNoiseMax else MicMeterPolicy.NOISE_CEILING,
+            micThresholdCapped
+        )
     }
 
     /** v1.7.2: 현재 듣는 대상 언어 — 언어별 VAD/청커 파라미터(독일어·일본어 종료 무음 1.1초)에 쓴다 */
@@ -781,6 +814,13 @@ object TranslatorRuntime {
         micThreshold = 0.0
         micCaptureState = "대기"
         micSourceLabel = ""
+        micNoiseFloor = 0.0
+        micNoiseMax = 0.0
+        micThresholdCapped = false
+        // v1.7.3: 연속 발화 조각 상태·보류한 답변힌트 초기화
+        pendingPartIntermediate = false
+        otherMicSpeaking = false
+        deferredReplyMessage = null
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         // v1.4: 세션 시작 시 초기화
         rescueVisible = false
@@ -870,6 +910,8 @@ object TranslatorRuntime {
         synchronized(recentTurns) { recentTurns.clear() }
         synchronized(logEntries) { /* 기록은 옵트인 — 별도 [clearSessionLog] 로 지운다 */ }
         pendingReplies = null
+        deferredReplyMessage = null
+        pendingPartIntermediate = false
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
         cancelReplyTimeout()
@@ -896,6 +938,7 @@ object TranslatorRuntime {
         retainedStrip = KeyStrip()
         stripText = ""
         pendingReplies = null
+        deferredReplyMessage = null
         lastSubtitle = null
         lastResult = null
         lastResultAt = 0L
@@ -934,6 +977,7 @@ object TranslatorRuntime {
             lastSubtitle = null
             pendingPages = emptyList()
             pendingReplies = null
+            deferredReplyMessage = null
             echoGuard.releaseReadingLock(System.currentTimeMillis())
             updateGlassesMicRequest()
             glassesLink?.broadcast(TranslatorCodec.encodeClear())
@@ -1020,6 +1064,8 @@ object TranslatorRuntime {
         if (!sessionActive) startSession()
         if (idlePaused) resumeFromIdle()
         touchActivity()
+        // v1.7.3: 내가 직접 말하거나 차례를 바꾸면 보류해 둔 답변힌트 후보는 버린다
+        deferredReplyMessage = null
         cancelLockTimeout()
         cancelAutoContinue()
         cancelReplyTimeout()
@@ -1041,6 +1087,7 @@ object TranslatorRuntime {
         if (!sessionActive) startSession()
         if (idlePaused) resumeFromIdle()
         touchActivity()
+        deferredReplyMessage = null
         cancelLockTimeout()
         cancelAutoContinue()
         clearPendingRepliesOnGlasses()
@@ -1054,6 +1101,7 @@ object TranslatorRuntime {
         if (!sessionActive) startSession()
         if (idlePaused) resumeFromIdle()
         touchActivity()
+        deferredReplyMessage = null
         cancelLockTimeout()
         cancelAutoContinue()
         clearPendingRepliesOnGlasses()
@@ -1068,38 +1116,47 @@ object TranslatorRuntime {
     /** 폰 마이크/HFP 또는 안경 직접 녹음에서 한 발화(16kHz 모노 PCM)가 완성됐을 때
      *  v1.7-FAST-SPEECH-STREAM-CHUNK-01: 처리 중이면 다음 발화를 큐에 쌓아 놓고(③), 끝나면 바로 이어서 번역한다
      *  v1.7.1-UTTERANCE-QUEUE-FIX-01: 마이크 루프가 번역 중에도 다음 발화를 실제로 큐잉한다(partIndex 0 = 새 발화) */
-    fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000, partIndex: Int = 0) {
+    fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000, partIndex: Int = 0, finalPart: Boolean = true) {
         if (!sessionActive) return
         // v1.6: 음성제보 녹음 중에는 통역 발화를 처리하지 않는다(마이크 충돌 방지)
         if (feedbackMicActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
         if (pendingRequest) {
             // ③ 번역 요청 처리·안경 표시 중에도 다음 발화를 놓치지 않는다 — 큐에 넣고 순서대로 처리
-            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex))
+            utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex, finalPart))
             notice = "앞 발화를 번역하는 중 — 다음 말도 받아 뒀어요"
             notifyListeners()
             return
         }
-        startUtterance(turn, pcm, sampleRate, partIndex)
+        startUtterance(turn, pcm, sampleRate, partIndex, finalPart)
     }
 
     /** v1.7 ②: 긴 연속 발화를 호흡 틈에서 잘라 앞부분부터 보낸 chunk — 같은 발화의 문맥으로 이어진다
-     *  v1.7.1-CHUNK-DROP-FIX-01: 마이크 루프가 같은 발화 안의 조각 번호(partIndex 0,1,2…)를 직접 넘긴다 */
+     *  v1.7.1-CHUNK-DROP-FIX-01: 마이크 루프가 같은 발화 안의 조각 번호(partIndex 0,1,2…)를 직접 넘긴다
+     *  v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 분할 중간 조각(finalPart=false)임을 전달 — 이 결과로는 답변힌트를 띄우지 않는다 */
     fun onUtteranceChunk(turn: String, pcm: ByteArray, sampleRate: Int = 16000, partIndex: Int = -1) {
         if (!sessionActive || feedbackMicActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return
         val part = if (partIndex >= 0) partIndex else ++utterancePartIndex
-        onUtterance(turn, pcm, sampleRate, part)
+        onUtterance(turn, pcm, sampleRate, part, finalPart = false)
     }
+
+    /** v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지 서비스가 보고 */
+    internal fun onMicSpeechActivity(speaking: Boolean) {
+        otherMicSpeaking = speaking
+    }
+
+    /** v1.7.3: 상대가 지금 말 중인가 — 폰 마이크 VAD(서비스 보고) 또는 안경 직접 녹음 VAD */
+    private fun otherSpeakingNow(): Boolean = otherMicSpeaking || glassesVad.speaking
 
     /** 큐에 쌓인 다음 발화를 꺼내 번역 시작 — pendingRequest 가 풀렸을 때만 */
     private fun drainUtteranceQueue() {
         if (pendingRequest || !sessionActive || feedbackMicActive) return
         val next = utteranceQueue.poll() ?: return
-        startUtterance(next.turn, next.pcm, next.sampleRate, next.partIndex)
+        startUtterance(next.turn, next.pcm, next.sampleRate, next.partIndex, next.finalPart)
     }
 
-    private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int) {
+    private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int, finalPart: Boolean = true) {
         // v1.4 #21: 대기 중 말이 들리면 즉시 재개
         if (idlePaused) resumeFromIdle()
         // v1.2: 3초 이어듣기 대기 중에 말이 들어왔으면 그대로 번역한다
@@ -1107,6 +1164,8 @@ object TranslatorRuntime {
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
         touchActivity()
+        // v1.7.3: 이 요청이 분할 중간 조각인지 기록 — 결과가 왔을 때 답변힌트 지연 판단에 쓴다
+        pendingPartIntermediate = !finalPart
         // v1.3 ①/②: 답장 대기 중(또는 `[내 차례]`로 열어 직접 답하는 중) 음성 → 발음 매칭·한국어 직접 답변
         // v1.7.1-CHUNK-DROP-FIX-01: **새 발화(partIndex 0)이면서 내 차례('me')일 때만** 답장 음성으로 본다 —
         //  상대의 이어 말(part>0)이나 상대 후속 말을 발음 매칭/직접 답변으로 오인하지 않는다
@@ -1210,6 +1269,7 @@ object TranslatorRuntime {
         TurnBootstrap.ensureState(turnMachine, turn)
         streamingThrottle.reset()
         pendingUtteranceMs = 0L
+        pendingPartIntermediate = false
         pendingRequest = true
         turnMachine.handle(TurnEvent.VAD_END)
         updateGlassesMicRequest()
@@ -1316,12 +1376,44 @@ object TranslatorRuntime {
         val badge = buildBadge(isMine, lang, r, emergency)
         val mainRaw = (if (isMine) HangulPronunciation.forHud(r.targetText, r.pronunciationHangul) else r.translationKo)
             .ifBlank { r.translationKo.ifBlank { r.targetText } }
-        val replies = if (!isMine) buildReplyMessage(r, now) else null
+        // v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 중간 조각·대기열 잔여·상대 발화 중에는 답변힌트를 억제하고
+        //  실시간 한국어 번역만 이어가다, 발화가 완전히 끝난 뒤에만 마지막 1회 답변힌트를 표시한다.
+        val deferReply = !isMine && ReplyHintDeferPolicy.shouldDefer(
+            partIntermediate = pendingPartIntermediate,
+            queuePending = !utteranceQueue.isEmpty,
+            otherSpeaking = otherSpeakingNow()
+        )
+        val currentReplies = if (!isMine) buildReplyMessage(r, now) else null
+        val replyAction = if (isMine) ReplyHintDeferPolicy.Action.NONE else ReplyHintDeferPolicy.decide(
+            hasCurrentOptions = currentReplies != null,
+            defer = deferReply,
+            hasDeferred = deferredReplyMessage != null
+        )
+        val replies: ReplyMessage? = when (replyAction) {
+            ReplyHintDeferPolicy.Action.HOLD -> {
+                if (currentReplies != null) deferredReplyMessage = currentReplies
+                null
+            }
+            ReplyHintDeferPolicy.Action.SHOW_CURRENT -> {
+                deferredReplyMessage = null
+                currentReplies
+            }
+            ReplyHintDeferPolicy.Action.SHOW_DEFERRED -> {
+                val d = deferredReplyMessage
+                deferredReplyMessage = null
+                d
+            }
+            ReplyHintDeferPolicy.Action.NONE -> {
+                if (!deferReply) deferredReplyMessage = null
+                null
+            }
+        }
         // v1.4 #15: 내 말 뒤 되묻기 질문 2개 — 같은 Gemini 응답(follow_ups), 추가 호출 0
         followUps = if (isMine) buildFollowUps(r) else emptyList()
         val stateText = when {
             isMine -> "읽는 중 · 마이크 꺼짐 — 1탭으로 계속"
             replies != null -> "답장을 고르거나 발음해 보세요"
+            deferReply -> "계속 듣는 중… 말이 끝나면 정리해요"
             else -> "이제 내 차례예요"
         }
         val pages = buildPages(r, mainRaw, badge, stateText, urgent, now, hasReplies = replies != null)
@@ -1353,6 +1445,13 @@ object TranslatorRuntime {
             glassesLink?.broadcast(TranslatorCodec.encodeReply(replies))
             // v1.3: 답장 대기 중에는 마이크를 열어 발음 매칭·한국어 직접 답변을 받는다 (12초 무음 타임아웃)
             scheduleReplyTimeout(REPLY_WAIT_MS)
+        } else if (deferReply) {
+            // v1.7.3: 상대 발화가 아직 이어지는 중 — 답변힌트 없이 상대 듣기(LISTEN_OTHER)를 유지하며 실시간 한국어 번역만 계속
+            pendingReplies = null
+            clearPendingRepliesOnGlasses()
+            cancelDisplayDone()
+            cancelLockTimeout()
+            turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
         } else {
             pendingReplies = null
             clearPendingRepliesOnGlasses()
@@ -2764,7 +2863,8 @@ object TranslatorRuntime {
                 speaking = event == AdaptiveVadDetector.Event.SPEECH_START || glassesVad.speaking,
                 rms = rms, threshold = glassesVad.currentThreshold(), translating = turnMachine.state == TurnState.TRANSLATING
             ),
-            "안경"
+            "안경",
+            glassesVad.noiseFloor, glassesVad.maxNoiseFloor, glassesVad.thresholdCapped
         )
         if (glassesVad.speaking || event == AdaptiveVadDetector.Event.SPEECH_START) buf.write(pcm)
         when (event) {

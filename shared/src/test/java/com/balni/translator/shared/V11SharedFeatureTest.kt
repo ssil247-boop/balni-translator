@@ -331,20 +331,28 @@ class V11SharedFeatureTest {
 
     // ── 적응형 VAD ──────────────────────────────────────────────────
 
-    @Test fun `적응형 VAD - 시끄러운 이자카야 소음 650 에 오발화 없음 · 속삭임 320 인식`() {
+    @Test fun `v1_7_3 적응형 VAD - 조용한 배경 200 은 학습 · 일정 볼륨 650 스피커 음성은 감지 · 속삭임 320 인식`() {
         val noisy = AdaptiveVadDetector()
-        // 0.6초 보정 + 2초간 650 배경 소음
+        // 0.6초 보정 + 2초간 200 조용한 배경 소음 → 소음 바닥으로 학습되어 오발화 없음
         var started = false
         repeat(26) {
-            val e = noisy.onFrame(650.0, 100)
+            val e = noisy.onFrame(200.0, 100)
             if (e == AdaptiveVadDetector.Event.SPEECH_START) started = true
         }
-        assertFalse("시끄러운 배경 소음으로 발화가 시작되면 안 된다", started)
-        // 배경 소음보다 큰 목소리(1800)는 잡는다
+        assertFalse("조용한 배경 소음 200 으로 발화가 시작되면 안 된다", started)
+        // v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: 650 중간 볼륨 정지 음성(태블릿 영상)은 소음 바닥에 흡수하지 않고 감지한다
+        val tablet = AdaptiveVadDetector()
+        var tabletStart = false
+        repeat(26) { if (tablet.onFrame(650.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) tabletStart = true }
+        assertTrue("일정 볼륨 650 스피커 음성도 감지", tabletStart)
+        assertTrue("noiseFloor 상한 이내", tablet.noiseFloor <= tablet.maxNoiseFloor)
+        assertTrue("최종 문턱 상한 이내", tablet.currentThreshold() <= tablet.maxThresholdRms)
+
+        // 배경 소음보다 큰 목소리(1800)는 잡고, 40 무음으로 발화 종료
         var sawStart = false
         var sawEnd = false
         repeat(4) { if (noisy.onFrame(1800.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) sawStart = true }
-        repeat(8) { if (noisy.onFrame(650.0, 100) == AdaptiveVadDetector.Event.UTTERANCE_END) sawEnd = true }
+        repeat(8) { if (noisy.onFrame(40.0, 100) == AdaptiveVadDetector.Event.UTTERANCE_END) sawEnd = true }
         assertTrue(sawStart)
         assertTrue(sawEnd)
 

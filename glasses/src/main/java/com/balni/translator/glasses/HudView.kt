@@ -17,8 +17,9 @@ import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.hud.HudShade
 
 /**
- * 로키드 안경 HUD — **바탕 없음(투명)** 에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM) 글자·아이콘·테두리만.
- * (v1.7-HUD-BG-BLACK-CLEAR-01: 화면을 덮는 바탕 채움·저알파 녹색 박스를 모두 없앴다)
+ * 로키드 안경 HUD — **순수 검정(#000000) 바탕** 에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM) 글자·아이콘·테두리만.
+ * (v1.7.3-HUD-FORCE-PURE-BLACK-01: v1.7 에서 바꾼 투명 바탕을 원복 — 단색 녹색 MicroLED 안경에서 RGB #000000(LED OFF)이 사람 눈에
+ *  완전 투명하게 보이는 반면, Android Color.TRANSPARENT 는 OS/합성 레이어가 비쳐 옅은 녹색 잔광을 만들었다.)
  * 좌표는 [HudLayoutEngine] 이 계산한 값을 그대로 그린다(폰 미리보기와 동일한 배치).
  *
  *  · 상단/중앙: 상대 말 한국어 번역 또는 내가 읽을 현지어 한글 발음 (30px 3줄 / 긴급 24px 3줄)
@@ -153,9 +154,10 @@ class HudView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
+        // v1.7.3-HUD-FORCE-PURE-BLACK-01: 첫 줄에서 화면 전체를 불투명 순수 검정(#000000 · 0xFF000000)으로 채운다.
+        //  단색 녹색 MicroLED 에서 #000000 은 LED OFF = 사람 눈에 투명. Android Color.TRANSPARENT 는 합성 레이어가 비쳐 옅은 녹색 잔광이 난다.
+        canvas.drawColor(Color.BLACK)
         super.onDraw(canvas)
-        // v1.7-HUD-BG-BLACK-CLEAR-01: 화면 전체를 덮는 바탕(검정 채움·옅은 녹색 박스)을 그리지 않는다.
-        //  안경 단색 녹색 MicroLED 는 칠하지 않은 픽셀(검정)이 곧 투명(실제 세계가 보임) — 글자·아이콘·테두리만 그린다.
         val frame = buildFrame(width, height)
         val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
         val sy = if (frame.height > 0) height.toFloat() / frame.height else 1f
@@ -237,8 +239,8 @@ class HudView @JvmOverloads constructor(
     init {
         // v1.2 P0-04: clickable 뷰로 등록해 터치 DOWN 을 확실히 소비한다
         isClickable = true
-        // v1.7-HUD-BG-BLACK-CLEAR-01: 뷰 바탕도 투명(그리지 않음) — 채움 0
-        setBackgroundColor(Color.TRANSPARENT)
+        // v1.7.3-HUD-FORCE-PURE-BLACK-01: 뷰 바탕도 불투명 순수 검정(#000000) — 투명 바탕(합성 레이어 비침) 차단
+        setBackgroundColor(Color.BLACK)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean =

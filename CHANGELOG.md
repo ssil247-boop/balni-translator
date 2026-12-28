@@ -1,5 +1,13 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.7.3 (2026-12-29) — versionCode 11
+
+### 실기기 제보 3건(안경 옅은 녹색 잔광 · 연속 발화 답변힌트 · 태블릿 스피커 음성) 반영
+- **⬛ `HUD-FORCE-PURE-BLACK-01` (P0-1)**: v1.7 투명 바탕 원복 — `themes.xml` `windowBackground`/`colorBackground` 리터럴 `#000000` · `windowIsTranslucent=false` · `activity_hud.xml` 루트 `#000000` · `HudView.setBackgroundColor(Color.BLACK)` · `HudView.onDraw()` 첫 줄 `canvas.drawColor(Color.BLACK)` · `HudFrame.background = 0xFF000000`. R8 `isShrinkResources` APK에서도 레이아웃·테마 보존 확인, `EcoModePolicy` 밝기(0.5/1.0/0.02/0.2)는 무변경. `HudView.onDraw` 실제 렌더 PNG 추출(배경 0xFF000000 · 겹침 0).
+- **⏸ `CONTINUOUS-TRANSLATE-DEFER-REPLY-01` (P1-2)**: `ReplyHintDeferPolicy` — 중간 chunk(`finalPart=false`) · `UtteranceQueue` 잔여 · 상대 VAD 발화 중(`onMicSpeechActivity`/`glassesVad.speaking`)이면 Gemini 답변 후보를 억제하고 `LISTEN_OTHER` 유지(실시간 한국어 번역만 연속). 발화 완전 종료(침묵+대기열 0) 뒤에만 `REPLY_WAIT` 1회. 중간 후보는 보관 후 마지막 결과에 후보 없을 때 1회 사용. 3조각 연속 발화 회귀 테스트.
+- **🎙 `VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01` (P0-3)**: `AdaptiveVadDetector` `maxNoiseFloor 220` · `maxThresholdRms 380` · 정지 중간 볼륨(`rms > 220`) 상승 학습 차단 · 무음(`rms < noiseFloor×0.5`) 시 `silenceDecayRate 0.40` 빠른 하향 · `thresholdCapped`/`noiseFloorCapped`. `MicSourcePolicy` WIDE `자동` = MIC 우선, 약한 이득(4초 최대 RMS < 150)이면 MIC 폴백. `MicMeterPolicy.line` 에 `소음 n/220 · 문턱상한` 표시. 400~1,200 RMS 60초 스피커 음성 시뮬레이션 초반·중반·후반 `SPEECH_START` 회귀 테스트.
+- 검증: JVM 385건(debug)/770건(debug+release) 0 fail — 신규 `V173SharedFeatureTest`(9)·`V173GlassesTest`(4)·`V173PhoneAuditTest`(5). HUD 겹침 0. 서명 `e1044484…7a8462` 유지(versionCode 11 / versionName 1.7.3).
+
 ## v1.7.2 (2026-12-28) — versionCode 10
 
 ### P0 실기기 제보 4건(53~56) + 전 세계 점검 대기 목록 1~52 반영

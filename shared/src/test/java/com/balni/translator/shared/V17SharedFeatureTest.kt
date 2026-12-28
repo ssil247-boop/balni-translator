@@ -55,13 +55,13 @@ class V17SharedFeatureTest {
                 connected = true, batteryPercent = bat, replies = useReplies, ecoMode = eco, avatarBubble = bubble
             )
             assertClean(frame, "bubble=$bubble eco=$eco bat=$bat")
-            assertEquals("v1.7: HUD 바탕은 완전 투명(0x00000000)", 0, frame.background)
+            assertEquals("v1.7.3: HUD 바탕은 불투명 순수 검정(0xFF000000)", 0xFF000000.toInt(), frame.background)
             assertTrue("v1.7: 채움 박스 0 — 글자·아이콘·테두리만", frame.boxes.none { it.filled })
             assertTrue("v1.7: 박스는 모두 얇은 테두리(1px)", frame.boxes.all { it.strokeWidth <= 1f })
         }
-        // 대기 화면도 투명
+        // 대기 화면도 순수 검정
         val idle = HudLayoutEngine.build(subtitle = null, connected = false, batteryPercent = -1)
-        assertEquals(0, idle.background)
+        assertEquals(0xFF000000.toInt(), idle.background)
         assertClean(idle, "idle")
     }
 

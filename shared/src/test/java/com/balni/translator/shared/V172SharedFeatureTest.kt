@@ -52,7 +52,7 @@ import org.junit.Test
 class V172SharedFeatureTest {
 
     // ── 53 VAD-CONTINUOUS-SPEECH-P0-01 ──────────────────────────────────
-    @Test fun `v1_7_2 P0 VAD - 영상 먼저 재생 뒤 번역 시작(연속 음성 주입) 즉시 SPEECH_START · 소음 650 오발화 없음`() {
+    @Test fun `v1_7_2 P0 VAD - 영상 먼저 재생 뒤 번역 시작(연속 음성 주입) 즉시 SPEECH_START · 조용한 배경 소음 오발화 없음`() {
         // 영상/말이 먼저 나오는 상태에서 시작 — 첫 프레임부터 연속 음성(에너지가 출렁인다)
         val speech = AdaptiveVadDetector()
         val frames = listOf(700.0, 1500.0, 600.0, 1800.0, 800.0, 1200.0)
@@ -65,19 +65,30 @@ class V172SharedFeatureTest {
         assertTrue("noiseFloor 상한 이내", speech.noiseFloor <= speech.maxNoiseFloor)
         assertTrue("문턱이 말소리 위로 치솟지 않음", speech.currentThreshold() <= 600.0)
 
-        // 일정한 배경 소음 650 은 소음 바닥으로 학습되어 오발화하지 않는다
-        val noisy = AdaptiveVadDetector()
+        // v1.7.2 + v1.7.3: 조용한 배경 소음(200)은 소음 바닥으로 학습되어 오발화하지 않는다
+        //  (v1.7.3 정책 변경 — 650 같은 중간 볼륨 정지 음성은 이제 소음으로 흡수하지 않고 감지한다)
+        val quietBg = AdaptiveVadDetector()
         var falseStart = false
-        repeat(26) { if (noisy.onFrame(650.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) falseStart = true }
-        assertFalse("650 배경 소음 오발화 없음", falseStart)
+        repeat(26) { if (quietBg.onFrame(200.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) falseStart = true }
+        assertFalse("200 조용한 배경 소음 오발화 없음", falseStart)
         // 그 위의 큰 목소리(1800)는 잡는다
         var sawStart = false
-        repeat(4) { if (noisy.onFrame(1800.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) sawStart = true }
+        repeat(4) { if (quietBg.onFrame(1800.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) sawStart = true }
         assertTrue(sawStart)
         // noiseFloor 상한
         val loud = AdaptiveVadDetector()
         repeat(40) { loud.onFrame(5000.0, 100) }
         assertTrue("noiseFloor 상한 적용", loud.noiseFloor <= loud.maxNoiseFloor)
+        // v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: 650 은 이제 '중간 볼륨 음성 대역' — 정지 상태여도 소음으로 흡수하지 않고 감지한다(태블릿 영상 음성)
+        val tablet = AdaptiveVadDetector()
+        var tabletStart = false
+        var tabletLeaked = false
+        repeat(26) {
+            if (tablet.onFrame(650.0, 100) == AdaptiveVadDetector.Event.SPEECH_START) tabletStart = true
+            if (tablet.noiseFloor > tablet.maxNoiseFloor) tabletLeaked = true
+        }
+        assertTrue("일정 볼륨 650 스피커 음성은 감지된다(v1.7.3)", tabletStart)
+        assertFalse("noiseFloor 가 중간 볼륨을 흡수하지 않는다", tabletLeaked)
     }
 
     // ── 54 MIC-LEVEL-METER-AND-SOURCE-P0-01 ─────────────────────────────

@@ -123,8 +123,8 @@ data class HudFrame(
     val texts: List<HudText>,
     val rules: List<HudRule> = emptyList(),
     val boxes: List<HudBox> = emptyList(),
-    /** v1.7-HUD-BG-BLACK-CLEAR-01: 배경 없음(완전 투명 0x00000000) — 안경 단색 녹색 화면의 검정 = 투명 */
-    val background: Int = 0x00000000,
+    /** v1.7.3-HUD-FORCE-PURE-BLACK-01: 바탕은 불투명 순수 검정(#000000 · 0xFF000000) — v1.7 투명 바탕 원복 */
+    val background: Int = 0xFF000000.toInt(),
     /** v1.5-AVATAR-BUBBLE-01 */
     val avatars: List<HudAvatar> = emptyList(),
     val bubbles: List<HudBubble> = emptyList(),

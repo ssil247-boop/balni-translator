@@ -25,9 +25,15 @@ class V17GlassesTest {
     private fun glassesSrc(name: String): String =
         projectFile("glasses", "src/main/java/com/balni/translator/glasses/$name").readText()
 
-    @Test fun `v1_7 HudView - 화면 전체 바탕 채움 제거 · 뷰 바탕 투명 · 채움 박스 없음`() {
+    @Test fun `v1_7_3 HudView - 순수 검정(#000000) 바탕 강제 원복 · 뷰 바탕 검정 · 채움 박스 없음`() {
+        // v1.7.3-HUD-FORCE-PURE-BLACK-01: v1.7 투명 바탕을 원복 — 단색 녹색 MicroLED 는 #000000(LED OFF)이 사람 눈에 투명
         val src = glassesSrc("HudView.kt")
-        assertTrue("뷰 바탕 투명", src.contains("setBackgroundColor(Color.TRANSPARENT)"))
+        assertTrue("뷰 바탕 불투명 검정", src.contains("setBackgroundColor(Color.BLACK)"))
+        assertTrue("투명 뷰 바탕 제거", !src.contains("setBackgroundColor(Color.TRANSPARENT)"))
+        val drawIdx = src.indexOf("canvas.drawColor(Color.BLACK)")
+        val buildIdx = src.indexOf("val frame = buildFrame(width, height)", drawIdx)
+        assertTrue("onDraw 안에서 순수 검정 클리어", drawIdx > 0)
+        assertTrue("drawColor 가 프레임 계산보다 먼저(첫 그리기 문장)", buildIdx > drawIdx)
         assertTrue("전체 화면 바탕 사각형을 그리지 않는다", !src.contains("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)"))
         assertTrue("bgPaint 제거", !src.contains("private val bgPaint"))
 
@@ -45,18 +51,21 @@ class V17GlassesTest {
             replyPicked = state.replyPicked(), nightMode = state.nightModeForHud(), ecoMode = state.ecoModeForHud(),
             avatarBubble = state.avatarBubbleForHud(), countdownSec = state.countdownForHud()
         )
-        assertEquals("v1.7: HUD 바탕 완전 투명", 0, frame.background)
+        assertEquals("v1.7.3: HUD 바탕 불투명 순수 검정(0xFF000000)", 0xFF000000.toInt(), frame.background)
         assertTrue("v1.7: 채움 박스 0", frame.boxes.none { it.filled })
         assertTrue("겹침 0: ${HudOverlapChecker.check(frame)}", HudOverlapChecker.check(frame).isEmpty())
     }
 
-    @Test fun `v1_7 테마·레이아웃 - 창 바탕 #000000(안경 투명) · AppCompat 회색 바탕 제거 · 레이아웃 투명`() {
+    @Test fun `v1_7_3 테마·레이아웃 - 리터럴 #000000 바탕 · windowIsTranslucent false · 레이아웃 #000000`() {
         val theme = projectFile("glasses", "src/main/res/values/themes.xml").readText()
         assertTrue(theme.contains("android:colorBackground"))
         assertTrue(theme.contains("android:windowContentOverlay"))
-        assertTrue(theme.contains("@android:color/black"))
+        assertTrue("windowBackground 리터럴 #000000", theme.contains("<item name=\"android:windowBackground\">#000000</item>"))
+        assertTrue("colorBackground 리터럴 #000000", theme.contains("<item name=\"android:colorBackground\">#000000</item>"))
+        assertTrue("반투명 창 아님", theme.contains("<item name=\"android:windowIsTranslucent\">false</item>"))
         val layout = projectFile("glasses", "src/main/res/layout/activity_hud.xml").readText()
-        assertTrue(layout.contains("@android:color/transparent"))
+        assertTrue("레이아웃 루트 #000000", layout.contains("android:background=\"#000000\""))
+        assertTrue("레이아웃 투명 제거", !layout.contains("@android:color/transparent"))
     }
 
     @Test fun `v1_7 답장 대기 페이지 넘김 - 같은 턴 page 2 자막은 답장 제안 3개를 유지한다`() {

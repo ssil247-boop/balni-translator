@@ -24,10 +24,10 @@ class V172PhoneAuditTest {
     @Test fun `v1_7_2 완결성 - 버전 1_7_2 code 10 · 폰·안경 동일 · R8 축소 · 같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 10"))
-        assertTrue(p.contains("versionName = \"1.7.2\""))
-        assertTrue(g.contains("versionCode = 10"))
-        assertTrue(g.contains("versionName = \"1.7.2\""))
+        assertTrue(p.contains("versionCode = 11"))
+        assertTrue(p.contains("versionName = \"1.7.3\""))
+        assertTrue(g.contains("versionCode = 11"))
+        assertTrue(g.contains("versionName = \"1.7.3\""))
         // v1.7.2-RELEASE-R8-SHRINK-OPT-01
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
@@ -66,18 +66,20 @@ class V172PhoneAuditTest {
 
     @Test fun `v1_7_2 P0 - 마이크 소스 자동 폴백 · 실시간 음량 막대·문턱·수집 상태 · 비차단 정지`() {
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP)"))
-        assertTrue(svc.contains("MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP)"))
-        assertTrue(svc.contains("rt.updateMicMeter(rms, th, state, MicSourcePolicy.sourceLabel(activeMicSource))"))
+        // v1.7.3: WIDE 모드 MIC 우선·약한 이득 폴백 인자(wide) 추가로 호출부가 확장됨
+        assertTrue(svc.contains("MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP, wide = wideRange)"))
+        assertTrue(svc.contains("MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP, wide = wideRange)"))
+        assertTrue(svc.contains("rt.updateMicMeter(\n                rms, th, state, MicSourcePolicy.sourceLabel(activeMicSource),\n                vad.noiseFloor, vad.maxNoiseFloor, vad.thresholdCapped\n            )"))
         assertTrue(svc.contains("MicMeterPolicy.captureState("))
         // v1.7.2-SUSPEND-MIC-NONBLOCK-01: join(500) 제거 · 세대 토큰
         assertFalse(svc.contains("?.join("))
         assertTrue(svc.contains("micGeneration.incrementAndGet()"))
         assertTrue(svc.contains("gen == micGeneration.get()"))
         val rt = phoneSrc("TranslatorRuntime.kt")
-        assertTrue(rt.contains("fun updateMicMeter(rms: Double, threshold: Double, state: String, source: String)"))
+        assertTrue(rt.contains("internal fun updateMicMeter("))
+        assertTrue(rt.contains("micNoiseFloor") && rt.contains("micThresholdCapped"))
         assertTrue(rt.contains("fun micMeterLine(): String"))
-        assertTrue(rt.contains("MicMeterPolicy.line(micRms"))
+        assertTrue(rt.contains("MicMeterPolicy.line(\n            micRms,"))
         assertTrue(rt.contains("MicMeterPolicy.captureState("))
         val main = phoneSrc("MainActivity.kt")
         assertTrue(main.contains("tvMicMeter"))

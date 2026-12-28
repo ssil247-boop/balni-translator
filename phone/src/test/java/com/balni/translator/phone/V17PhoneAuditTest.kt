@@ -19,11 +19,11 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 완결성 - 버전 1_7 code 8 · 폰·안경 동일 · 서명 release`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 10"))
-        assertTrue(pg.contains("versionName = \"1.7.2\""))
+        assertTrue(pg.contains("versionCode = 11"))
+        assertTrue(pg.contains("versionName = \"1.7.3\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 10"))
-        assertTrue(gg.contains("versionName = \"1.7.2\""))
+        assertTrue(gg.contains("versionCode = 11"))
+        assertTrue(gg.contains("versionName = \"1.7.3\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -64,9 +64,9 @@ class V17PhoneAuditTest {
     @Test fun `v1_7 빠른 발화 ③ - 번역 중 다음 발화 큐잉 · 끝나면 이어서 번역`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("private val utteranceQueue = UtteranceQueue<QueuedUtterance>(2)"))
-        assertTrue(rt.contains("utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex))"))
+        assertTrue(rt.contains("utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex, finalPart))"))
         assertTrue(rt.contains("drainUtteranceQueue()"))
-        assertTrue(rt.contains("private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int)"))
+        assertTrue(rt.contains("private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int, finalPart: Boolean = true)"))
         assertTrue(rt.contains("utteranceQueue.clear()"))
     }
 

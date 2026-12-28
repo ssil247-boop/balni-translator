@@ -36,25 +36,42 @@ object MicSourcePolicy {
     const val SRC_VOICE_RECOGNITION = 6
     const val LOW_GAIN_WINDOW_MS = 2_500
     const val LOW_GAIN_RMS = 8.0
+    /** v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: 약한 이득 판정 — 4초 동안 최대 RMS 가 150 아래면 기기 자체 NS/AGC 가 원거리 스피커 소리를 깎는다고 보고 MIC 로 전환 */
+    const val WEAK_GAIN_WINDOW_MS = 4_000
+    const val WEAK_GAIN_RMS = 150.0
 
-    fun sourcesFor(mode: MicSourceMode, hfp: Boolean = false): List<Int> = if (hfp) {
+    /**
+     * v1.7.3: `WIDE`(주변 전체) 모드에서는 원거리·외부 스피커 음성에 유리한 **일반 마이크(MIC)를 먼저** 연다.
+     * (자동 폴백 순서도 WIDE 에서는 MIC → 음성인식, 1:1 에서는 음성인식 → MIC)
+     */
+    fun sourcesFor(mode: MicSourceMode, hfp: Boolean = false, wide: Boolean = false): List<Int> = if (hfp) {
         // HFP 는 VOICE_COMMUNICATION(7) 단독 — 기존 동작 유지
         listOf(7)
     } else when (mode) {
         MicSourceMode.MIC -> listOf(SRC_MIC)
         MicSourceMode.VOICE_RECOGNITION -> listOf(SRC_VOICE_RECOGNITION)
-        MicSourceMode.AUTO -> listOf(SRC_VOICE_RECOGNITION, SRC_MIC)
+        MicSourceMode.AUTO -> if (wide) listOf(SRC_MIC, SRC_VOICE_RECOGNITION) else listOf(SRC_VOICE_RECOGNITION, SRC_MIC)
     }
 
-    /** 자동 폴백: 2.5초 창 동안 입력이 거의 0(저이득)이면 다음 소스(MIC)로 바꾼다 */
+    /**
+     * 자동 폴백: ① 2.5초 창 동안 입력이 거의 0(저이득)이면 다음 소스로 바꾼다.
+     * v1.7.3: ② 4초 동안 최대 RMS 가 [WEAK_GAIN_RMS] 아래(약한 이득)여도 바꾼다 — 음성인식 소스의 AGC/NS 가 원거리 스피커를 깎는 경우.
+     */
     fun shouldFallbackToMic(
         mode: MicSourceMode,
         currentSource: Int,
         elapsedMs: Int,
         maxRmsSoFar: Double,
-        hfp: Boolean = false
-    ): Boolean = !hfp && mode == MicSourceMode.AUTO && currentSource == SRC_VOICE_RECOGNITION &&
-        elapsedMs >= LOW_GAIN_WINDOW_MS && maxRmsSoFar < LOW_GAIN_RMS
+        hfp: Boolean = false,
+        wide: Boolean = false
+    ): Boolean {
+        if (hfp || mode != MicSourceMode.AUTO) return false
+        val hasNext = if (wide) currentSource == SRC_MIC else currentSource == SRC_VOICE_RECOGNITION
+        if (!hasNext) return false
+        if (elapsedMs < LOW_GAIN_WINDOW_MS) return false
+        if (maxRmsSoFar < LOW_GAIN_RMS) return true
+        return elapsedMs >= WEAK_GAIN_WINDOW_MS && maxRmsSoFar < WEAK_GAIN_RMS
+    }
 
     fun sourceLabel(source: Int): String = when (source) {
         SRC_MIC -> "MIC"
@@ -68,10 +85,12 @@ object MicSourcePolicy {
  */
 object MicMeterPolicy {
     const val SEGMENTS = 10
-    const val NOISE_CEILING = 900.0
+    /** v1.7.3: AdaptiveVadDetector 기본 상한과 동기화 — 소음 바닥 220 · 최종 문턱 380 RMS */
+    const val NOISE_CEILING = 220.0
+    const val THRESHOLD_CEILING = 380.0
 
     fun thresholdFor(noiseFloor: Double, base: Double, multiplier: Double): Double =
-        maxOf(base, minOf(noiseFloor, NOISE_CEILING) * multiplier)
+        maxOf(base, minOf(minOf(noiseFloor, NOISE_CEILING) * multiplier, THRESHOLD_CEILING))
 
     fun bar(rms: Double, threshold: Double): String {
         val top = maxOf(threshold * 1.5, 400.0)
@@ -83,10 +102,30 @@ object MicMeterPolicy {
 
     fun isOver(rms: Double, threshold: Double): Boolean = rms >= threshold && threshold > 0.0
 
-    /** `🎚 입력 ▮▮▮▯▯▯▯▯▯▯ 420 / 문턱 250 · 소리 감지됨` */
-    fun line(rms: Double, threshold: Double, state: String, sourceLabel: String = "음성인식"): String =
-        "🎚 입력 ${bar(rms, threshold)} ${rms.toInt()} / 문턱 ${threshold.toInt()} · $state · $sourceLabel"
+    /** v1.7.3: 음량 막대 옆 디버깅용 소음 바닥/상한 도달 표시 — `소음 172/220 · 문턱상한` */
+    fun noiseStatus(noiseFloor: Double, maxNoiseFloor: Double = NOISE_CEILING, thresholdCapped: Boolean = false): String {
+        val nf = noiseFloor.toInt().coerceAtLeast(0)
+        val cap = maxNoiseFloor.toInt()
+        return when {
+            thresholdCapped -> "소음 ${nf}/${cap} · 문턱상한"
+            noiseFloor >= maxNoiseFloor - 0.5 -> "소음 ${nf}/${cap} · 바닥상한"
+            else -> "소음 ${nf}/${cap}"
+        }
+    }
 
+    /** `🎚 입력 ▮▮▮▯▯▯▯▯▯▯ 420 / 문턱 250 · 소음 120/220 · 소리 감지됨 · 음성인식` */
+    fun line(
+        rms: Double,
+        threshold: Double,
+        state: String,
+        sourceLabel: String = "음성인식",
+        noiseFloor: Double? = null,
+        maxNoiseFloor: Double = NOISE_CEILING,
+        thresholdCapped: Boolean = false
+    ): String {
+        val noise = if (noiseFloor != null) " · ${noiseStatus(noiseFloor, maxNoiseFloor, thresholdCapped)}" else ""
+        return "🎚 입력 ${bar(rms, threshold)} ${rms.toInt()} / 문턱 ${threshold.toInt()}$noise · $state · $sourceLabel"
+    }
     /** 듣는 중 / 소리 감지됨 / 일시정지 — 폰·안경 경로 공통 */
     fun captureState(
         sessionActive: Boolean,

@@ -11,8 +11,8 @@ android {
         applicationId = "com.balni.translator.phone"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.7.2"
+        versionCode = 11
+        versionName = "1.7.3"
 
         // ML Kit 번역 네이티브 라이브러리가 ABI 4종을 모두 담아 APK 가 커진다 — 폰(arm64-v8a)만 담는다
         ndk {

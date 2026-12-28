@@ -454,8 +454,10 @@ class TranslatorService : Service() {
         }
         val rt = TranslatorRuntime
         // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 기기별 저이득 VOICE_RECOGNITION 대신 MIC 선택/자동 폴백
+        // v1.7.3-VAD-NOISEFLOOR-SPIKE-TABLET-FIX-01: `주변 전체`(WIDE) 모드는 원거리·외부 스피커에 유리한 MIC 우선
         val sourceMode = rt.prefs.micSourceMode
-        val sources = MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP)
+        val wideRange = ListenRangePolicy.normalize(rt.prefs.listeningRange) == ListenRangePolicy.WIDE
+        val sources = MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP, wide = wideRange)
         val minBuf = AudioRecord.getMinBufferSize(PcmAudio.DEFAULT_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var idx = 0
         while (recording.get() && gen == micGeneration.get() && idx < sources.size) {
@@ -494,7 +496,7 @@ class TranslatorService : Service() {
                 recording.set(false)
                 return
             }
-            val switchToNext = runMicCapture(rec, path, source, sourceMode, gen)
+            val switchToNext = runMicCapture(rec, path, source, sourceMode, gen, wideRange)
             try { rec.stop() } catch (_: Exception) {}
             if (audioRecord === rec) audioRecord = null
             try { rec.release() } catch (_: Exception) {}
@@ -506,7 +508,7 @@ class TranslatorService : Service() {
 
     /** 마이크 캡처 본체 — true 를 돌려주면 자동 폴백(다음 소스 MIC)으로 다시 연다 */
     @SuppressLint("MissingPermission")
-    private fun runMicCapture(rec: AudioRecord, path: MicPath, source: Int, sourceMode: MicSourceMode, gen: Int): Boolean {
+    private fun runMicCapture(rec: AudioRecord, path: MicPath, source: Int, sourceMode: MicSourceMode, gen: Int, wideRange: Boolean = false): Boolean {
         val rt = TranslatorRuntime
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이 (v1.7.2: 독일어·일본어는 종료 무음 1.1초)
@@ -567,6 +569,7 @@ class TranslatorService : Service() {
             utterancePart = 0
             continuingUtterance = false
             captureArmedWhileTranslating = false
+            rt.onMicSpeechActivity(false)
         }
 
         fun reportMeter(rms: Double, speaking: Boolean, nowMs: Long) {
@@ -590,13 +593,18 @@ class TranslatorService : Service() {
                 threshold = th,
                 translating = rt.turnMachine.state == TurnState.TRANSLATING
             )
-            rt.updateMicMeter(rms, th, state, MicSourcePolicy.sourceLabel(activeMicSource))
+            rt.updateMicMeter(
+                rms, th, state, MicSourcePolicy.sourceLabel(activeMicSource),
+                vad.noiseFloor, vad.maxNoiseFloor, vad.thresholdCapped
+            )
         }
 
         fun processFrame(n: Int) {
             val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
             val rms = PcmAudio.rms(buf, 0, n)
             val ev = vad.onFrame(rms, frameMs)
+            // v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 상대 발화가 계속되는 중인지 런타임에 보고(중간엔 답변힌트 억제)
+            rt.onMicSpeechActivity(vad.speaking)
             val nowMs = System.currentTimeMillis()
             reportMeter(rms, ev == AdaptiveVadDetector.Event.SPEECH_START, nowMs)
             when (ev) {
@@ -700,9 +708,10 @@ class TranslatorService : Service() {
                 elapsedMs += (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
                 val rmsNow = PcmAudio.rms(buf, 0, n)
                 if (rmsNow > maxRmsSoFar) maxRmsSoFar = rmsNow
-                if (MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP)) {
-                    Log.i(TAG, "폰 마이크 저이득 감지 — MIC 소스로 자동 전환")
+                if (MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP, wide = wideRange)) {
+                    Log.i(TAG, "폰 마이크 저이득/약한 이득 감지 — 다음 소스로 자동 전환")
                     if (out != null || vad.speaking) resetCapture()
+                    rt.onMicSpeechActivity(false)
                     return true
                 }
                 processFrame(n)
@@ -711,6 +720,7 @@ class TranslatorService : Service() {
         } catch (e: Exception) {
             if (recording.get()) Log.w(TAG, "마이크 루프 오류: ${e.message}")
         }
+        rt.onMicSpeechActivity(false)
         return false
     }
 
