@@ -36,10 +36,11 @@ object ListenRangePolicy {
     }
 
     fun vadParams(key: String?, lang: String? = null): VadParams {
+        // v1.7.4-SOFT-VOICE-GAIN-THRESHOLD-01: 문턱 하한 max(70~90, 소음 바닥 × 1.9) · minSpeech 150ms("Yes" 같은 짧은 대답)
         val base = if (normalize(key) == WIDE) {
-            VadParams(baseThresholdRms = 180.0, noiseMultiplier = 1.8, endSilenceMs = 1_100, minSpeechMs = 200, maxUtteranceMs = 30_000)
+            VadParams(baseThresholdRms = 70.0, noiseMultiplier = 1.9, endSilenceMs = 1_100, minSpeechMs = 150, maxUtteranceMs = 30_000)
         } else {
-            VadParams(baseThresholdRms = 250.0, noiseMultiplier = 2.2, endSilenceMs = 700, minSpeechMs = 200, maxUtteranceMs = 25_000)
+            VadParams(baseThresholdRms = 90.0, noiseMultiplier = 1.9, endSilenceMs = 700, minSpeechMs = 150, maxUtteranceMs = 25_000)
         }
         // v1.7.2-GERMAN-LONG-SPLIT-FIX-01: 독일어·일본어는 문장이 길고 복합어가 많아 종료 무음 1.1초로 늘린다
         return if (isLongClauseLang(lang)) base.copy(endSilenceMs = maxOf(base.endSilenceMs, LONG_CLAUSE_SILENCE_MS)) else base

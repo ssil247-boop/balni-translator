@@ -108,6 +108,10 @@ class GlassesLink(
     /** 접속할 때마다 다시 보낼 현재 세션 상태(상태 + 마지막 자막) */
     @Volatile var replayJson: String? = null
 
+    /** v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 마지막으로 보낸 자막 원문 — 전송 실패·재연결 뒤 그대로 재전송한다 */
+    @Volatile var lastSubtitleJson: String? = null
+        private set
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (running) return
@@ -225,6 +229,7 @@ class GlassesLink(
     fun broadcast(json: String): Int {
         val list = snapshot()
         val kind = kindOf(json)
+        if (kind == SppOutboundQueue.Kind.SUBTITLE) lastSubtitleJson = json
         val item = SppOutboundQueue.Item(json, kind)
         var sent = 0
         for (s in list) {
@@ -242,6 +247,12 @@ class GlassesLink(
     /** 지금 상태를 보내고 다음 접속 때 다시 보낼 수 있게 기억한다 */
     fun broadcastAndRemember(json: String): Int {
         replayJson = json
+        return broadcast(json)
+    }
+
+    /** v1.7.4: 마지막 자막을 다시 보낸다 — 연결 재복구·전송 실패 뒤 안경이 `통역 대기 중` 에 머물지 않게 */
+    fun resendLastSubtitle(): Int {
+        val json = lastSubtitleJson ?: return 0
         return broadcast(json)
     }
 

@@ -91,7 +91,7 @@ class V17GlassesTest {
 
     @Test fun `v1_7 HudActivity - 새 자막이 와도 page 2 는 withReply(null) 로 지우지 않는다`() {
         val src = glassesSrc("HudActivity.kt")
-        assertTrue(src.contains("hudView.state = hudView.state.withSubtitle(message)"))
+        assertTrue(src.contains("hudView.state = hudView.state.withSubtitle(message, SystemClock.elapsedRealtime())"))
         assertTrue("withReply(null) 로 페이지 넘김 답장을 지우지 않는다", !src.contains("withSubtitle(message).withReply(null)"))
     }
 }

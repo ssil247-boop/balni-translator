@@ -76,6 +76,12 @@ import com.balni.translator.shared.v172.GlassesSeqTracker
 import com.balni.translator.shared.v172.MicMeterPolicy
 import com.balni.translator.shared.v172.TurnBootstrap
 import com.balni.translator.shared.v173.ReplyHintDeferPolicy
+import com.balni.translator.shared.v174.ChunkerTailPolicy
+import com.balni.translator.shared.v174.NoisyEnvPolicy
+import com.balni.translator.shared.v174.PrerollBuffer
+import com.balni.translator.shared.v174.ServiceTokenPolicy
+import com.balni.translator.shared.v174.SoftGainPolicy
+import com.balni.translator.shared.v174.TtsTimerPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -287,6 +293,11 @@ object TranslatorRuntime {
     fun effectiveOfflineLang(): String = activeTargetLang()
     /** v1.7.1-FGS-LIFECYCLE-FIX-01: 같은 세션에서 마이크 경로를 바꾸려 서비스를 재시작하는 중 — onDestroy 동기화를 건너뛴다 */
     @Volatile private var serviceRestartExpected = false
+    /** v1.7.4-RESTART-RACE-MIC-FIX-01: 지금 살아 있는 최신 TranslatorService 토큰 — 늦게 온 구 서비스 onDestroy 는 이 값과 다르면 무시 */
+    @Volatile private var activeServiceToken: Long = 0L
+    internal fun onServiceCreated(serviceToken: Long) {
+        activeServiceToken = serviceToken
+    }
     internal fun beginServiceRestart() {
         serviceRestartExpected = true
         main.postDelayed({ serviceRestartExpected = false }, 1_500L)
@@ -392,11 +403,17 @@ object TranslatorRuntime {
     private var displayDoneKeepOther: Boolean = false
     private var lastMicRequestSentAt: Long = 0L
 
-    // 안경 직접 녹음 버퍼(VAD)
-    private val glassesVad = AdaptiveVadDetector()
+    // 안경 직접 녹음 버퍼(VAD) — v1.7.4: SNR 2프레임 게이트 · minSpeech 150ms
+    private val glassesVad = AdaptiveVadDetector(minSpeechMs = 150, snrGateFrames = NoisyEnvPolicy.SNR_GATE_FRAMES)
     // v1.7 ②: 안경 직접 녹음에도 같은 호흡 틈 중간 분할 적용
     private val glassesChunker = com.balni.translator.shared.audio.UtteranceChunker()
     private var glassesBuffer: ByteArrayOutputStream? = null
+    // v1.7.4: 안경 직접 녹음에도 소프트 게인·실제 300ms 프리롤·꼬리 침묵/평탄 소음 차단 적용
+    private val glassesPreroll = PrerollBuffer(300)
+    private var glassesRawNoise: Double = SoftGainPolicy.INITIAL_RAW_NOISE
+    private var glassesVoicedMs: Int = 0
+    private val glassesSegmentRms = ArrayList<Double>()
+    private var glassesFlatNoise: Boolean = false
     private var glassesTurn: String = "other"
     private var glassesSeqActive: Boolean = false
     private var expectedGlassesSeq: Int = 0
@@ -447,8 +464,15 @@ object TranslatorRuntime {
     private fun scheduleDisplayDone(delayMs: Long) {
         cancelDisplayDone()
         val gen = displayDoneGen
-        val task = Runnable {
+        lateinit var task: Runnable
+        task = Runnable {
             if (gen != displayDoneGen) return@Runnable
+            // v1.7.4-TTS-LOCKED-TIMER-STUCK-01: TTS(LOCKED) 중 만료되면 소모하지 말고 재예약 — 끝나면 이어서 발동
+            when (TtsTimerPolicy.onDisplayDone(turnMachine.state)) {
+                TtsTimerPolicy.Action.RESCHEDULE -> { main.postDelayed(task, TtsTimerPolicy.LOCKED_RETRY_MS); return@Runnable }
+                TtsTimerPolicy.Action.DROP -> return@Runnable
+                TtsTimerPolicy.Action.FIRE -> {}
+            }
             if (turnMachine.state == TurnState.SHOW_OTHER || turnMachine.state == TurnState.REPLY_WAIT) {
                 clearPendingRepliesOnGlasses()
                 // v1.7.2-AMBIENT-KEEP-LISTEN-OTHER-P0-01: `주변 전체`(WIDE) 모드는 표시가 끝나도 내 차례로 넘기지 않고 상대 듣기 유지
@@ -612,9 +636,20 @@ object TranslatorRuntime {
         val gen = replyTimeoutGen
         val now = System.currentTimeMillis()
         replyDeadlineMs = now + delayMs
-        val task = Runnable {
+        lateinit var task: Runnable
+        task = Runnable {
             if (gen != replyTimeoutGen) return@Runnable
             if (!sessionActive) return@Runnable
+            // v1.7.4-TTS-LOCKED-TIMER-STUCK-01: TTS(LOCKED) 중 만료되면 소모하지 말고 재예약(남은 초도 함께 연장)
+            when (TtsTimerPolicy.onReplyTimeout(turnMachine.state, pendingReplies != null)) {
+                TtsTimerPolicy.Action.RESCHEDULE -> {
+                    replyDeadlineMs += TtsTimerPolicy.LOCKED_RETRY_MS
+                    main.postDelayed(task, TtsTimerPolicy.LOCKED_RETRY_MS)
+                    return@Runnable
+                }
+                TtsTimerPolicy.Action.DROP -> return@Runnable
+                TtsTimerPolicy.Action.FIRE -> {}
+            }
             if (turnMachine.state == TurnState.REPLY_WAIT && pendingReplies != null) {
                 clearPendingRepliesOnGlasses()
                 // v1.7.2-AMBIENT-KEEP-LISTEN-OTHER-P0-01: WIDE 모드는 10초 답장 대기가 지나도 상대 듣기 유지
@@ -743,6 +778,8 @@ object TranslatorRuntime {
                     main.post {
                         updateGlassesMicRequest()
                         sendStatus()
+                        // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 재연결 직후 마지막 자막을 다시 보낸다(대기 화면 고착 방지)
+                        if (linkConnected() && sessionActive) glassesLink?.resendLastSubtitle()
                         notifyListeners()
                     }
                 },
@@ -810,6 +847,7 @@ object TranslatorRuntime {
         glassesSeqActive = false
         expectedGlassesSeq = 0
         glassesSeq.reset()
+        glassesRawNoise = SoftGainPolicy.INITIAL_RAW_NOISE
         micRms = 0.0
         micThreshold = 0.0
         micCaptureState = "대기"
@@ -857,6 +895,8 @@ object TranslatorRuntime {
     fun stopSession() {
         // v1.7.1-SESSION-GEN-GUARD-01: 세대를 올려 — 세션 종료 뒤 도착하는 응답(HTTP 포함)을 모두 버린다
         sessionGeneration.bump()
+        // v1.7.4-RESTART-RACE-MIC-FIX-01: 이전 서비스 토큰을 무효화 — 정지 직후 재시작 사이에 늦게 온 옛 onDestroy 가 새 세션을 끝내지 않게
+        activeServiceToken = 0L
         sessionActive = false
         pendingRequest = false
         utteranceQueue.clear()
@@ -885,6 +925,7 @@ object TranslatorRuntime {
         glassesVad.reset()
         glassesSeqActive = false
         glassesSeq.reset()
+        glassesPreroll.clear(); glassesVoicedMs = 0; glassesSegmentRms.clear(); glassesFlatNoise = false
         // v1.4 #17: 준비 메모는 세션 종료 시 초기화(명시적으로 저장한 것만 기기에 남는다)
         prepNote = ""
         rescueVisible = false
@@ -1027,16 +1068,29 @@ object TranslatorRuntime {
      *  정상 stopSession 뒤에는 이미 sessionActive=false 라 아무 일도 하지 않는다.
      */
     internal fun onServiceStopped() {
+        onServiceStopped(0L)
+    }
+
+    /**
+     * v1.7.4-RESTART-RACE-MIC-FIX-01: 서비스 토큰이 최신([activeServiceToken])과 일치할 때만 세션을 종료한다.
+     *  `정지 → 100ms 내 재시작` 때 이전 서비스 인스턴스의 늦은 onDestroy 가 새 세션을 꺼 버리던 레이스를 막는다.
+     *  토큰 0 은 검사 생략(레거시·테스트용).
+     */
+    internal fun onServiceStopped(serviceToken: Long): Boolean {
+        if (serviceToken != 0L && ServiceTokenPolicy.isStale(serviceToken, activeServiceToken)) {
+            Log.i(TAG, "늦게 온 서비스 종료 통지 무시(token=$serviceToken, active=$activeServiceToken)")
+            return false
+        }
         if (!sessionActive && !pendingRequest) {
             glassesMicRequested = false
             serviceRestartExpected = false
-            return
+            return true
         }
         if (serviceRestartExpected) {
             // 마이크 경로 변경용 재시작 — 세션은 유지하고 서비스만 다시 촐는다
             serviceRestartExpected = false
             glassesMicRequested = false
-            return
+            return true
         }
         sessionGeneration.bump()
         sessionActive = false
@@ -1057,6 +1111,7 @@ object TranslatorRuntime {
         updateGlassesMicRequest()
         sendStatus()
         notifyListeners()
+        return true
     }
 
     /** 폰 버튼 — 나 말하기. v1.3: 답장 표시 중이면 답장을 지우지 않고 `[직접 말하기]` 답변을 받는다 */
@@ -2638,6 +2693,7 @@ object TranslatorRuntime {
                 glassesVad.reset(); glassesBuffer = ByteArrayOutputStream(); glassesSeqActive = false; expectedGlassesSeq = 0
                 glassesSeq.reset()
                 glassesContinuing = false; glassesPartIndex = 0
+                glassesPreroll.clear(); glassesVoicedMs = 0; glassesSegmentRms.clear(); glassesFlatNoise = false
             }
             Protocol.MessageType.MIC_CHUNK -> handleGlassesMicChunk(TranslatorCodec.decodeMicChunk(line))
             Protocol.MessageType.MIC_STOP -> finishGlassesMic(force = true)
@@ -2770,8 +2826,11 @@ object TranslatorRuntime {
             }
         }
         // 재개 — 읽는 동안 마이크 잠금을 즉시 풀고
-        cancelLockTimeout()
-        cancelDisplayDone()
+        // v1.7.4-TTS-LOCKED-TIMER-STUCK-01: TTS 재생(LOCKED) 중 탭으로 표시 타이머를 지우면 TTS 뒤 고착 — 타이머는 유지
+        if (turnMachine.state != TurnState.LOCKED) {
+            cancelLockTimeout()
+            cancelDisplayDone()
+        }
         val wasReplyWait = turnMachine.state == TurnState.REPLY_WAIT
         val wasListening = turnMachine.state == TurnState.LISTEN_ME || turnMachine.state == TurnState.LISTEN_OTHER
         if (!wasListening) clearPendingRepliesOnGlasses()
@@ -2824,6 +2883,10 @@ object TranslatorRuntime {
             glassesChunker.reset()
             glassesContinuing = false
             glassesPartIndex = 0
+            glassesPreroll.clear()
+            glassesVoicedMs = 0
+            glassesSegmentRms.clear()
+            glassesFlatNoise = false
             return
         }
         // v1.7.2-GLASSES-SEQ-RESYNC-P0-01: SPP 1조각 누락으로 이후 소리를 영구 드롭하지 않는다 —
@@ -2837,12 +2900,16 @@ object TranslatorRuntime {
                 glassesChunker.reset()
                 glassesContinuing = false
                 glassesPartIndex = 0
+                glassesPreroll.clear()
+                glassesVoicedMs = 0
+                glassesSegmentRms.clear()
+                glassesFlatNoise = false
             }
             GlassesSeqTracker.Decision.ACCEPT -> {}
         }
 
-        val pcm = try { Base64.decode(chunk.data, Base64.DEFAULT) } catch (_: Exception) { return }
-        if (pcm.isEmpty()) return
+        val rawPcm = try { Base64.decode(chunk.data, Base64.DEFAULT) } catch (_: Exception) { return }
+        if (rawPcm.isEmpty()) return
         var buf = glassesBuffer
         if (buf == null) {
             buf = ByteArrayOutputStream()
@@ -2850,8 +2917,13 @@ object TranslatorRuntime {
             glassesVad.reset()
             glassesTurn = turnMachine.turn
         }
-        val frameMs = (pcm.size / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
+        val frameMs = (rawPcm.size / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
+        val rawRms = PcmAudio.rms(rawPcm)
+        // v1.7.4-SOFT-VOICE-GAIN-THRESHOLD-01: 안경 직접 녹음도 소프트 게인 도메인 하나로 VAD·전송을 계산
+        val gain = SoftGainPolicy.gainFor(glassesRawNoise)
+        val pcm = SoftGainPolicy.applyGain(rawPcm, 0, rawPcm.size, gain)
         val rms = PcmAudio.rms(pcm)
+        glassesRawNoise = SoftGainPolicy.trackNoise(glassesRawNoise, rawRms, glassesVad.speaking)
         val event = glassesVad.onFrame(rms, frameMs)
         // v1.7.2-MIC-LEVEL-METER-AND-SOURCE-P0-01: 안경 직접 녹음 경로도 실제 수집 상태·음량·문턱 표시
         updateMicMeter(
@@ -2871,29 +2943,54 @@ object TranslatorRuntime {
             AdaptiveVadDetector.Event.SPEECH_START -> {
                 glassesTurn = turnMachine.turn
                 glassesBuffer = ByteArrayOutputStream()
-                glassesBuffer!!.write(PcmAudio.silenceMs(150))
+                // v1.7.4: 디지털 무음 150ms 대신 실제 프리롤 300ms 를 앞에 붙인다
+                val pre = glassesPreroll.snapshot()
+                if (pre.isNotEmpty()) glassesBuffer!!.write(pre)
                 glassesBuffer!!.write(pcm)
                 glassesChunker.reset()
                 glassesContinuing = false
                 glassesPartIndex = 0
+                glassesVoicedMs = frameMs
+                glassesSegmentRms.clear()
+                glassesSegmentRms.add(rms)
+                glassesFlatNoise = false
             }
             AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
                 glassesChunker.reset()
                 finishGlassesMic(force = false)
             }
             else -> if (glassesVad.speaking) {
+                if (rms >= glassesVad.currentThreshold()) glassesVoicedMs += frameMs
+                glassesSegmentRms.add(rms)
                 if (glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold())) {
-                    val chunkBytes = buf.toByteArray()
-                    glassesBuffer = ByteArrayOutputStream()
-                    // v1.7.1: 같은 발화 안의 조각 번호를 넘기고, 뒷조각을 계속 듣는다
-                    val part = glassesPartIndex++
-                    glassesContinuing = true
-                    if (chunkBytes.size >= PcmAudio.BYTES_PER_MS * 250) {
-                        onUtteranceChunk(glassesTurn, chunkBytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)
+                    val verdict = NoisyEnvPolicy.analyze(glassesSegmentRms, frameMs)
+                    if ((glassesPartIndex > 0 && glassesFlatNoise) || NoisyEnvPolicy.shouldDrop(verdict)) {
+                        // v1.7.4-NOISY-ENV-SNR-GATE-01: 평탄 지속 소음 chunk 전송 차단 + 세션 적응 상한
+                        glassesFlatNoise = true
+                        if (verdict.isFlatNoise) glassesVad.applyFlatNoiseCeiling(verdict.meanRms)
+                        notice = NoisyEnvPolicy.NOISY_NOTICE
+                        notifyListenersMain()
+                        glassesBuffer = ByteArrayOutputStream()
+                        glassesVoicedMs = 0
+                        glassesSegmentRms.clear()
+                        glassesPartIndex++
+                        glassesContinuing = true
+                    } else {
+                        val chunkBytes = buf.toByteArray()
+                        glassesBuffer = ByteArrayOutputStream()
+                        // v1.7.1: 같은 발화 안의 조각 번호를 넘기고, 뒷조각을 계속 듣는다
+                        val part = glassesPartIndex++
+                        glassesContinuing = true
+                        if (chunkBytes.size >= PcmAudio.BYTES_PER_MS * 250) {
+                            onUtteranceChunk(glassesTurn, chunkBytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)
+                        }
+                        glassesVoicedMs = 0
+                        glassesSegmentRms.clear()
                     }
                 }
             }
         }
+        glassesPreroll.push(pcm, 0, pcm.size, frameMs)
         if (chunk.final) finishGlassesMic(force = true)
     }
 
@@ -2901,6 +2998,9 @@ object TranslatorRuntime {
         val buf = glassesBuffer
         val bytes = buf?.toByteArray()
         val part = glassesPartIndex
+        val voicedMs = glassesVoicedMs
+        val flatNoise = glassesFlatNoise
+        val seg = ArrayList(glassesSegmentRms)
         glassesBuffer = null
         glassesVad.reset()
         glassesChunker.reset()
@@ -2908,9 +3008,22 @@ object TranslatorRuntime {
         glassesSeq.reset()
         glassesContinuing = false
         glassesPartIndex = 0
+        glassesVoicedMs = 0
+        glassesSegmentRms.clear()
+        glassesFlatNoise = false
         if (force && (bytes == null || bytes.isEmpty())) return
         if (bytes != null && bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
-            onUtterance(glassesTurn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)
+            val verdict = NoisyEnvPolicy.analyze(seg, 100)
+            if (flatNoise || NoisyEnvPolicy.shouldDrop(verdict)) {
+                if (verdict.isFlatNoise) glassesVad.applyFlatNoiseCeiling(verdict.meanRms)
+                notice = NoisyEnvPolicy.NOISY_NOTICE
+                notifyListenersMain()
+                return
+            }
+            // v1.7.4-CHUNKER-TAIL-SILENCE-REQ-01: chunk 뒤 남은 침묵만 있는 final 은 보내지 않는다
+            if (ChunkerTailPolicy.shouldSendFinal(voicedMs, part)) {
+                onUtterance(glassesTurn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)
+            }
         }
     }
 
@@ -2937,7 +3050,9 @@ object TranslatorRuntime {
             idlePaused = idlePaused,
             outdoor = prefs.outdoorMode,
             bubble = true,
-            quiet = prefs.quietMode
+            quiet = prefs.quietMode,
+            // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 안경이 세션 중 조기 clear 레이스를 판단할 수 있게 세션 상태를 알린다
+            sessionActive = sessionActive
         )
     }
 

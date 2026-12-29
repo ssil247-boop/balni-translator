@@ -1,5 +1,19 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.7.4 (2026-12-30) — versionCode 12 · Wave 1
+
+### P0·안정성 핵심 9건 (Wave 2 · 2차 점검 · v1.8 은 대기)
+- **🔁 `RESTART-RACE-MIC-FIX-01` (P0-1)**: `TranslatorService.serviceToken`(AtomicLong) — `TranslatorRuntime.onServiceStopped(serviceToken)` 이 최신 토큰과 일치할 때만 세션 종료(`instance = null` 도 `instance === this`), `stopSession()` 토큰 즉시 무효화. 마이크 개방·해제를 단일 `micWorker` 로 직렬화, `micReleasedLatch` 최대 250ms 대기는 워커에서만(메인 무대기).
+- **👓 `GLASSES-SUBTITLE-WAIT-FIX-01` (P0-2)**: `GlassesLink.lastSubtitleJson`/`resendLastSubtitle()` · 재연결 시 마지막 자막 재전송 · `StatusMessage.sessionActive(sa)` + 안경 조기 clear 1.5초 레이스 가드 · 안경 대기 화면 우하단에 실제 설치 버전 **`v1.7.4 · b12`**(13px DIM).
+- **⬛ `GLASSES-BLACK-OPTICAL-CHECK-01` (P1-3)**: `HudActivity` `window.setBackgroundDrawable(ColorDrawable(BLACK))` + `decorView.setBackgroundColor(BLACK)` · 테마/레이아웃/HudView 순검정 유지 · 렌더 PNG 4장 배경 RGB `#000000` 자동 단언.
+- **✂️ `CHUNKER-TAIL-SILENCE-REQ-01` (P1-5)**: `ChunkerTailPolicy.shouldSendFinal(voicedMs, partsSent)` — chunk 뒤 남은 꼬리 침묵(0.4~0.8초)의 중복 final 차단(폰·안경 경로). `de·ja` 8.5초 청커 유지.
+- **⏱ `TTS-LOCKED-TIMER-STUCK-01` (P1-6)**: `TtsTimerPolicy` — `LOCKED`(TTS) 중 만료된 표시/답장 타이머를 400ms 재예약(답장 남은 초 연장), TTS 중 탭의 타이머 취소 가드.
+- **🎙 `SOFT-VOICE-GAIN-THRESHOLD-01` (P1-7)**: `SoftGainPolicy` 1~6×(게인 도메인 통일) · 문턱 `max(90/70, 소음×1.9)` · 히스테리시스 0.65 · `PrerollBuffer(300ms)` 실제 프리롤 · `minSpeech 150` · 50ms 서브프레임.
+- **🔇 `NOISY-ENV-SNR-GATE-01` (P1-8)**: SNR 2프레임 연속 게이트(`nf×1.5+40`) · `NoisyEnvPolicy` 평탄 지속 소음(3초↑·CV≤0.18)만 전송 차단+안내+세션 적응 상한(×1.15, 최대 900) — 변조 있는 태블릿 스피커 400·800·1200 RMS 보존.
+- **🩺 `MIC-DEATH-RECOVER-01` (P2-11)**: `rec.read<0`/예외 시 세대 토큰 검사 후 같은 소스 자동 재개(최대 2회)+안내.
+- **🔄 `MIC-SOURCE-FALLBACK-RESET-01` (P2-12)**: 약한 이득 폴백은 그 소스에서 발화가 잡혔을 때만 · `preferredMicSource` 로 일시정지 뒤 재개 시 마지막 성공 소스부터.
+- 검증: JVM **411건(debug)/411건(release)=822건 0 fail** — 신규 `V174SharedFeatureTest`(13)·`V174GlassesTest`(4)·`V174PhoneAuditTest`(9). HUD 겹침 0. 서명 `e1044484…7a8462` 유지(versionCode 12 / versionName 1.7.4).
+
 ## v1.7.3 (2026-12-29) — versionCode 11
 
 ### 실기기 제보 3건(안경 옅은 녹색 잔광 · 연속 발화 답변힌트 · 태블릿 스피커 음성) 반영

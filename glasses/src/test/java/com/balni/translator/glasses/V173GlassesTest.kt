@@ -99,8 +99,8 @@ class V173GlassesTest {
 
     @Test fun `v1_7_3 R8 리소스 축소 설정 유지 - 안경 HudActivity·HudView keep 규칙`() {
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 11"))
-        assertTrue(gradle.contains("versionName = \"1.7.3\""))
+        assertTrue(gradle.contains("versionCode = 12"))
+        assertTrue(gradle.contains("versionName = \"1.7.4\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         val rules = projectFile("glasses", "proguard-rules.pro").readText()

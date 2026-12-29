@@ -30,11 +30,11 @@ class V171PhoneAuditTest {
 
     @Test fun `v1_7_1 완결성 - 버전 1_7_1 code 9→10 · 폰·안경 동일 · 서명 release 유지`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 11"))
-        assertTrue(pg.contains("versionName = \"1.7.3\""))
+        assertTrue(pg.contains("versionCode = 12"))
+        assertTrue(pg.contains("versionName = \"1.7.4\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 11"))
-        assertTrue(gg.contains("versionName = \"1.7.3\""))
+        assertTrue(gg.contains("versionCode = 12"))
+        assertTrue(gg.contains("versionName = \"1.7.4\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -203,9 +203,9 @@ class V171PhoneAuditTest {
         val startFn = between(svc, "fun startSession(context: Context)", "fun stopSession(context: Context)", "service startSession")
         assertTrue("FGS 기동 예외 시 롤백", startFn.contains("TranslatorRuntime.onServiceStartFailed("))
         val onDestroy = between(svc, "override fun onDestroy()", "override fun onTimeout(", "onDestroy")
-        assertTrue(onDestroy.contains("TranslatorRuntime.onServiceStopped()"))
+        assertTrue(onDestroy.contains("TranslatorRuntime.onServiceStopped(serviceToken)"))
         val onTimeout = between(svc, "override fun onTimeout(", "private fun stopForegroundCompat", "onTimeout")
-        assertTrue(onTimeout.contains("TranslatorRuntime.onServiceStopped()"))
+        assertTrue(onTimeout.contains("TranslatorRuntime.onServiceStopped(serviceToken)"))
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("internal fun onServiceStartFailed(reason: String)"))
         assertTrue(rt.contains("internal fun onServiceStopped()"))

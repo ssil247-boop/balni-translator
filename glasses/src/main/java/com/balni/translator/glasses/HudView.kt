@@ -134,7 +134,8 @@ class HudView @JvmOverloads constructor(
             earbudTts = state.status?.earbudTts == true,
             ecoMode = state.ecoModeForHud(),
             avatarBubble = state.avatarBubbleForHud(),
-            countdownSec = state.countdownForHud()
+            countdownSec = state.countdownForHud(),
+            versionLabel = state.appVersionLabel
         )
     }
 

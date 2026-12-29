@@ -19,11 +19,11 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 완결성 - 버전 1_7 code 8 · 폰·안경 동일 · 서명 release`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 11"))
-        assertTrue(pg.contains("versionName = \"1.7.3\""))
+        assertTrue(pg.contains("versionCode = 12"))
+        assertTrue(pg.contains("versionName = \"1.7.4\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 11"))
-        assertTrue(gg.contains("versionName = \"1.7.3\""))
+        assertTrue(gg.contains("versionCode = 12"))
+        assertTrue(gg.contains("versionName = \"1.7.4\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }

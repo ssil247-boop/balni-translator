@@ -37,10 +37,21 @@ import com.balni.translator.shared.turn.TurnState
 import com.balni.translator.shared.update.ApkTransfer
 import com.balni.translator.shared.update.ReleaseInfo
 import com.balni.translator.shared.update.UpdatePolicy
+import com.balni.translator.shared.v174.ChunkerTailPolicy
+import com.balni.translator.shared.v174.MicDeathPolicy
+import com.balni.translator.shared.v174.MicReleaseLatchPolicy
+import com.balni.translator.shared.v174.MicSourceFallbackPolicy
+import com.balni.translator.shared.v174.NoisyEnvPolicy
+import com.balni.translator.shared.v174.PrerollBuffer
+import com.balni.translator.shared.v174.SoftGainPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 통역 세션 전경 서비스 (`foregroundServiceType="microphone"`).
@@ -61,6 +72,9 @@ class TranslatorService : Service() {
         private const val CHANNEL_ID = "translator_session"
         private const val NOTIFICATION_ID = 302
         private const val ACTION_START = "com.balni.translator.phone.action.START_SESSION"
+
+        /** v1.7.4-RESTART-RACE-MIC-FIX-01: 서비스 인스턴스마다 고유 토큰 — 늦게 온 구 서비스 onDestroy 가 새 세션을 끝내지 않게 */
+        private val nextServiceToken = AtomicLong(0)
 
         @Volatile
         var instance: TranslatorService? = null
@@ -178,6 +192,16 @@ class TranslatorService : Service() {
     private var recordThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     @Volatile private var activePath: MicPath = MicPath.PHONE
+    /** v1.7.4-RESTART-RACE-MIC-FIX-01: 이 서비스 인스턴스의 고유 토큰 */
+    private val serviceToken: Long = nextServiceToken.incrementAndGet()
+    /** v1.7.4: 마이크 개방·해제를 직렬화하는 단일 마이크 워커(메인 스레드 대기 금지) */
+    private val micWorker: java.util.concurrent.ExecutorService =
+        Executors.newSingleThreadExecutor { r -> Thread(r, "translator-mic").apply { isDaemon = true } }
+    /** 이전 AudioRecord release 완료 신호 — 새 레코드 개방 전 워커에서만 최대 250ms 기다린다 */
+    @Volatile private var micReleasedLatch: CountDownLatch? = null
+    /** v1.7.4-MIC-SOURCE-FALLBACK-RESET-01: 세션 안에서 마지막으로 발화를 잡은 소스 — 일시정지 뒤 재개 때 이 소스부터 */
+    @Volatile private var preferredMicSource: Int = -1
+    private enum class MicLoopResult { STOPPED, SWITCH_NEXT, MIC_DIED }
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -239,6 +263,8 @@ class TranslatorService : Service() {
     override fun onCreate() {
         super.onCreate()
         TranslatorRuntime.init(this)
+        // v1.7.4-RESTART-RACE-MIC-FIX-01: 새 서비스 토큰을 런타임에 등록 — 이 토큰이 최신일 때만 세션을 끝낼 수 있다
+        TranslatorRuntime.onServiceCreated(serviceToken)
         instance = this
         createChannel()
         initTts()
@@ -252,9 +278,10 @@ class TranslatorService : Service() {
             try { cleanupAudio() } catch (_: Exception) {}
             try { stopForegroundCompat() } catch (_: Exception) {}
             stopSelf()
-            try { if (TranslatorRuntime.sessionActive) TranslatorRuntime.onServiceStopped() } catch (_: Exception) {}
+            try { if (TranslatorRuntime.sessionActive) TranslatorRuntime.onServiceStopped(serviceToken) } catch (_: Exception) {}
             return START_NOT_STICKY
         }
+        TranslatorRuntime.onServiceCreated(serviceToken)
         try {
             startForeground(NOTIFICATION_ID, buildNotification())
             requestAudioFocus()
@@ -288,9 +315,11 @@ class TranslatorService : Service() {
         } catch (_: Exception) {}
         tts = null
         ttsReady = false
-        instance = null
-        // v1.7.1-FGS-LIFECYCLE-FIX-01: 서비스가 먼저 죽으면 런타임 상태도 맞춘다(정상 종료 뒤에는 no-op)
-        try { TranslatorRuntime.onServiceStopped() } catch (_: Exception) {}
+        // v1.7.4-RESTART-RACE-MIC-FIX-01: 새 서비스 인스턴스가 이미 instance 를 잡았으면 옛 onDestroy 가 지우지 않는다
+        if (instance === this) instance = null
+        // v1.7.1-FGS-LIFECYCLE-FIX-01 + v1.7.4: 최신 토큰일 때만 런타임 세션을 종료한다(정상 종료 뒤에는 no-op)
+        try { TranslatorRuntime.onServiceStopped(serviceToken) } catch (_: Exception) {}
+        try { micWorker.shutdown() } catch (_: Exception) {}
         super.onDestroy()
     }
 
@@ -298,7 +327,8 @@ class TranslatorService : Service() {
         Log.w(TAG, "통역 서비스 onTimeout(startId=$startId, type=$fgsType) — 안전 종료")
         try {
             cleanupAudio()
-            TranslatorRuntime.onServiceStopped()
+            TranslatorRuntime.onServiceStopped(serviceToken)
+            if (instance === this) instance = null
             stopForegroundCompat()
             stopSelf()
         } catch (_: Exception) {
@@ -404,7 +434,17 @@ class TranslatorService : Service() {
         if (recording.get()) return
         recording.set(true)
         val gen = micGeneration.incrementAndGet()
-        recordThread = Thread { micLoop(path, gen) }.also { it.start() }
+        // v1.7.4-RESTART-RACE-MIC-FIX-01: 마이크 개방·해제는 단일 마이크 워커에서 직렬화한다.
+        //  이전 AudioRecord release 완료(latch)를 워커에서만 최대 250ms 기다린다 — 메인 스레드는 절대 대기하지 않는다.
+        micWorker.execute {
+            val prev = micReleasedLatch
+            if (prev != null) {
+                try { prev.await(MicReleaseLatchPolicy.MAX_WAIT_MS, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+            }
+            if (!recording.get() || gen != micGeneration.get()) return@execute
+            micReleasedLatch = CountDownLatch(1)
+            micLoop(path, gen)
+        }
     }
 
     private fun stopPhoneMic() {
@@ -413,10 +453,21 @@ class TranslatorService : Service() {
         micGeneration.incrementAndGet()
         val rec = audioRecord
         audioRecord = null
-        try { rec?.stop() } catch (_: Exception) {}
-        try { rec?.release() } catch (_: Exception) {}
+        // v1.7.4: stop/release 는 마이크 워커에서 직렬 실행하고 완료되면 latch 를 센다(메인 스레드 무대기)
+        try {
+            micWorker.execute {
+                try { rec?.stop() } catch (_: Exception) {}
+                try { rec?.release() } catch (_: Exception) {}
+                micReleasedLatch?.countDown()
+                releaseScoOnly()
+            }
+        } catch (_: Exception) {
+            try { rec?.stop() } catch (_: Exception) {}
+            try { rec?.release() } catch (_: Exception) {}
+            micReleasedLatch?.countDown()
+            releaseScoOnly()
+        }
         recordThread = null
-        releaseScoOnly()
     }
 
     private var activeMicSource: Int = MicSourcePolicy.SRC_VOICE_RECOGNITION
@@ -459,7 +510,9 @@ class TranslatorService : Service() {
         val wideRange = ListenRangePolicy.normalize(rt.prefs.listeningRange) == ListenRangePolicy.WIDE
         val sources = MicSourcePolicy.sourcesFor(sourceMode, hfp = path == MicPath.HFP, wide = wideRange)
         val minBuf = AudioRecord.getMinBufferSize(PcmAudio.DEFAULT_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var idx = 0
+        // v1.7.4-MIC-SOURCE-FALLBACK-RESET-01: 일시정지 뒤 재개 때 마지막으로 발화를 잡은 소스부터 시작 — 원소스 회귀 방지
+        var idx = MicSourceFallbackPolicy.startIndex(sources, preferredMicSource)
+        var recoveries = 0
         while (recording.get() && gen == micGeneration.get() && idx < sources.size) {
             val source = sources[idx]
             activeMicSource = source
@@ -483,6 +536,7 @@ class TranslatorService : Service() {
                     rt.notice = "폰 마이크를 열지 못했습니다 — 마이크 권한을 확인해 주세요"
                     rt.notifyListeners()
                 }
+                micReleasedLatch?.countDown()
                 return
             }
             audioRecord = rec
@@ -494,21 +548,45 @@ class TranslatorService : Service() {
                 if (audioRecord === rec) audioRecord = null
                 if (idx + 1 < sources.size) { idx++; continue }
                 recording.set(false)
+                micReleasedLatch?.countDown()
                 return
             }
-            val switchToNext = runMicCapture(rec, path, source, sourceMode, gen, wideRange)
+            val result = runMicCapture(rec, path, source, sourceMode, gen, wideRange)
             try { rec.stop() } catch (_: Exception) {}
             if (audioRecord === rec) audioRecord = null
             try { rec.release() } catch (_: Exception) {}
-            if (switchToNext && idx + 1 < sources.size) { idx++; continue }
+            micReleasedLatch?.countDown()
+            if (result == MicLoopResult.SWITCH_NEXT) {
+                if (idx + 1 < sources.size) { idx++; continue }
+                break
+            }
+            if (result == MicLoopResult.MIC_DIED) {
+                // v1.7.4-MIC-DEATH-RECOVER-01: rec.read<0/예외 — 같은 세대·녹음 중이면 자동 재개(최대 MAX_RECOVER 회)
+                if (MicDeathPolicy.shouldRecover(recoveries, recording.get(), gen == micGeneration.get())) {
+                    recoveries++
+                    Log.w(TAG, "마이크 오류 감지 — 자동 재개($recoveries/${MicDeathPolicy.MAX_RECOVER})")
+                    mainHandler.post {
+                        rt.notice = MicDeathPolicy.NOTICE_RECOVERED
+                        rt.notifyListeners()
+                    }
+                    continue
+                }
+                recording.set(false)
+                mainHandler.post {
+                    rt.notice = MicDeathPolicy.NOTICE_FAILED
+                    rt.notifyListeners()
+                }
+                break
+            }
             break
         }
+        micReleasedLatch?.countDown()
         releaseScoOnly()
     }
 
-    /** 마이크 캡처 본체 — true 를 돌려주면 자동 폴백(다음 소스 MIC)으로 다시 연다 */
+    /** 마이크 캡처 본체 — SWITCH_NEXT(자동 폴백) · MIC_DIED(read<0/예외 복구 대상) · STOPPED */
     @SuppressLint("MissingPermission")
-    private fun runMicCapture(rec: AudioRecord, path: MicPath, source: Int, sourceMode: MicSourceMode, gen: Int, wideRange: Boolean = false): Boolean {
+    private fun runMicCapture(rec: AudioRecord, path: MicPath, source: Int, sourceMode: MicSourceMode, gen: Int, wideRange: Boolean = false): MicLoopResult {
         val rt = TranslatorRuntime
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이 (v1.7.2: 독일어·일본어는 종료 무음 1.1초)
@@ -520,7 +598,9 @@ class TranslatorService : Service() {
             endSilenceMs = range.endSilenceMs,
             minSpeechMs = range.minSpeechMs,
             // v1.5-DATA-SAVER-01: 데이터 절약 중에는 발화 상한을 15초로 줄인다
-            maxUtteranceMs = com.balni.translator.shared.audio.DataSaverPolicy.maxUtteranceMs(rt.prefs.dataSaverOn, range.maxUtteranceMs)
+            maxUtteranceMs = com.balni.translator.shared.audio.DataSaverPolicy.maxUtteranceMs(rt.prefs.dataSaverOn, range.maxUtteranceMs),
+            // v1.7.4-NOISY-ENV-SNR-GATE-01: SNR 2프레임 연속 게이트(50ms 서브프레임 × 2 = 100ms)
+            snrGateFrames = NoisyEnvPolicy.SNR_GATE_FRAMES
         )
         val buf = ByteArray(3200) // 100ms
         val drainBuf = ByteArray(3200)
@@ -542,6 +622,19 @@ class TranslatorService : Service() {
         var maxRmsSoFar = 0.0
         var lastMeterAt = 0L
         var lastMeterRms = -1
+        // v1.7.4-SOFT-VOICE-GAIN-THRESHOLD-01: 소프트 게인(1~6×) · 실제 300ms 프리롤 링버퍼
+        val preroll = PrerollBuffer(300)
+        var rawNoise = SoftGainPolicy.INITIAL_RAW_NOISE
+        // v1.7.4-CHUNKER-TAIL-SILENCE-REQ-01: 이번 버퍼에서 문턱을 넘은 유성 시간 — 꼬리 침묵만 있는 final 차단
+        var voicedMsInBuffer = 0
+        // v1.7.4-NOISY-ENV-SNR-GATE-01: 이번 발화 버퍼의 프레임 RMS(평탄 지속 소음 판정)
+        val segmentRms = ArrayList<Double>()
+        var utteranceFlatNoise = false
+        // v1.7.4-MIC-SOURCE-FALLBACK-RESET-01: 이 소스에서 발화가 한 번이라도 잡혔는가(약한 이득 폴백 판정용)
+        var sawSpeechInSource = false
+        var micDied = false
+
+        fun releaseChunkLatch() { micReleasedLatch?.countDown() }
 
         fun postChunk(bytes: ByteArray) {
             val part = utterancePart++
@@ -569,6 +662,10 @@ class TranslatorService : Service() {
             utterancePart = 0
             continuingUtterance = false
             captureArmedWhileTranslating = false
+            voicedMsInBuffer = 0
+            segmentRms.clear()
+            utteranceFlatNoise = false
+            preroll.clear()
             rt.onMicSpeechActivity(false)
         }
 
@@ -599,9 +696,15 @@ class TranslatorService : Service() {
             )
         }
 
-        fun processFrame(n: Int) {
+        /** 50ms 서브프레임 하나를 처리한다 — 게인 적용 → VAD → 프리롤/버퍼/청커 → 꼬리 침묵·평탄 소음 차단 */
+        fun processFrame(off: Int, n: Int) {
             val frameMs = (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
-            val rms = PcmAudio.rms(buf, 0, n)
+            val rawRms = PcmAudio.rms(buf, off, n)
+            // v1.7.4: 게인 도메인 1개 — VAD·RMS·전송 PCM·폴백 판정 모두 이 증폭값을 쓴다
+            val gain = SoftGainPolicy.gainFor(rawNoise)
+            val gained = SoftGainPolicy.applyGain(buf, off, n, gain)
+            val rms = PcmAudio.rms(gained, 0, gained.size)
+            rawNoise = SoftGainPolicy.trackNoise(rawNoise, rawRms, vad.speaking)
             val ev = vad.onFrame(rms, frameMs)
             // v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 상대 발화가 계속되는 중인지 런타임에 보고(중간엔 답변힌트 억제)
             rt.onMicSpeechActivity(vad.speaking)
@@ -609,14 +712,22 @@ class TranslatorService : Service() {
             reportMeter(rms, ev == AdaptiveVadDetector.Event.SPEECH_START, nowMs)
             when (ev) {
                 AdaptiveVadDetector.Event.SPEECH_START -> {
+                    sawSpeechInSource = true
+                    preferredMicSource = source
                     utteranceTurn = rt.turnMachine.turn
                     out = ByteArrayOutputStream()
-                    out!!.write(PcmAudio.silenceMs(150))
-                    out!!.write(buf, 0, n)
+                    // v1.7.4: 디지털 무음 150ms 대신 실제 프리롤 300ms 를 앞에 붙인다(첫 음절 손실 방지)
+                    val pre = preroll.snapshot()
+                    if (pre.isNotEmpty()) out!!.write(pre)
+                    out!!.write(gained)
                     chunker.reset()
                     utterancePart = 0
                     continuingUtterance = false
                     captureArmedWhileTranslating = false
+                    voicedMsInBuffer = frameMs
+                    segmentRms.clear()
+                    segmentRms.add(rms)
+                    utteranceFlatNoise = false
                 }
                 AdaptiveVadDetector.Event.UTTERANCE_END, AdaptiveVadDetector.Event.TOO_LONG -> {
                     val bytes = out?.toByteArray()
@@ -625,22 +736,63 @@ class TranslatorService : Service() {
                     out = null
                     captureArmedWhileTranslating = false
                     if (bytes != null) {
-                        postFinal(bytes)
+                        val tailVerdict = NoisyEnvPolicy.analyze(segmentRms, frameMs)
+                        if (utteranceFlatNoise || NoisyEnvPolicy.shouldDrop(tailVerdict)) {
+                            // v1.7.4-NOISY-ENV-SNR-GATE-01: 평탄 지속 소음은 Gemini 로 보내지 않는다
+                            if (tailVerdict.isFlatNoise) vad.applyFlatNoiseCeiling(tailVerdict.meanRms)
+                            mainHandler.post {
+                                rt.notice = NoisyEnvPolicy.NOISY_NOTICE
+                                rt.notifyListenersMain()
+                            }
+                            utterancePart = 0
+                            continuingUtterance = false
+                        } else if (ChunkerTailPolicy.shouldSendFinal(voicedMsInBuffer, utterancePart)) {
+                            postFinal(bytes)
+                        } else {
+                            // v1.7.4-CHUNKER-TAIL-SILENCE-REQ-01: chunk 뒤 남은 침묵(0.4~0.8초)은 final 로 중복 전송하지 않는다
+                            utterancePart = 0
+                            continuingUtterance = false
+                        }
                     } else {
                         utterancePart = 0
                         continuingUtterance = false
                     }
+                    voicedMsInBuffer = 0
+                    segmentRms.clear()
+                    utteranceFlatNoise = false
                 }
                 else -> if (vad.speaking && out != null) {
-                    out!!.write(buf, 0, n)
+                    out!!.write(gained)
+                    if (rms >= vad.currentThreshold()) voicedMsInBuffer += frameMs
+                    segmentRms.add(rms)
                     // v1.7 ②: 4.5초를 넘긴 발화에 180ms 짧은 호흡·에너지 저하 틈이 오면 앞부분을 먼저 보낸다(25초 대기 방지)
                     if (chunker.onFrame(rms, frameMs, vad.currentThreshold())) {
-                        val bytes = out!!.toByteArray()
-                        out = ByteArrayOutputStream()
-                        postChunk(bytes)
+                        val verdict = NoisyEnvPolicy.analyze(segmentRms, frameMs)
+                        if ((utterancePart > 0 && utteranceFlatNoise) || NoisyEnvPolicy.shouldDrop(verdict)) {
+                            // v1.7.4-NOISY-ENV-SNR-GATE-01: 평탄 지속 소음 chunk 도 전송 차단 + 세션 적응 상한
+                            utteranceFlatNoise = true
+                            if (verdict.isFlatNoise) vad.applyFlatNoiseCeiling(verdict.meanRms)
+                            mainHandler.post {
+                                rt.notice = NoisyEnvPolicy.NOISY_NOTICE
+                                rt.notifyListenersMain()
+                            }
+                            out = ByteArrayOutputStream()
+                            voicedMsInBuffer = 0
+                            segmentRms.clear()
+                            utterancePart++
+                            continuingUtterance = true
+                        } else {
+                            val bytes = out!!.toByteArray()
+                            out = ByteArrayOutputStream()
+                            postChunk(bytes)
+                            voicedMsInBuffer = 0
+                            segmentRms.clear()
+                        }
                     }
                 }
             }
+            // 다음 SPEECH_START 때 앞에 붙일 실제 프리롤 — 지금 처리한 프레임(게인 적용본)을 링버퍼에 보관
+            preroll.push(gained, 0, gained.size, frameMs)
         }
 
         try {
@@ -652,7 +804,7 @@ class TranslatorService : Service() {
                     try {
                         val n = rec.read(drainBuf, 0, drainBuf.size)
                         if (n > 0) {
-                            val rms = PcmAudio.rms(drainBuf, 0, n)
+                            val rms = PcmAudio.rms(drainBuf, 0, n) * SoftGainPolicy.gainFor(rawNoise)
                             reportMeter(rms, false, now)
                             if (rms >= com.balni.translator.shared.turn.IdlePausePolicy.RESUME_SOUND_RMS) idleSoundStreak++ else idleSoundStreak = 0
                             if (com.balni.translator.shared.turn.IdlePausePolicy.soundResume(idleSoundStreak, rms)) {
@@ -702,26 +854,42 @@ class TranslatorService : Service() {
                 lockDrainFrames = 0
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) {
-                    if (n < 0) break else continue
+                    if (n < 0) { micDied = true; break } else continue
                 }
-                // v1.7.2: 자동 폴백 측정(음성 인식이 아예 0 이득이면 MIC 로 전환)
+                // v1.7.2: 자동 폴백 측정(음성 인식이 아예 0 이득이면 MIC 로 전환) — v1.7.4: 게인 도메인·발화 있었을 때만 약한 이득 폴백
                 elapsedMs += (n / PcmAudio.BYTES_PER_MS).coerceAtLeast(10)
-                val rmsNow = PcmAudio.rms(buf, 0, n)
+                val rmsNow = PcmAudio.rms(buf, 0, n) * SoftGainPolicy.gainFor(rawNoise)
                 if (rmsNow > maxRmsSoFar) maxRmsSoFar = rmsNow
-                if (MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP, wide = wideRange)) {
+                if (MicSourceFallbackPolicy.allowed(sawSpeechInSource, maxRmsSoFar) &&
+                    MicSourcePolicy.shouldFallbackToMic(sourceMode, source, elapsedMs, maxRmsSoFar, hfp = path == MicPath.HFP, wide = wideRange)) {
                     Log.i(TAG, "폰 마이크 저이득/약한 이득 감지 — 다음 소스로 자동 전환")
                     if (out != null || vad.speaking) resetCapture()
                     rt.onMicSpeechActivity(false)
-                    return true
+                    return MicLoopResult.SWITCH_NEXT
                 }
-                processFrame(n)
+                // v1.7.4: 100ms 블록을 50ms 서브프레임 2개로 나눠 VAD 처리 — SNR 2프레임 게이트(100ms)·"Yes"(150ms) 감지
+                if (n >= 3200) {
+                    processFrame(0, 1600)
+                    processFrame(1600, 1600)
+                } else if (n > 1600) {
+                    processFrame(0, 1600)
+                    processFrame(1600, n - 1600)
+                } else {
+                    processFrame(0, n)
+                }
                 // 잠금·턴 전환이 일어나면 다음 루프에서 걸러진다
             }
         } catch (e: Exception) {
-            if (recording.get()) Log.w(TAG, "마이크 루프 오류: ${e.message}")
+            if (recording.get() && gen == micGeneration.get()) {
+                Log.w(TAG, "마이크 루프 오류 — 복구 대상: ${e.message}")
+                micDied = true
+            } else if (recording.get()) {
+                Log.w(TAG, "마이크 루프 오류: ${e.message}")
+            }
         }
+        releaseChunkLatch()
         rt.onMicSpeechActivity(false)
-        return false
+        return if (micDied && recording.get() && gen == micGeneration.get()) MicLoopResult.MIC_DIED else MicLoopResult.STOPPED
     }
 
     // ── TTS (기본 OFF) ────────────────────────────────────────────────

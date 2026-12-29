@@ -338,6 +338,8 @@ object HudLayoutEngine {
     const val REPLY_SPEAKER_BTN = 20f
     /** v1.6-AUTO-TURN-HANDOFF-10S-01: 왼쪽 위 구석 10→0 카운트 글자 크기 */
     const val COUNTDOWN_SIZE = 16f
+    /** v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 안경 대기 화면 구석 실제 설치 버전 글자 크기 */
+    const val VERSION_LABEL_SIZE = 13f
 
     /** v1.5-HUD-GLYPH-QA-01: 기준 화면을 다른 해상도(예: 320×480)로 비례 변환 — 겹침 검사용 */
     fun scaleFrame(frame: HudFrame, width: Int, height: Int): HudFrame {
@@ -628,7 +630,9 @@ object HudLayoutEngine {
         /** v1.5-AVATAR-BUBBLE-01: 화자별 사람 아이콘 + 좌우 꼬리 말풍선 렌더러(기본 OFF — 기존 레이아웃 유지) */
         avatarBubble: Boolean = false,
         /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 남은 시간(초) — 0이면 표시 안 함. 왼쪽 위 구석에 10→0 */
-        countdownSec: Int = 0
+        countdownSec: Int = 0,
+        /** v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 안경 대기 화면 구석에 작게 표시할 실제 설치 버전 — 예: `v1.7.4 · b12` */
+        versionLabel: String = ""
     ): HudFrame {
         val width = BASE_WIDTH.toInt()
         val height = BASE_HEIGHT.toInt()
@@ -795,6 +799,14 @@ object HudLayoutEngine {
             if (sub.isNotBlank()) {
                 val noteSize = NOTE_SIZE_BASE * scale
                 addMain(fitTextToWidth(sub, maxW, noteSize), cursorY + noteSize * 0.82f, noteSize, bold = false, shade = HudShade.NORMAL)
+            }
+            // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 대기 화면 구석에 실제 설치 버전을 작게 — 구버전 설치 여부를 1초에 확인
+            if (versionLabel.isNotBlank()) {
+                val vSize = VERSION_LABEL_SIZE * scale
+                addMain(
+                    fitTextToWidth(versionLabel, maxW, vSize), mainBottom - vSize * 0.24f - 2f, vSize,
+                    bold = false, shade = HudShade.DIM, align = HudAlign.RIGHT, x = width - pad, maxWidth = maxW
+                )
             }
         } else if (avatarBubble && !(subtitle.mode == HudMode.MY_PRON && subtitle.pronGuide.isNotBlank() &&
                 PronunciationGuide.decode(subtitle.pronGuide)?.hasMarkers == true)) {

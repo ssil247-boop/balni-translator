@@ -57,6 +57,8 @@ object Protocol {
     const val BUBBLE = "bub"
     /** v1.5: 조용한 곳 모드 ON */
     const val QUIET = "q"
+    /** v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 통역 세션 진행 중 여부 — 안경이 세션 중 조기 clear 를 무시하는 가드에 쓴다 */
+    const val SESSION_ACTIVE = "sa"
 
     const val STATUS_TEXT = "text"
     const val CONNECTED = "conn"
@@ -194,7 +196,9 @@ data class StatusMessage(
     /** v1.5: 화자별 아바타 + 꼬리 말풍선 렌더러 ON (기본 ON) */
     val bubble: Boolean = true,
     /** v1.5: 조용한 곳 모드 ON */
-    val quiet: Boolean = false
+    val quiet: Boolean = false,
+    /** v1.7.4: 통역 세션 진행 중 여부(구버전 폰 메시지에는 없는 키 — 없으면 true 로 본다) */
+    val sessionActive: Boolean = true
 )
 
 /**
@@ -355,7 +359,8 @@ object TranslatorCodec {
         sb.append(q(Protocol.IDLE)).append(':').append(s.idlePaused).append(',')
         sb.append(q(Protocol.OUTDOOR)).append(':').append(s.outdoor).append(',')
         sb.append(q(Protocol.BUBBLE)).append(':').append(s.bubble).append(',')
-        sb.append(q(Protocol.QUIET)).append(':').append(s.quiet)
+        sb.append(q(Protocol.QUIET)).append(':').append(s.quiet).append(',')
+        sb.append(q(Protocol.SESSION_ACTIVE)).append(':').append(s.sessionActive)
         sb.append('}')
         return sb.toString()
     }
@@ -381,7 +386,8 @@ object TranslatorCodec {
             idlePaused = map.bool(Protocol.IDLE),
             outdoor = map.bool(Protocol.OUTDOOR),
             bubble = if (map.containsKey(Protocol.BUBBLE)) map.bool(Protocol.BUBBLE) else true,
-            quiet = map.bool(Protocol.QUIET)
+            quiet = map.bool(Protocol.QUIET),
+            sessionActive = if (map.containsKey(Protocol.SESSION_ACTIVE)) map.bool(Protocol.SESSION_ACTIVE) else true
         )
     }
 

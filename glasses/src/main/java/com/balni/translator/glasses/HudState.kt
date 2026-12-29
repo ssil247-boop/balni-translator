@@ -29,11 +29,15 @@ data class HudState(
     /** 강조된 답장 번호(0-based) */
     val replySelected: Int = 0,
     /** 길게 두 번으로 켜는 터치 잠금 */
-    val touchLocked: Boolean = false
+    val touchLocked: Boolean = false,
+    /** v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 대기 화면 구석에 표시할 실제 설치 버전 — 예: `v1.7.4 · b12` */
+    val appVersionLabel: String = "",
+    /** v1.7.4: 마지막 자막을 받은 시각(elapsedRealtime) — 세션 중 조기 clear 레이스 가드용 */
+    val subtitleShownAtElapsed: Long = 0L
 ) {
     val hasSubtitle: Boolean get() = subtitle != null
 
-    fun withSubtitle(message: SubtitleMessage): HudState {
+    fun withSubtitle(message: SubtitleMessage, nowElapsed: Long = 0L): HudState {
         // v1.7-REPLY-WAIT-PAGE-KEEP-01: 답장 대기 중 같은 턴의 다음 페이지(page>1)로 넘어가면 답장 제안을 유지한다
         //  (새 턴 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다)
         val sameTurnPage = replyMessage != null && message.page > 1 &&
@@ -42,7 +46,8 @@ data class HudState(
             subtitle = message,
             retainedStrip = if (message.strip.isNotBlank()) message.strip else retainedStrip,
             replyMessage = if (sameTurnPage) replyMessage else null,
-            replySelected = if (sameTurnPage) replySelected else 0
+            replySelected = if (sameTurnPage) replySelected else 0,
+            subtitleShownAtElapsed = if (nowElapsed > 0L) nowElapsed else subtitleShownAtElapsed
         )
     }
 
@@ -112,6 +117,9 @@ data class HudState(
 
     /** v1.4 #21: 무음 자동 일시정지(대기) 중 */
     fun idlePausedForHud(): Boolean = status?.idlePaused == true
+
+    /** v1.7.4: 폰이 통역 세션 진행 중이라고 보고했는가(구버전 폰 메시지에는 없음 → true) */
+    fun sessionActiveForHud(): Boolean = status?.sessionActive ?: true
 
     /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 남은 시간(초, 10→0). 0이면 표시하지 않는다 */
     fun countdownForHud(): Int = (status?.count ?: 0).coerceIn(0, 10)

@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +29,7 @@ import com.balni.translator.shared.protocol.SubtitleMessage
 import com.balni.translator.shared.protocol.TapMessage
 import com.balni.translator.shared.hud.EcoModePolicy
 import com.balni.translator.shared.update.ApkTransfer
+import com.balni.translator.shared.v174.SubtitleWaitingPolicy
 import java.io.File
 
 /**
@@ -185,9 +188,18 @@ class HudActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v1.7.4-GLASSES-BLACK-OPTICAL-CHECK-01: 창·데코 뷰 바탕도 불투명 순수 검정으로 강제 — 합성 레이어 비침(옅은 녹색 잔광) 차단
+        try {
+            window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            window.decorView.setBackgroundColor(Color.BLACK)
+        } catch (_: Exception) {}
         setContentView(R.layout.activity_hud)
         goFullscreen()
         hudView = findViewById(R.id.hudView)
+        // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 대기 화면 구석에 실제 설치 버전을 작게 표시 — 구버전 설치 여부를 눈으로 확인
+        hudView.state = hudView.state.copy(
+            appVersionLabel = SubtitleWaitingPolicy.versionLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        )
 
         hudView.onSingleTap = { tapX, tapY ->
             // v1.4 #22: 잠들어 있었으면 1탭으로 즉시 깨운다
@@ -259,6 +271,11 @@ class HudActivity : AppCompatActivity() {
             },
             onClear = {
                 runOnUiThread {
+                    // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 세션 중 방금 받은 자막을 조기 clear 로 지우지 않는다(레이스 가드)
+                    val st = hudView.state
+                    if (SubtitleWaitingPolicy.shouldIgnoreClear(st.sessionActiveForHud(), st.subtitleShownAtElapsed, SystemClock.elapsedRealtime())) {
+                        return@runOnUiThread
+                    }
                     handler.removeCallbacks(clearSubtitleRunnable)
                     hudView.state = hudView.state.cleared()
                     lastHudActivityAt = SystemClock.elapsedRealtime()
@@ -336,7 +353,7 @@ class HudActivity : AppCompatActivity() {
         handler.removeCallbacks(clearStatusRunnable)
         // 새 자막이 오면 이전 답장 제안은 지운다 — 새 답장은 바로 뒤 `reply` 메시지로 온다
         // v1.7-REPLY-WAIT-PAGE-KEEP-01: 같은 턴의 다음 페이지(page>1)면 withSubtitle 이 답장 제안을 그대로 유지한다
-        hudView.state = hudView.state.withSubtitle(message)
+        hudView.state = hudView.state.withSubtitle(message, SystemClock.elapsedRealtime())
         touchHudActivity()
         val duration = message.durationMs.takeIf { it > 0 } ?: 8000L
         handler.postDelayed(clearSubtitleRunnable, duration)
@@ -347,6 +364,10 @@ class HudActivity : AppCompatActivity() {
     private fun applyStatus(status: StatusMessage) {
         handler.removeCallbacks(clearStatusRunnable)
         hudView.state = hudView.state.withStatus(status)
+        // v1.7.4: 폰이 세션 종료를 알리면(새 폰 앱의 sa=false) 남은 번역을 바로 지운다
+        if (!status.sessionActive && hudView.state.subtitle != null) {
+            hudView.state = hudView.state.cleared()
+        }
         // v1.4 #22: 배터리 절약 모드가 켜지거나 꺼지면 밝기를 바로 맞춘다
         applyBrightness()
         // v1.4 #22: 20분 휴식 배지 — 2.5초만 보여 주고 스스로 사라진다
