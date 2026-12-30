@@ -28,7 +28,7 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
-    const val USER_AGENT = "BalniTranslator/1.8.2"
+    const val USER_AGENT = "BalniTranslator/1.8.3"
 
     /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
     data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)
@@ -94,8 +94,12 @@ object LiveAudioPolicy {
     const val OUTPUT_SAMPLE_RATE = 24_000
     const val INPUT_MIME = "audio/pcm;rate=16000"
     const val OUTPUT_MIME = "audio/pcm;rate=24000"
-    /** 20ms 프레임 = 16000Hz × 2byte × 0.02s = 640 바이트 */
-    const val FRAME_MS = 20
+    /**
+     * v1.8.3 `v1.8.3-LIVE-CHUNK-100MS-OFFICIAL-01`: 공식 live-translate 문서(`Chunk Size and Latency`)
+     * "Send audio in chunks of 100ms" — 16kHz 16bit 모노 100ms = **3,200 바이트**
+     * (v1.8.2 까지 20ms = 640 바이트)
+     */
+    const val FRAME_MS = 100
     const val BYTES_PER_MS = 32
     const val FRAME_BYTES = FRAME_MS * BYTES_PER_MS
 
@@ -124,7 +128,7 @@ object LiveAudioPolicy {
     }
 }
 
-/** 임의 크기 PCM 스트림을 20ms(640바이트) 프레임으로 잘라 준다(나머지는 다음 호출로 이월) */
+/** 임의 크기 PCM 스트림을 100ms(3,200바이트) 프레임으로 잘라 준다(나머지는 다음 호출로 이월) */
 class LiveAudioFramer(private val frameBytes: Int = LiveAudioPolicy.FRAME_BYTES) {
     private val carry = ByteArrayOutputStream()
 
@@ -227,9 +231,10 @@ object LiveProtocol {
     fun buildAudioMessage(pcmBase64: String, mimeType: String = LiveAudioPolicy.INPUT_MIME): String =
         "{\"realtimeInput\":{\"audio\":{\"data\":${MiniJson.quote(pcmBase64)},\"mimeType\":${MiniJson.quote(mimeType)}}}}"
 
-    /** 직접 입력한 텍스트를 Live 세션에 보내기 */
-    fun buildTextMessage(text: String): String =
-        "{\"realtimeInput\":{\"text\":${MiniJson.quote(text)}}}"
+    // v1.8.3 `v1.8.3-LIVE-NO-TEXT-INPUT-GUARD-01`: 공식 live-translate 문서
+    //  "Only audio input is supported for translation. Text input is not supported."
+    //  — Live 세션에 텍스트를 보내는 빌더(`buildTextMessage` → realtimeInput.text)를 제거했다.
+    //  직접 입력 텍스트는 TranslatorRuntime.submitText 의 기존 번역 방식 경로로만 보낸다.
 
     /** 사용자 발화 끝 표시(수동 VAD) — 자동 VAD 사용 시에는 보내지 않는다 */
     fun buildAudioStreamEndMessage(): String = "{\"realtimeInput\":{\"audioStreamEnd\":true}}"
@@ -380,8 +385,11 @@ object LiveSessionPolicy {
         return if (r.isBlank()) FALLBACK_NOTICE else "$FALLBACK_NOTICE (${r.take(REASON_MAX)})"
     }
 
-    /** v1.8.2: 사유를 안내 줄에 붙일 때 최대 글자 수 */
-    const val REASON_MAX = 24
+    /**
+     * v1.8.3 `v1.8.3-LIVE-CLOSE-REASON-VISIBLE-01`: 사유를 안내 줄에 붙일 때 최대 글자 수 —
+     * v1.8.2 까지 24자라 Google 이 `1007` 과 함께 보내는 필드 오류 사유가 잘렸다 → 160자.
+     */
+    const val REASON_MAX = 160
 
     /**
      * v1.8.2 `v1.8.2-GEMINI-LIVE-WSS-URL-FIX-01`: 연결 예외를 **조용히 삼키지 않고** 리스너에 넘길 짧은 이유.

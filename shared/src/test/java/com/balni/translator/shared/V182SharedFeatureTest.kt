@@ -63,7 +63,7 @@ class V182SharedFeatureTest {
         assertTrue(req.contains("Sec-WebSocket-Version: 13\r\n"))
         assertTrue(req.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"))
         assertTrue(req.contains("x-goog-api-key: secret-key\r\n"))
-        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.2\r\n"))
+        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.3\r\n"))
         assertFalse("Origin 헤더는 필요 없다", req.contains("Origin:"))
         // 키가 든 헤더는 정확히 한 줄뿐
         assertEquals(1, req.split("\r\n").count { it.startsWith("x-goog-api-key:") })
@@ -83,7 +83,7 @@ class V182SharedFeatureTest {
         assertTrue(LiveSessionPolicy.isTransportError(0))
         assertFalse(LiveSessionPolicy.isTransportError(400))
         assertFalse(LiveSessionPolicy.isTransportError(429))
-        // 안내 줄에 넣을 짧은 이유 — 예외 이름만(24자 안에 통째로)
+        // 안내 줄에 넣을 짧은 이유 — 예외 이름만(REASON_MAX 160자 안에 통째로)
         assertEquals("MalformedURLException", LiveSessionPolicy.transportErrorReason(msg))
         assertEquals("전송 오류", LiveSessionPolicy.transportErrorReason("  "))
         assertEquals("SSLHandshakeException", LiveSessionPolicy.transportErrorReason("Live 연결 예외: SSLHandshakeException"))
@@ -92,12 +92,12 @@ class V182SharedFeatureTest {
         assertTrue(rn.startsWith(LiveSessionPolicy.RECONNECTING_NOTICE + " ("))
         assertTrue("사유 앞부분이 안내 줄에 보인다", rn.contains("Live 연결 예외:") && rn.length <= LiveSessionPolicy.RECONNECTING_NOTICE.length + 3 + LiveSessionPolicy.REASON_MAX)
         assertEquals(LiveSessionPolicy.RECONNECTING_NOTICE, LiveSessionPolicy.reconnectingNotice("  "))
-        // 사유가 길면 24자로 자른다
-        val long = "X".repeat(60)
-        assertEquals(LiveSessionPolicy.RECONNECTING_NOTICE + " (" + "X".repeat(24) + ")", LiveSessionPolicy.reconnectingNotice(long))
+        // 사유가 길면 REASON_MAX(160자 · v1.8.3에서 24→160 확대) 로 자른다
+        val long = "X".repeat(400)
+        assertEquals(LiveSessionPolicy.RECONNECTING_NOTICE + " (" + "X".repeat(LiveSessionPolicy.REASON_MAX) + ")", LiveSessionPolicy.reconnectingNotice(long))
         val fb = LiveSessionPolicy.fallbackNoticeForReason("MalformedURLException: unknown protocol: wss")
         assertTrue("폴백 안내에 예외 이름", fb.contains("MalformedURLException"))
-        assertTrue("사유는 24자로 자른다", fb.endsWith("(" + "MalformedURLException: unknown protocol: wss".take(LiveSessionPolicy.REASON_MAX) + ")"))
+        assertTrue("사유는 REASON_MAX 로 자른다", fb.endsWith("(" + "MalformedURLException: unknown protocol: wss".take(LiveSessionPolicy.REASON_MAX) + ")"))
         // 전송 계층 오류는 즉시 폴백 대상이 아니다(재연결 뒤 폴백)
         assertFalse(LiveSessionPolicy.shouldFallbackOnError(0))
     }

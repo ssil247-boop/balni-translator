@@ -93,6 +93,7 @@ import com.balni.translator.shared.v18.ReplayPartialPolicy
 import com.balni.translator.shared.v18.TtsSentencePolicy
 import com.balni.translator.shared.v18.TtsSentenceQueue
 import com.balni.translator.shared.v18.TurnOverrideGuardPolicy
+import com.balni.translator.shared.v183.LiveCloseReasonPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -1497,15 +1498,9 @@ object TranslatorRuntime {
         if (clean.isEmpty()) return
         if (pendingRequest) return
         if (!sessionActive) startSession()
-        // v1.8: Live 동시통역 중에는 입력한 글자를 Live 세션으로 보낸다
-        if (liveActive && liveClient?.isRunning() == true) {
-            liveClient?.sendText(clean)
-            lastSpeechAtMs = System.currentTimeMillis()
-            liveLastActivityAtMs = System.currentTimeMillis()
-            notice = "실시간 동시통역으로 보냈어요"
-            notifyListeners()
-            return
-        }
+        // v1.8.3 `LIVE-NO-TEXT-INPUT-GUARD-01`: 공식 live-translate 문서
+        //  "Only audio input is supported for translation. Text input is not supported."
+        //  — Live 세션에 텍스트를 보내지 않고(v1.8 의 realtimeInput.text 경로 제거) 기존 번역 방식 경로로 보낸다.
         val turn = turnMachine.turn
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
@@ -3478,7 +3473,8 @@ object TranslatorRuntime {
 
         override fun onAudio(base64: String, mimeType: String) {
             // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·폴백·세션 종료 뒤 늦게 도착한 Live 오디오는 재생하지 않는다
-            if (!liveActive || !sessionActive) return
+            // v1.8.3: 텍스트 직접 입력 등 기존 방식 요청이 진행 중이면 Live 출력과 겹치지 않게 쉰다
+            if (!liveActive || !sessionActive || pendingRequest) return
             liveAudioPlayer?.play(base64, mimeType)
         }
 
@@ -3579,9 +3575,9 @@ object TranslatorRuntime {
         }
     }
 
-    /** 폰 마이크·안경 마이크 PCM을 Live 세션으로 보낸다(20ms 프레임 · 16kHz) */
+    /** 폰 마이크·안경 마이크 PCM을 Live 세션으로 보낸다(100ms 프레임 · 16kHz — v1.8.3 공식 청크) */
     internal fun feedLiveAudio(pcm: ByteArray, offset: Int = 0, length: Int = pcm.size - offset) {
-        if (!liveActive || !sessionActive || feedbackMicActive) return
+        if (!liveActive || !sessionActive || pendingRequest || feedbackMicActive) return
         val now = System.currentTimeMillis()
         liveLastActivityAtMs = now
         val c = liveClient
@@ -3597,7 +3593,7 @@ object TranslatorRuntime {
     }
 
     private fun onLiveText(text: String, turnComplete: Boolean) {
-        if (!sessionActive || !liveActive) return
+        if (!sessionActive || !liveActive || pendingRequest) return
         liveLastActivityAtMs = System.currentTimeMillis()
         val acc = liveTextAcc ?: StringBuilder().also { liveTextAcc = it }
         if (text.isNotBlank()) {
@@ -3729,11 +3725,12 @@ object TranslatorRuntime {
     private fun onLiveError(code: Int, message: String) {
         Log.w(TAG, "Live 오류 code=$code")
         if (!liveActive) return
+        // v1.8.3 LIVE-CLOSE-REASON-VISIBLE-01: 1007 같은 CLOSE 코드 뒤의 Google 상세 사유를 안내 줄에 그대로 남긴다
         // v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 전송 계층 예외(code 0)는 이유를 그대로 안내 줄에 남긴다
         liveLastCloseReason = if (LiveSessionPolicy.isTransportError(code)) {
             LiveSessionPolicy.transportErrorReason(message)
         } else {
-            LiveSessionPolicy.failureCodeTag(code).ifBlank { "code=$code" }
+            LiveCloseReasonPolicy.noticeTag(code, message)
         }
         if (LiveSessionPolicy.isTransportError(code)) {
             // 소켓·TLS·프로토콜 예외 — 바로 폴백하지 않고 재연결(최대 2회) 뒤 사유와 함께 폴백한다.
@@ -3742,7 +3739,10 @@ object TranslatorRuntime {
         }
         if (LiveSessionPolicy.shouldFallbackOnError(code)) {
             val blockMs = if (code == 429) 10 * 60_000L else 60_000L
-            fallbackFromLive(LiveSessionPolicy.fallbackNotice(code), blockMs)
+            // 429 는 전용 한도 문구, 나머지는 코드+상세 사유(예: `종료 1007: <Google 필드 오류>`)를 그대로 보여 준다
+            val failNotice = if (code == 429) LiveSessionPolicy.fallbackNotice(code)
+                else LiveSessionPolicy.fallbackNoticeForReason(liveLastCloseReason)
+            fallbackFromLive(failNotice, blockMs)
         } else {
             scheduleLiveReconnect()
         }

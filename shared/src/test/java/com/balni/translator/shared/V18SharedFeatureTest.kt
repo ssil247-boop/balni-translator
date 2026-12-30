@@ -237,20 +237,21 @@ class V18SharedFeatureTest {
         val audio = LiveProtocol.buildAudioMessage("AAAA")
         assertTrue(audio.contains("\"realtimeInput\":{\"audio\":{\"data\":\"AAAA\""))
         assertTrue(audio.contains("audio/pcm;rate=16000"))
-        assertTrue(LiveProtocol.buildTextMessage("hi").contains("\"text\":\"hi\""))
+        // v1.8.3 LIVE-NO-TEXT-INPUT-GUARD-01: live-translate 는 오디오 입력만 지원 — 텍스트 빌더 제거
         assertTrue(LiveProtocol.buildAudioStreamEndMessage().contains("audioStreamEnd\":true"))
 
-        // 16kHz PCM → 20ms(640바이트) 프레임
+        // v1.8.3 LIVE-CHUNK-100MS-OFFICIAL-01: 16kHz PCM → 100ms(3,200바이트) 프레임
         val framer = LiveAudioFramer()
-        assertEquals(0, framer.push(ByteArray(500)).size)
-        assertEquals(500, framer.pendingBytes())
-        val f1 = framer.push(ByteArray(1000))
-        assertEquals(2, f1.size) // 500+1000=1500 → 2×640, 남음 220
-        assertEquals(640, f1[0].size)
-        assertEquals(220, framer.pendingBytes())
-        assertEquals(1, framer.push(ByteArray(420)).size)
+        assertEquals(0, framer.push(ByteArray(3_000)).size)
+        assertEquals(3_000, framer.pendingBytes())
+        val f1 = framer.push(ByteArray(4_000))
+        assertEquals(2, f1.size) // 3,000+4,000=7,000 → 2×3,200, 남음 600
+        assertEquals(3_200, f1[0].size)
+        assertEquals(600, framer.pendingBytes())
+        assertEquals(1, framer.push(ByteArray(2_600)).size)
         assertEquals(0, framer.pendingBytes())
-        assertEquals(20, LiveAudioPolicy.FRAME_MS)
+        assertEquals(100, LiveAudioPolicy.FRAME_MS)
+        assertEquals(3_200, LiveAudioPolicy.FRAME_BYTES)
         assertEquals(16_000, LiveAudioPolicy.INPUT_SAMPLE_RATE)
         assertEquals(24_000, LiveAudioPolicy.OUTPUT_SAMPLE_RATE)
         // 24kHz 보간 — 16kHz 샘플 n 개 → 1.5n 개

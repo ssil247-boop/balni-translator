@@ -1,5 +1,13 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.3 (2026-12-30) — versionCode 16 · Live 1007 종료 사유 표시 · 100ms 청크 · Live 텍스트 입력 가드
+
+### 실기기 `종료 1007` 사유 표시 1건(P0) + 공식 100ms 청크(P1) + 오디오 전용 가드(P2)
+- **⚡ `v1.8.3-LIVE-CLOSE-REASON-VISIBLE-01` (P0)**: 실기기 v1.8.2 스크린샷 `실시간(Live) 연결이 안 되어 기존 번역 방식으로 자동 전환했어요 (종료 1007)` — `wss://` 업그레이드·API 키 인증은 성공했고 Google `BidiGenerateContent` 가 JSON 필드 오류(`1007 INVALID_FRAME_PAYLOAD_DATA`)로 연결을 닫았다. 기존 코드는 CLOSE 프레임의 2바이트 코드만 읽고 `payload[2..]` 의 정확한 영문 사유를 버렸고, `tvNotice` 가 결과 카드 맨 아래에 숨어 스크롤해야만 보였다. → `LiveCloseReasonPolicy`(v183) · `GeminiLiveClient.closeReasonOf(payload)`(UTF-8 디코드 · 제어문자·개행 정리 · 160자) · `onClosed` 사유 `close:1007: <사유>` · `onError(1007, "Live WebSocket 종료 코드 1007: <사유>")` · `LiveSessionPolicy.REASON_MAX` **24 → 160** 으로 필드명 비절단 · `TranslatorRuntime.onLiveError` 가 `종료 1007: <사유>` 를 만들고 `fallbackNoticeForReason` 로 폴백 안내 줄에 그대로 표시 · **`tvNotice` 를 메인 화면 상단(상태·음량 줄 바로 아래, 스크롤 밖 root)** 으로 이동.
+- **🎚️ `v1.8.3-LIVE-CHUNK-100MS-OFFICIAL-01` (P1)**: 공식 live-translate 문서(`Chunk Size and Latency: Send audio in chunks of 100ms`, 3,200 bytes)에 맞춰 `LiveAudioPolicy.FRAME_MS` **20 → 100** (`FRAME_BYTES` 640 → **3,200**).
+- **🚫 `v1.8.3-LIVE-NO-TEXT-INPUT-GUARD-01` (P2)**: 공식 문서 `"Only audio input is supported for translation. Text input is not supported."` — `LiveProtocol.buildTextMessage`·`GeminiLiveClient.sendText` 제거, `submitText` 의 Live `realtimeInput.text` 경로 제거(직접 입력은 기존 번역 경로). 텍스트 요청 중에는 Live 마이크 입력(`feedLiveAudio`)·오디오 출력(`onAudio`)·자막(`onLiveText`)을 쉬어 겹치지 않게 함.
+- 검증: JVM **470건(debug)/470건(release)=940건 0 fail** — 신규 `V183SharedFeatureTest`(6)·`V183PhoneAuditTest`(5). `HudOverlapChecker` 겹침 0 · `HudView.onDraw` 렌더 PNG 4장 `/workspace/downloads/balni_translator_v1_8_3/`(순검정 97.66% 대기 · alpha<255 0 · `v1.8.3 · b16`). 서명 `e1044484…7a8462` 유지(versionCode 16 / versionName 1.8.3). 실제 Google Live 세션의 1007 필드 오류 문구·100ms 청크 체감은 실기기·실 API 키 미확인(adb 0대).
+
 ## v1.8.2 (2026-12-30) — versionCode 15 · Gemini Live WSS 주소 수정 · 실시간 저지연 · 안경 바탕 순검정 강제
 
 ### 실기기 `⚡` 미표시 확정 버그 1건 + 저지연 지시 1건 + 안경 배경 조사·강화 1건

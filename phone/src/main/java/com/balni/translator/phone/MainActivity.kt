@@ -385,6 +385,15 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(tvMicMeter)
 
+        // v1.8.3 `LIVE-CLOSE-REASON-VISIBLE-01`: 안내·오류·종료 사유를 스크롤 없이 즉시 보도록 메인 화면 상단 고정
+        //  (v1.8.2 까지 결과 카드 맨 아래 tvNotice — 대화 카드에 묻혀 스크롤해야만 보였다)
+        tvNotice = textView("", 14f, R.color.warn_text, bold = true).apply {
+            id = R.id.tvNotice
+            setPadding(0, 0, 0, dp(8))
+            visibility = View.GONE
+        }
+        root.addView(tvNotice)
+
         // v1.6-VOICE-FEEDBACK-TAB-01: [🎤 통역] [🎙 음성제보] 탭
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -841,11 +850,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(btnReplyCustomSpeak, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
         })
-        tvNotice = textView("", 14f, R.color.warn_text).apply {
-            id = R.id.tvNotice
-            setPadding(0, dp(6), 0, 0)
-        }
-        card.addView(tvNotice)
+        // v1.8.3: tvNotice 는 메인 화면 상단(root)으로 이동됨
         // v1.2 P0-11: 오류 원터치 복구 — 다시 말하기 / 권한 설정 열기
         btnRetry = Button(this).apply {
             id = R.id.btnRetry
@@ -1568,7 +1573,10 @@ class MainActivity : AppCompatActivity() {
             rt.echoGuard.isReadingLocked(now) -> "🔒 읽는 동안 마이크가 잠겼어요 — 1탭 또는 '우리말/외국어' 버튼으로 계속"
             else -> ""
         }
-        tvNotice.visibility = if (tvNotice.text.isNullOrBlank()) View.GONE else View.VISIBLE
+        tvNotice.visibility = if (tvNotice.text.isNullOrBlank() || tabFeedbackSelected) View.GONE else View.VISIBLE
+        if (tvNotice.visibility == View.VISIBLE) {
+            tvNotice.setTextColor(col(if (rt.lastError.isNotBlank()) R.color.warn_text else R.color.primary))
+        }
         // v1.2 P0-11: 오류 원터치 복구 버튼
         btnRetry.visibility = if (rt.lastError.isNotBlank() && !rt.lastError.contains("권한")) View.VISIBLE else View.GONE
         btnOpenSettings.visibility = if (rt.lastError.contains("권한")) View.VISIBLE else View.GONE

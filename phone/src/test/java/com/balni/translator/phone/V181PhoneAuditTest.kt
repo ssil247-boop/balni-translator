@@ -26,10 +26,10 @@ class V181PhoneAuditTest {
     @Test fun `v1_8_1 완결성 - 버전 1_8_1 code 14 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 15"))
-        assertTrue(p.contains("versionName = \"1.8.2\""))
-        assertTrue(g.contains("versionCode = 15"))
-        assertTrue(g.contains("versionName = \"1.8.2\""))
+        assertTrue(p.contains("versionCode = 16"))
+        assertTrue(p.contains("versionName = \"1.8.3\""))
+        assertTrue(g.contains("versionCode = 16"))
+        assertTrue(g.contains("versionName = \"1.8.3\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
@@ -96,7 +96,7 @@ class V181PhoneAuditTest {
         assertTrue("onServiceStopped 에서 flushTts", rt.substringAfter("internal fun onServiceStopped(serviceToken: Long)").take(2_000).contains("TranslatorService.flushTts(appContext)"))
 
         // Live 오디오 콜백은 세션·liveActive 확인 뒤에만 재생
-        assertTrue(rt.contains("if (!liveActive || !sessionActive) return\n            liveAudioPlayer?.play(base64, mimeType)"))
+        assertTrue(rt.contains("if (!liveActive || !sessionActive || pendingRequest) return"))
         val client = phoneSrc("GeminiLiveClient.kt")
         assertTrue("LiveAudioPlayer released 가드", client.contains("@Volatile private var released = false"))
         assertTrue(client.contains("fun flush()"))

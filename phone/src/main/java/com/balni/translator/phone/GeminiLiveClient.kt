@@ -13,6 +13,7 @@ import com.balni.translator.shared.v18.LiveServerEvent
 import com.balni.translator.shared.v18.LiveSessionPolicy
 import com.balni.translator.shared.v18.WebSocketFrameCodec
 import com.balni.translator.shared.v182.LiveLowLatencyPolicy
+import com.balni.translator.shared.v183.LiveCloseReasonPolicy
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -27,7 +28,7 @@ import javax.net.ssl.SSLSocketFactory
  *
  *  · 외부 라이브러리 없이 `SSLSocket` 위에 RFC 6455 WebSocket 을 직접 구현한다([WebSocketFrameCodec], [LiveProtocol]).
  *  · API 키는 URL 이 아니라 업그레이드 요청의 `x-goog-api-key` 헤더로만 보낸다([LiveEndpointPolicy]).
- *  · 20ms(640바이트) 16kHz PCM 조각을 base64 로 감싸 `realtimeInput.audio` 로 보내고,
+ *  · 100ms(3,200바이트 · v1.8.3 `LIVE-CHUNK-100MS-OFFICIAL-01`) 16kHz PCM 조각을 base64 로 감싸 `realtimeInput.audio` 로 보내고,
  *    서버의 텍스트 자막·24kHz PCM 오디오·goAway·세션 재개 핸들·오류를 [Listener] 로 알린다.
  *  · 실제 Google Live 엔드포인트와의 연결·음질은 이 작업 환경에서 키가 없어 미확인이다(프로토콜·프레이밍은 JVM 테스트로 검증).
  */
@@ -131,10 +132,12 @@ class GeminiLiveClient(
                     WebSocketFrameCodec.OP_PING -> sendFrame(WebSocketFrameCodec.OP_PONG, frame.payload)
                     WebSocketFrameCodec.OP_CLOSE -> {
                         // v1.8.1: 종료 코드(1000 정상 · 1008 정책/120초 무입력 등)를 읽어 사유로 남긴다
+                        // v1.8.3-LIVE-CLOSE-REASON-VISIBLE-01: 코드 뒤 UTF-8 사유(Google 이 보내는 정확한 필드 오류)를 버리지 않는다
                         val closeCode = closeCodeOf(frame.payload)
-                        reason = if (closeCode > 0) "close:$closeCode" else "server_close"
+                        val detail = closeReasonOf(frame.payload)
+                        reason = LiveCloseReasonPolicy.closeReasonString(closeCode, detail)
                         if (closeCode > 0 && closeCode != 1000) {
-                            listener.onError(closeCode, "Live WebSocket 종료 코드 $closeCode")
+                            listener.onError(closeCode, LiveCloseReasonPolicy.closeErrorMessage(closeCode, detail))
                         }
                         break
                     }
@@ -172,6 +175,12 @@ class GeminiLiveClient(
         if (payload.size < 2) return 0
         return ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
     }
+
+    /**
+     * v1.8.3 `LIVE-CLOSE-REASON-VISIBLE-01`: Close 페이로드 앞 2바이트 코드 뒤의 UTF-8 사유.
+     * 길이 > 2 일 때만 읽고, 제어문자·개행 정리 후 최대 160자([LiveCloseReasonPolicy.closeReasonOf]).
+     */
+    private fun closeReasonOf(payload: ByteArray): String = LiveCloseReasonPolicy.closeReasonOf(payload)
 
     private fun readHttpHeaders(input: InputStream): String {
         val sb = StringBuilder()
@@ -213,7 +222,7 @@ class GeminiLiveClient(
         }
     }
 
-    /** 폰 마이크 PCM(16kHz)을 20ms 프레임으로 잘라 전송한다 */
+    /** 폰 마이크 PCM(16kHz)을 100ms(3,200바이트) 프레임으로 잘라 전송한다 */
     fun sendAudio(pcm: ByteArray, offset: Int = 0, length: Int = pcm.size - offset) {
         if (!running || out == null) return
         val frames = framer.push(pcm, offset, length)
@@ -222,10 +231,8 @@ class GeminiLiveClient(
         }
     }
 
-    fun sendText(text: String) {
-        if (text.isBlank()) return
-        sendTextFrame(LiveProtocol.buildTextMessage(text))
-    }
+    // v1.8.3 `LIVE-NO-TEXT-INPUT-GUARD-01`: 공식 live-translate 는 오디오 입력만 지원한다
+    //  — Live 세션으로 텍스트를 보내는 sendText 경로를 제거했다(직접 입력은 기존 번역 방식으로).
 
     fun close() {
         running = false

@@ -17,7 +17,7 @@ import java.io.File
  * v1.8.2 (`versionCode 15`) 안경 계약 —
  *  · `v1.8.2-GLASSES-BG-HARD-BLACK-01`: `HudView.bgPaint` 순검정(alpha=255) 강제(SRC·비안티앨리어스·비디더)
  *    · `window.setFormat(PixelFormat.OPAQUE)` 로 불투명 표면 고정 · 내비와 같은 wake 플래그
- *  · 대기 화면 `v1.8.2 · b15` · 모든 글자·박스·선이 불투명(alpha=255) · 채움 박스 0건 · 겹침 0건
+ *  · 대기 화면 `v1.8.3 · b16` · 모든 글자·박스·선이 불투명(alpha=255) · 채움 박스 0건 · 겹침 0건
  */
 class V182GlassesTest {
 
@@ -61,8 +61,8 @@ class V182GlassesTest {
     }
 
     @Test fun `v1_8_2 ② 픽셀 계약 - 바탕 0xFF000000 · 반투명_채움 박스 0건 · 모든 색 alpha 255 · v1_8_2 b15`() {
-        val label = SubtitleWaitingPolicy.versionLabel("1.8.2", 15)
-        assertEquals("v1.8.2 · b15", label)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.3", 16)
+        assertEquals("v1.8.3 · b16", label)
 
         val waiting = HudLayoutEngine.build(
             null,
@@ -71,7 +71,7 @@ class V182GlassesTest {
             versionLabel = label
         )
         assertEquals(0xFF000000.toInt(), waiting.background)
-        assertNotNull("대기 화면 버전 표기 v1.8.2 · b15", waiting.texts.firstOrNull { it.text == "v1.8.2 · b15" })
+        assertNotNull("대기 화면 버전 표기 v1.8.3 · b16", waiting.texts.firstOrNull { it.text == "v1.8.3 · b16" })
         assertTrue("대기 화면 글자 모두 불투명", waiting.texts.all { (it.shade.argb ushr 24) == 0xFF })
         assertTrue("채움 박스 0건", waiting.boxes.none { it.filled })
         assertTrue("박스·선·말풍선 모두 불투명", (waiting.boxes.map { it.shade } + waiting.rules.map { it.shade } + waiting.bubbles.map { it.shade }).all { (it.argb ushr 24) == 0xFF })
