@@ -6,13 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -27,6 +27,7 @@ import com.balni.translator.shared.protocol.HudMode
 import com.balni.translator.shared.protocol.StatusMessage
 import com.balni.translator.shared.protocol.SubtitleMessage
 import com.balni.translator.shared.protocol.TapMessage
+import com.balni.translator.shared.hud.BrightnessSyncPolicy
 import com.balni.translator.shared.hud.EcoModePolicy
 import com.balni.translator.shared.update.ApkTransfer
 import com.balni.translator.shared.v174.SubtitleWaitingPolicy
@@ -118,15 +119,76 @@ class HudActivity : AppCompatActivity() {
         scheduleSleep()
     }
 
-    /** v1.4 #22: 화면 밝기 — 저전력 15% > 배터리 절약 모드(잠들면 최저) > 기본. v1.5: 야외 프리셋 1.0 */
+    /** 안경 시스템 기본 밝기 원값 — v1.8 #16: Balni 내비의 BrightnessSyncPolicy 와 동일하게 시스템 밝기를 읽어 창 밝기를 연동한다 */
+    private var lastSystemBrightnessRaw: Int = -1
+    private var baseBrightnessObserver: ContentObserver? = null
+
+    private fun readSystemBrightness(): Int {
+        return try {
+            val raw = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+            if (raw > 0) raw else {
+                val f = Settings.System.getFloat(contentResolver, "screen_brightness_float", -1f)
+                if (f > 0f) kotlin.math.round(f * 255f).toInt() else -1
+            }
+        } catch (_: Exception) { -1 }
+    }
+
+    private fun startBaseBrightnessSync() {
+        try {
+            applyBrightness()
+            if (baseBrightnessObserver == null) {
+                val obs = object : ContentObserver(mainHandler) {
+                    override fun onChange(selfChange: Boolean) {
+                        val raw = readSystemBrightness()
+                        if (BrightnessSyncPolicy.changed(lastSystemBrightnessRaw, raw)) applyBrightness()
+                    }
+                }
+                baseBrightnessObserver = obs
+                contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), true, obs)
+                contentResolver.registerContentObserver(Settings.System.getUriFor("screen_brightness_float"), true, obs)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun stopBaseBrightnessSync() {
+        try { baseBrightnessObserver?.let { contentResolver.unregisterContentObserver(it) } } catch (_: Exception) {}
+        baseBrightnessObserver = null
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * v1.8 #16: 화면 밝기 — Balni 내비(rokid-maps)와 동일하게 안경 시스템 기본 밝기(`Settings.System.SCREEN_BRIGHTNESS`)를
+     * 따른다. 시스템 값을 못 읽을 때만 EcoModePolicy 폴백(저전력 > 배터리 절약 > 야간)을 쓴다.
+     * 그 위에 이 앱의 프리셋(절전 0.02 · 저전력 0.2 · 야외 1.0 · 배터리 절약 0.5 상한)을 얹는다 — MicroLED 잔광 최소화.
+     */
     private fun applyBrightness() {
         try {
             val eco = hudView.state.ecoModeForHud()
             val outdoorNow = hudView.state.outdoorModeForHud()
-            val level = if (outdoorNow && !sleeping && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
+            // v1.5-BRIGHT-OUTDOOR-01: 야외 프리셋(잠들면 최저) 폴백 — 시스템 밝기를 못 읽을 때만
+            val fallback = if (outdoorNow && !sleeping && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
             else EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)
-            window.attributes = window.attributes.apply {
-                screenBrightness = if (level < 0f) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level
+            val sysRaw = readSystemBrightness()
+            val target = BrightnessSyncPolicy.target(
+                systemRaw = sysRaw,
+                fallback = fallback,
+                ecoOn = eco,
+                sleeping = sleeping,
+                lowBattery = lowBatteryActive,
+                outdoor = outdoorNow && !sleeping && !lowBatteryActive
+            )
+            if (target < 0f) {
+                window.attributes = window.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                return
+            }
+            lastSystemBrightnessRaw = sysRaw
+            val lp = window.attributes
+            if (BrightnessSyncPolicy.needsApply(lp.screenBrightness, target)) {
+                lp.screenBrightness = target
+                window.attributes = lp
             }
         } catch (_: Exception) {}
     }
@@ -188,11 +250,7 @@ class HudActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // v1.7.4-GLASSES-BLACK-OPTICAL-CHECK-01: 창·데코 뷰 바탕도 불투명 순수 검정으로 강제 — 합성 레이어 비침(옅은 녹색 잔광) 차단
-        try {
-            window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-            window.decorView.setBackgroundColor(Color.BLACK)
-        } catch (_: Exception) {}
+        // v1.8 #16: Balni 내비와 1:1 동일 — 창·데코 뷰 배경을 따로 칠하지 않는다(테마 windowBackground #000000 + HudView bgPaint drawRect).
         setContentView(R.layout.activity_hud)
         goFullscreen()
         hudView = findViewById(R.id.hudView)
@@ -284,7 +342,8 @@ class HudActivity : AppCompatActivity() {
             },
             onReply = { message ->
                 runOnUiThread {
-                    handler.removeCallbacks(clearSubtitleRunnable)
+                    // v1.8 S2-T06: clear_reply(message==null)는 자막 자동 소멸 타이머를 취소하지 않는다
+                    if (message != null) handler.removeCallbacks(clearSubtitleRunnable)
                     hudView.state = hudView.state.withReply(message).withReplySelected(message?.selected?.coerceAtLeast(0) ?: 0)
                     touchHudActivity()
                 }
@@ -320,6 +379,8 @@ class HudActivity : AppCompatActivity() {
         }
         sendStickyBattery()
         handler.postDelayed(batteryStaleCheck, 30_000L)
+        // v1.8 #16: 안경 시스템 기본 밝기 실시간 연동 시작(내비와 동일)
+        try { startBaseBrightnessSync() } catch (_: Exception) {}
         requestPermissions()
         btClient.start()
     }
@@ -512,6 +573,7 @@ class HudActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try { stopBaseBrightnessSync() } catch (_: Exception) {}
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)

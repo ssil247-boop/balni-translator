@@ -31,8 +31,9 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
-            android:screenOrientation="portrait"
-            android:launchMode="singleTask">
+            android:screenOrientation="nosensor"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.BalniTranslatorGlasses.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

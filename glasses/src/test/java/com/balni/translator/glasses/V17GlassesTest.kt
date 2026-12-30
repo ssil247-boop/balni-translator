@@ -8,6 +8,7 @@ import com.balni.translator.shared.protocol.ReplyOption
 import com.balni.translator.shared.protocol.StatusMessage
 import com.balni.translator.shared.protocol.SubtitleMessage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,16 +27,16 @@ class V17GlassesTest {
         projectFile("glasses", "src/main/java/com/balni/translator/glasses/$name").readText()
 
     @Test fun `v1_7_3 HudView - 순수 검정(#000000) 바탕 강제 원복 · 뷰 바탕 검정 · 채움 박스 없음`() {
-        // v1.7.3-HUD-FORCE-PURE-BLACK-01: v1.7 투명 바탕을 원복 — 단색 녹색 MicroLED 는 #000000(LED OFF)이 사람 눈에 투명
+        // v1.7.3-HUD-FORCE-PURE-BLACK-01 → v1.8 #16: Balni 내비와 1:1 동일 — FILL #000000 bgPaint 로 drawRect
         val src = glassesSrc("HudView.kt")
-        assertTrue("뷰 바탕 불투명 검정", src.contains("setBackgroundColor(Color.BLACK)"))
-        assertTrue("투명 뷰 바탕 제거", !src.contains("setBackgroundColor(Color.TRANSPARENT)"))
-        val drawIdx = src.indexOf("canvas.drawColor(Color.BLACK)")
+        assertTrue("v1.8: FILL 검정 bgPaint", src.contains("private val bgPaint = Paint().apply {") && src.contains("style = Paint.Style.FILL"))
+        assertFalse("투명 뷰 바탕 제거", src.contains("setBackgroundColor(Color.TRANSPARENT)"))
+        assertFalse("v1.8: 뷰 setBackgroundColor 제거(내비 동일)", src.contains("setBackgroundColor(Color.BLACK)"))
+        val drawIdx = src.indexOf("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)")
         val buildIdx = src.indexOf("val frame = buildFrame(width, height)", drawIdx)
-        assertTrue("onDraw 안에서 순수 검정 클리어", drawIdx > 0)
-        assertTrue("drawColor 가 프레임 계산보다 먼저(첫 그리기 문장)", buildIdx > drawIdx)
-        assertTrue("전체 화면 바탕 사각형을 그리지 않는다", !src.contains("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)"))
-        assertTrue("bgPaint 제거", !src.contains("private val bgPaint"))
+        assertTrue("onDraw 안에서 순수 검정 채움", drawIdx > 0)
+        assertTrue("drawRect 가 프레임 계산보다 먼저(첫 그리기 문장)", buildIdx > drawIdx)
+        assertFalse("v1.8: drawColor 제거", src.contains("canvas.drawColor(Color.BLACK)"))
 
         val state = HudState(status = StatusMessage(connected = true, batteryPercent = 72, turn = "other"), btConnected = true, batteryPercent = 66)
             .withSubtitle(
@@ -62,7 +63,9 @@ class V17GlassesTest {
         assertTrue(theme.contains("android:windowContentOverlay"))
         assertTrue("windowBackground 리터럴 #000000", theme.contains("<item name=\"android:windowBackground\">#000000</item>"))
         assertTrue("colorBackground 리터럴 #000000", theme.contains("<item name=\"android:colorBackground\">#000000</item>"))
-        assertTrue("반투명 창 아님", theme.contains("<item name=\"android:windowIsTranslucent\">false</item>"))
+        assertTrue("v1.8 내비 동일: windowIsTranslucent 항목 없음", !theme.contains("android:windowIsTranslucent"))
+        assertTrue("v1.8 내비 동일: Fullscreen 스타일", theme.contains("Theme.BalniTranslatorGlasses.Fullscreen"))
+        assertTrue("windowFullscreen", theme.contains("<item name=\"android:windowFullscreen\">true</item>"))
         val layout = projectFile("glasses", "src/main/res/layout/activity_hud.xml").readText()
         assertTrue("레이아웃 루트 #000000", layout.contains("android:background=\"#000000\""))
         assertTrue("레이아웃 투명 제거", !layout.contains("@android:color/transparent"))

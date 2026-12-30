@@ -34,10 +34,10 @@ class V174PhoneAuditTest {
     @Test fun `v1_7_4 완결성 - 버전 1_7_4 code 12 · 폰·안경 동일 · R8 축소·같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 12"))
-        assertTrue(p.contains("versionName = \"1.7.4\""))
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.7.4\""))
+        assertTrue(p.contains("versionCode = 13"))
+        assertTrue(p.contains("versionName = \"1.8\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.8\""))
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
         assertTrue(g.contains("isMinifyEnabled = true"))
@@ -88,13 +88,16 @@ class V174PhoneAuditTest {
         assertTrue(ha.contains("if (!status.sessionActive && hudView.state.subtitle != null)"))
     }
 
-    @Test fun `v1_7_4 P1 ③ 안경 순수 검정 - HudActivity 창·데코 검정 강제`() {
+    @Test fun `v1_7_4 P1 ③ 안경 순수 검정 - v1_8 #16 내비와 1_1 통일(HudView bgPaint drawRect·창 배경 직접 지정 제거)`() {
         val ha = glassesSrc("HudActivity.kt")
-        assertTrue(ha.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
-        assertTrue(ha.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
-        assertTrue(ha.contains("import android.graphics.drawable.ColorDrawable"))
+        // v1.8 #16 v1.7.5-GLASSES-BG-PARITY-WITH-NAVI-01: 내비와 동일 구조로 통일 — 창·데코 배경 직접 지정 제거
+        assertFalse(ha.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
+        assertFalse(ha.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
+        assertTrue(ha.contains("BrightnessSyncPolicy.target("))
         val hv = glassesSrc("HudView.kt")
-        assertTrue(hv.contains("canvas.drawColor(Color.BLACK)"))
+        assertTrue(hv.contains("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)"))
+        assertTrue(hv.contains("private val bgPaint = Paint().apply {"))
+        assertFalse(hv.contains("canvas.drawColor(Color.BLACK)"))
     }
 
     @Test fun `v1_7_4 P1 ⑤ 꼬리 무음 - chunk 뒤 침묵 final 차단(폰·안경 경로)`() {

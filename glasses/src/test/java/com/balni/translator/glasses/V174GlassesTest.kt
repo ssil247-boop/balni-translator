@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * v1.7.4 (`versionCode 12`) 안경 계약 —
- * ② `v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01` 대기 화면 실제 설치 버전(`v1.7.4 · b12`) · 세션 중 조기 clear 가드 · 상태 `sa`
+ * ② `v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01` 대기 화면 실제 설치 버전(`v1.8 · b13`) · 세션 중 조기 clear 가드 · 상태 `sa`
  * ③ `v1.7.4-GLASSES-BLACK-OPTICAL-CHECK-01` 창·데코 바탕 불투명 순수 검정 강제 · 렌더 프레임 배경 `0xFF000000`
  */
 class V174GlassesTest {
@@ -36,10 +36,10 @@ class V174GlassesTest {
         assertTrue(hs.contains("val appVersionLabel: String = \"\""))
         assertTrue(hs.contains("val subtitleShownAtElapsed: Long = 0L"))
         assertTrue(hs.contains("fun sessionActiveForHud(): Boolean = status?.sessionActive ?: true"))
-        val expected = SubtitleWaitingPolicy.versionLabel("1.7.4", 12)
-        assertEquals("v1.7.4 · b12", expected)
+        val expected = SubtitleWaitingPolicy.versionLabel("1.8", 13)
+        assertEquals("v1.8 · b13", expected)
 
-        val label = SubtitleWaitingPolicy.versionLabel("1.7.4", 12)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8", 13)
         var state = HudState(
             status = StatusMessage(connected = true, batteryPercent = 72, turn = "other", sessionActive = true),
             btConnected = true,
@@ -63,7 +63,7 @@ class V174GlassesTest {
             countdownSec = state.countdownForHud(),
             versionLabel = state.appVersionLabel
         )
-        assertTrue("대기 화면 버전 표기", frame.texts.any { it.text == "v1.7.4 · b12" && it.sizePx == 13f })
+        assertTrue("대기 화면 버전 표기", frame.texts.any { it.text == "v1.8 · b13" && it.sizePx == 13f })
         assertTrue("겹침 0건: ${HudOverlapChecker.check(frame)}", HudOverlapChecker.check(frame).isEmpty())
         assertEquals("배경 0xFF000000", 0xFF000000.toInt(), frame.background)
         assertTrue("채움 박스 0", frame.boxes.none { it.filled })
@@ -77,7 +77,7 @@ class V174GlassesTest {
             nowElapsed = 5_000L
         )
         assertEquals("자막 받은 시각 기록", 5_000L, state.subtitleShownAtElapsed)
-        assertTrue("appVersionLabel 은 copy 에서도 유지", state.appVersionLabel == "v1.7.4 · b12")
+        assertTrue("appVersionLabel 은 copy 에서도 유지", state.appVersionLabel == "v1.8 · b13")
         val subFrame = HudLayoutEngine.build(
             subtitle = state.subtitle,
             status = state.effectiveStatus(),
@@ -87,31 +87,38 @@ class V174GlassesTest {
             stripText = state.stripForHud(),
             versionLabel = state.appVersionLabel
         )
-        assertTrue(subFrame.texts.none { it.text == "v1.7.4 · b12" })
+        assertTrue(subFrame.texts.none { it.text == "v1.8 · b13" })
         assertTrue("자막 프레임 겹침 0건: ${HudOverlapChecker.check(subFrame)}", HudOverlapChecker.check(subFrame).isEmpty())
         assertEquals(0xFF000000.toInt(), subFrame.background)
     }
 
-    @Test fun `v1_7_4 P0 HudActivity - 창·데코 바탕 순수 검정 강제 · 세션 중 조기 clear 가드 · 세션 종료 시 자막 제거`() {
+    @Test fun `v1_7_4 P0 HudActivity - 세션 중 조기 clear 가드 · 세션 종료 시 자막 제거`() {
         val src = glassesSrc("HudActivity.kt")
-        assertTrue(src.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
-        assertTrue(src.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
+        // v1.8 #16: 내비와 1:1 통일 — 창·데코 배경 직접 칠하기 제거
+        assertFalse("v1.8: 창 배경 직접 지정 제거", src.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
+        assertFalse("v1.8: 데코 배경 직접 지정 제거", src.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
         assertFalse("투명 바탕 금지", src.contains("Color.TRANSPARENT"))
+        assertTrue("v1.8: 내비와 동일 BrightnessSyncPolicy 연동", src.contains("BrightnessSyncPolicy.target("))
+        assertTrue("v1.8: 시스템 밝기 원값 읽기", src.contains("Settings.System.SCREEN_BRIGHTNESS"))
         val onCreate = src.substring(src.indexOf("override fun onCreate"), src.indexOf("private fun sendBatteryThrottled"))
         assertTrue("onCreate 에서 버전 라벨 설정", onCreate.contains("SubtitleWaitingPolicy.versionLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)"))
-        assertTrue("onCreate 데코 검정", onCreate.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
+        assertTrue("v1.8: 밝기 연동 시작", onCreate.contains("startBaseBrightnessSync()"))
         assertTrue("clear 수신 가드", src.contains("SubtitleWaitingPolicy.shouldIgnoreClear(st.sessionActiveForHud(), st.subtitleShownAtElapsed, SystemClock.elapsedRealtime())"))
         assertTrue("세션 종료(sa=false) 시 자막 제거", src.contains("if (!status.sessionActive && hudView.state.subtitle != null)"))
         assertTrue("자막 시각 기록", src.contains("hudView.state.withSubtitle(message, SystemClock.elapsedRealtime())"))
-        // 테마·레이아웃은 리터럴 #000000 유지
+        // v1.8 #16: 테마·매니페스트는 내비 Theme.RokidGlasses 와 동일 구조
         val theme = projectFile("glasses", "src/main/res/values/themes.xml").readText()
         assertTrue(theme.contains("<item name=\"android:windowBackground\">#000000</item>"))
-        assertTrue(theme.contains("<item name=\"android:windowIsTranslucent\">false</item>"))
+        assertTrue(theme.contains("<item name=\"android:colorBackground\">#000000</item>"))
+        assertTrue(theme.contains("Theme.BalniTranslatorGlasses.Fullscreen"))
+        val manifest = projectFile("glasses", "src/main/AndroidManifest.xml").readText()
+        assertTrue("v1.8: 화면 방향 nosensor 통일", manifest.contains("android:screenOrientation=\"nosensor\""))
+        assertTrue("v1.8: Fullscreen 테마 적용", manifest.contains("@style/Theme.BalniTranslatorGlasses.Fullscreen"))
     }
 
     @Test fun `v1_7_4 P0 HUD 순수 검정 렌더 - 프레임 배경 0xFF000000 · 대기·자막·긴급 조합 겹침 0건`() {
         val cases = listOf(
-            HudLayoutEngine.build(null, StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true, versionLabel = "v1.7.4 · b12"),
+            HudLayoutEngine.build(null, StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true, versionLabel = "v1.8 · b13"),
             HudLayoutEngine.build(
                 SubtitleMessage(mode = HudMode.OTHER_KO, main = "예약하셨나요? 창가 자리로 부탁드려요", badge = "[EN → KO] 상대 말", turn = "other"),
                 StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true
@@ -130,7 +137,7 @@ class V174GlassesTest {
             assertTrue("겹침 0건: ${HudOverlapChecker.check(f)}", HudOverlapChecker.check(f).isEmpty())
         }
         val waiting = cases[0]
-        assertNotNull(waiting.texts.firstOrNull { it.text == "v1.7.4 · b12" })
+        assertNotNull(waiting.texts.firstOrNull { it.text == "v1.8 · b13" })
         assertNull("자막 없음", waiting.texts.firstOrNull { it.text == "예약하셨나요? 창가 자리로 부탁드려요" })
         // 320×480 비례 화면에서도 겹침 0
         val scaled = HudLayoutEngine.scaleFrame(waiting, 320, 480)
@@ -139,8 +146,8 @@ class V174GlassesTest {
 
     @Test fun `v1_7_4 완결성 - 안경 versionCode 12 · versionName 1_7_4 · R8 축소 유지`() {
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 12"))
-        assertTrue(gradle.contains("versionName = \"1.7.4\""))
+        assertTrue(gradle.contains("versionCode = 13"))
+        assertTrue(gradle.contains("versionName = \"1.8\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         val rules = projectFile("glasses", "proguard-rules.pro").readText()

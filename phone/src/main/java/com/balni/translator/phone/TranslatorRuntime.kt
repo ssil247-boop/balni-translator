@@ -19,6 +19,7 @@ import com.balni.translator.shared.extract.KeyInfoExtractor
 import com.balni.translator.shared.extract.KeyStrip
 import com.balni.translator.shared.extract.KeyStripPolicy
 import com.balni.translator.shared.fallback.FallbackPolicy
+import com.balni.translator.shared.fallback.TranslationLane
 import com.balni.translator.shared.hud.BubblePagePolicy
 import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.protocol.HudMode
@@ -72,6 +73,7 @@ import com.balni.translator.shared.turn.TurnEvent
 import com.balni.translator.shared.turn.TurnState
 import com.balni.translator.shared.turn.TurnStateMachine
 import com.balni.translator.shared.v172.AmbientTurnPolicy
+import com.balni.translator.shared.v172.MicCapturePolicy
 import com.balni.translator.shared.v172.GlassesSeqTracker
 import com.balni.translator.shared.v172.MicMeterPolicy
 import com.balni.translator.shared.v172.TurnBootstrap
@@ -82,6 +84,15 @@ import com.balni.translator.shared.v174.PrerollBuffer
 import com.balni.translator.shared.v174.ServiceTokenPolicy
 import com.balni.translator.shared.v174.SoftGainPolicy
 import com.balni.translator.shared.v174.TtsTimerPolicy
+import com.balni.translator.shared.v18.DeferredReplyPolicy
+import com.balni.translator.shared.v18.LiveEndpointPolicy
+import com.balni.translator.shared.v18.LiveSessionPolicy
+import com.balni.translator.shared.v18.MicStopFragmentPolicy
+import com.balni.translator.shared.v18.NetLatencyPolicy
+import com.balni.translator.shared.v18.ReplayPartialPolicy
+import com.balni.translator.shared.v18.TtsSentencePolicy
+import com.balni.translator.shared.v18.TtsSentenceQueue
+import com.balni.translator.shared.v18.TurnOverrideGuardPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -199,9 +210,39 @@ object TranslatorRuntime {
     @Volatile var feedbackMicActive: Boolean = false
         private set
 
-    /** v1.7.1-FAST-SPEECH-STREAM-CHUNK-01 ③: 번역·표시 중에 들어온 다음 발화를 놓치지 않게 버퍼링(최대 2건) */
+    /** v1.7.1-FAST-SPEECH-STREAM-CHUNK-01 ③: 번역·표시 중에 들어온 다음 발화를 놓치지 않게 버퍼링
+     *  v1.8 #9 v1.7.4-NET-FALLBACK-LATENCY-01: 용량 2 → 4 (짧은 조각 요청이 늘어도 다음 발화가 조용히 증발하지 않는다) */
     private data class QueuedUtterance(val turn: String, val pcm: ByteArray, val sampleRate: Int, val partIndex: Int, val finalPart: Boolean = true)
-    private val utteranceQueue = UtteranceQueue<QueuedUtterance>(2)
+    private val utteranceQueue = UtteranceQueue<QueuedUtterance>(NetLatencyPolicy.UTTERANCE_QUEUE_CAPACITY)
+    /** v1.8 #4↔#10↔#6: 상대 발화 중 보류한 완성 문장 TTS 큐 — 발화가 끝나면 문장 단위 QUEUE_ADD 로 이어 읽는다 */
+    private val ttsHoldQueue = TtsSentenceQueue()
+    /** v1.8 #6: 방금 번역문에서 이미 문장으로 잘라 낸 위치 */
+    private var ttsReadCursor: Int = 0
+    /** v1.8 #15: 발화 중 표시한 장문 경고 — applyResult 가 덮어쓰지 않게 한다 */
+    @Volatile private var pendingLongWarn: Boolean = false
+    /** v1.8 #13: 턴을 강제로 바꾼 시각 — 그 직후 늦게 온 반대 턴 발화를 버린다 */
+    @Volatile private var turnOverrideAtMs: Long = 0L
+    /** v1.8 #18: 보류 답변힌트 고지 타임아웃 세대 */
+    private var deferredReplyFlushGen: Int = 0
+    private var deferredReplyFlushTask: Runnable? = null
+    /** v1.8 S2-T01: 안경 직접 녹음에서 번역 중 시작한 다음 발화를 결과가 먼저 와도 끝까지 받는다 */
+    private var glassesArmedWhileTranslating: Boolean = false
+
+    // ── v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 실시간 동시통역 ─────────────
+    /** Live 모드가 이번 세션에서 켜져 있는가(정상 연결 또는 재연결 중) — 폴백 시 false 가 되고 기존 방식으로 동작 */
+    @Volatile var liveActive: Boolean = false
+        private set
+    @Volatile var liveStatus: String = ""
+        private set
+    private var liveClient: GeminiLiveClient? = null
+    private var liveAudioPlayer: LiveAudioPlayer? = null
+    private var liveSessionStartedAtMs: Long = 0L
+    private var liveLastActivityAtMs: Long = 0L
+    private var liveRenewAtMs: Long = 0L
+    private var liveReconnectAttempts: Int = 0
+    @Volatile private var liveResumptionHandle: String = ""
+    private var liveTextAcc: StringBuilder? = null
+    @Volatile private var liveIdleClosed: Boolean = false
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -404,9 +445,36 @@ object TranslatorRuntime {
     private var lastMicRequestSentAt: Long = 0L
 
     // 안경 직접 녹음 버퍼(VAD) — v1.7.4: SNR 2프레임 게이트 · minSpeech 150ms
-    private val glassesVad = AdaptiveVadDetector(minSpeechMs = 150, snrGateFrames = NoisyEnvPolicy.SNR_GATE_FRAMES)
-    // v1.7 ②: 안경 직접 녹음에도 같은 호흡 틈 중간 분할 적용
-    private val glassesChunker = com.balni.translator.shared.audio.UtteranceChunker()
+    // v1.8 S2-T01: 듣기 범위·대상 언어 설정을 그대로 따른다(rebuildGlassesPolicy 가 설정 변경 시 다시 만든다)
+    private var glassesVad = AdaptiveVadDetector(minSpeechMs = 150, snrGateFrames = NoisyEnvPolicy.SNR_GATE_FRAMES)
+    // v1.7 ②: 안경 직접 녹음에도 같은 호흡 틈 중간 분할 적용 — v1.8 #4: 짧은 슬라이딩 구간(1.5초)
+    private var glassesChunker = com.balni.translator.shared.audio.UtteranceChunker()
+    private var glassesPolicyKey: String = ""
+
+    /** v1.8 S2-T01/T02: 안경 직접 녹음 VAD·청커를 현재 듣기 범위·대상 언어 설정에 맞게 다시 만든다 */
+    private fun rebuildGlassesPolicy() {
+        val lang = currentListenLang()
+        val rangeKey = prefs.listeningRange
+        val key = rangeKey + "|" + lang
+        if (key == glassesPolicyKey) return
+        glassesPolicyKey = key
+        val p = ListenRangePolicy.vadParams(rangeKey, lang)
+        glassesVad = AdaptiveVadDetector(
+            baseThresholdRms = p.baseThresholdRms,
+            noiseMultiplier = p.noiseMultiplier,
+            endSilenceMs = p.endSilenceMs,
+            minSpeechMs = 150,
+            maxUtteranceMs = com.balni.translator.shared.audio.DataSaverPolicy.maxUtteranceMs(prefs.dataSaverOn, p.maxUtteranceMs),
+            snrGateFrames = NoisyEnvPolicy.SNR_GATE_FRAMES
+        )
+        val spec = ListenRangePolicy.chunkSpec(lang)
+        glassesChunker = com.balni.translator.shared.audio.UtteranceChunker(
+            minChunkMs = spec.minChunkMs,
+            dipFramesMs = spec.dipFramesMs,
+            dipRatio = spec.dipRatio,
+            maxChunkMs = spec.maxChunkMs
+        )
+    }
     private var glassesBuffer: ByteArrayOutputStream? = null
     // v1.7.4: 안경 직접 녹음에도 소프트 게인·실제 300ms 프리롤·꼬리 침묵/평탄 소음 차단 적용
     private val glassesPreroll = PrerollBuffer(300)
@@ -859,6 +927,13 @@ object TranslatorRuntime {
         pendingPartIntermediate = false
         otherMicSpeaking = false
         deferredReplyMessage = null
+        pendingLongWarn = false
+        turnOverrideAtMs = 0L
+        cancelDeferredReplyFlush()
+        ttsHoldQueue.clear()
+        ttsReadCursor = 0
+        glassesArmedWhileTranslating = false
+        glassesPolicyKey = ""
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         // v1.4: 세션 시작 시 초기화
         rescueVisible = false
@@ -886,6 +961,8 @@ object TranslatorRuntime {
         if (prefs.micPath.usesGlassesMic) main.postDelayed(callModeWatchRunnable, CALL_MODE_POLL_MS)
         turnMachine.handle(TurnEvent.START)
         TranslatorService.startSession(appContext)
+        // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: 실시간 동시통역(Gemini Live) 기본 ON — 꺼져 있으면 기존 방식(방법 A 스트리밍)
+        if (prefs.liveTranslateOn) startLiveTranslator() else stopLiveTranslator()
         updateGlassesMicRequest()
         sendStatus()
         notifyListeners()
@@ -906,6 +983,8 @@ object TranslatorRuntime {
         streamingPreview = ""
         main.removeCallbacks(callModeWatchRunnable)
         stopSessionTimers()
+        // v1.8: 세션 종료 — Live 연결·재생기 정리
+        stopLiveTranslator()
         cancelLockTimeout()
         cancelDisplayDone()
         cancelAutoContinue()
@@ -952,6 +1031,9 @@ object TranslatorRuntime {
         synchronized(logEntries) { /* 기록은 옵트인 — 별도 [clearSessionLog] 로 지운다 */ }
         pendingReplies = null
         deferredReplyMessage = null
+        cancelDeferredReplyFlush()
+        ttsHoldQueue.clear()
+        ttsReadCursor = 0
         pendingPartIntermediate = false
         replyStage = ReplyVoiceStage.NONE
         directReplyMode = false
@@ -987,7 +1069,25 @@ object TranslatorRuntime {
         glassesLink?.replayJson = null
         clearPendingRepliesOnGlasses()
         glassesLink?.broadcast(TranslatorCodec.encodeClear())
+        // v1.8 S2-T02: 세션 중 대상 언어·범위 변경을 마이크 루프 VAD·청커에 즉시 반영(안경 경로는 정책 키를 비워 재생성)
+        glassesPolicyKey = ""
+        onMicPolicyChanged()
         updateGlassesMicRequest()
+        sendStatus()
+        notifyListeners()
+    }
+
+    /** v1.8 S2-T02: 듣기 범위·대상 언어가 바뀌면 진행 중 VAD·청커를 새 설정으로 다시 만든다 */
+    fun onMicPolicyChanged() {
+        glassesPolicyKey = ""
+        try {
+            TranslatorService.instance?.restartPhoneMicForPolicy()
+        } catch (_: Exception) {}
+    }
+
+    /** 설정 화면에서 듣기 범위를 바꿀 때 — 세션 중이면 마이크 루프 VAD·청커를 바로 새 설정으로 */
+    fun onListeningRangeChanged() {
+        onMicPolicyChanged()
         sendStatus()
         notifyListeners()
     }
@@ -1133,6 +1233,8 @@ object TranslatorRuntime {
         }
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.TAP_ME)
+        // v1.8 #13 v1.7.4-INTERRUPT-TURN-OVERRIDE-01: 내가 말하기로 바꾼 직후 남은 상대 발화가 턴을 되돌리지 않게
+        turnOverrideAtMs = System.currentTimeMillis()
         updateGlassesMicRequest()
         sendStatus(); notifyListeners()
     }
@@ -1148,6 +1250,7 @@ object TranslatorRuntime {
         clearPendingRepliesOnGlasses()
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.LONG_PRESS_OTHER)
+        turnOverrideAtMs = System.currentTimeMillis()
         updateGlassesMicRequest()
         sendStatus(); notifyListeners()
     }
@@ -1162,6 +1265,7 @@ object TranslatorRuntime {
         clearPendingRepliesOnGlasses()
         echoGuard.releaseReadingLock(System.currentTimeMillis())
         turnMachine.handle(TurnEvent.TOGGLE_TURN)
+        turnOverrideAtMs = System.currentTimeMillis()
         updateGlassesMicRequest()
         sendStatus(); notifyListeners()
     }
@@ -1173,6 +1277,8 @@ object TranslatorRuntime {
      *  v1.7.1-UTTERANCE-QUEUE-FIX-01: 마이크 루프가 번역 중에도 다음 발화를 실제로 큐잉한다(partIndex 0 = 새 발화) */
     fun onUtterance(turn: String, pcm: ByteArray, sampleRate: Int = 16000, partIndex: Int = 0, finalPart: Boolean = true) {
         if (!sessionActive) return
+        // v1.8: Live 동시통역 모드에서는 서버가 자막·음성을 다 처리한다 — 로컬 발화 번역은 거친다
+        if (liveActive) return
         // v1.6: 음성제보 녹음 중에는 통역 발화를 처리하지 않는다(마이크 충돌 방지)
         if (feedbackMicActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return // 0.25초 미만은 버림
@@ -1190,7 +1296,7 @@ object TranslatorRuntime {
      *  v1.7.1-CHUNK-DROP-FIX-01: 마이크 루프가 같은 발화 안의 조각 번호(partIndex 0,1,2…)를 직접 넘긴다
      *  v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 분할 중간 조각(finalPart=false)임을 전달 — 이 결과로는 답변힌트를 띄우지 않는다 */
     fun onUtteranceChunk(turn: String, pcm: ByteArray, sampleRate: Int = 16000, partIndex: Int = -1) {
-        if (!sessionActive || feedbackMicActive) return
+        if (!sessionActive || feedbackMicActive || liveActive) return
         if (pcm.size < PcmAudio.BYTES_PER_MS * 250) return
         val part = if (partIndex >= 0) partIndex else ++utterancePartIndex
         onUtterance(turn, pcm, sampleRate, part, finalPart = false)
@@ -1212,11 +1318,18 @@ object TranslatorRuntime {
     }
 
     private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int, finalPart: Boolean = true) {
+        // v1.8: Live 동시통역 모드에서는 로컬 발화 번역을 하지 않는다
+        if (liveActive) return
         // v1.4 #21: 대기 중 말이 들리면 즉시 재개
         if (idlePaused) resumeFromIdle()
         // v1.2: 3초 이어듣기 대기 중에 말이 들어왔으면 그대로 번역한다
         cancelAutoContinue()
         val now = System.currentTimeMillis()
+        // v1.8 #13 v1.7.4-INTERRUPT-TURN-OVERRIDE-01: 방금 선택한 턴과 다른(남아 있던) 발화는 버린다 — 턴을 되돌리지 않는다
+        if (partIndex == 0 && TurnOverrideGuardPolicy.shouldDropStaleUtterance(turn, turnMachine.turn, now - turnOverrideAtMs)) {
+            Log.i(TAG, "턴 전환 직후 납은 반대 턴 발화 버림(turn=$turn, now=${turnMachine.turn})")
+            return
+        }
         lastSpeechAtMs = now
         touchActivity()
         // v1.7.3: 이 요청이 분할 중간 조각인지 기록 — 결과가 왔을 때 답변힌트 지연 판단에 쓴다
@@ -1247,9 +1360,18 @@ object TranslatorRuntime {
         }
         streamingThrottle.reset()
         lastRequestAtMs = now
+        // v1.8 #4: 새 요청이 시작되면 문장 커서를 처음부터, 보류 답변힌트 고지 타이머는 취소
+        ttsReadCursor = 0
+        cancelDeferredReplyFlush()
         pendingUtteranceMs = (pcm.size / (sampleRate * 2.0) * 1000.0).toLong()
         // v1.7 ⑦: 12초 넘는 장문 발화 — 나눠 말하면 더 정확하다고 안내
-        if (partIndex == 0 && LongUtterancePolicy.isLong(pendingUtteranceMs)) notice = LongUtterancePolicy.WARN_TEXT
+        // v1.8 #15 v1.7.4-LONG-WARN-DURING-SPEECH-01: applyResult 가 이 경고를 덮어쓰지 않도록 pendingLongWarn 을 남긴다
+        if (partIndex == 0 && LongUtterancePolicy.isLong(pendingUtteranceMs)) {
+            pendingLongWarn = true
+            notice = LongUtterancePolicy.WARN_TEXT
+        } else if (partIndex == 0) {
+            pendingLongWarn = false
+        }
         pendingRequest = true
         turnMachine.handle(TurnEvent.VAD_END)
         // 번역 중에는 안경 마이크를 닫는다(mic_req off)
@@ -1298,6 +1420,11 @@ object TranslatorRuntime {
         val pages = buildPages(partial, mainRaw, badge, stateText, false, now)
         val first = pages.firstOrNull() ?: return
         lastSubtitle = first
+        // v1.8 #14 v1.7.4-STREAM-PARTIAL-PAGES-STALE-01: 부분 자막 중 페이지를 넘기면 이전 결과의 2쪽이 나오던 문제 —
+        //  pendingPages 를 지금 부분 자막 페이지로 교체한다(이전 발화 페이지가 남지 않는다)
+        pendingPages = pages
+        pageIndex = 0
+        // v1.8 #16-orig N12: 부분 자막("받는 중")은 replayJson·lastSubtitleJson 에 남기지 않는다(GlassesLink 내부에서 판별)
         glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(first))
         streamingPreview = mainRaw
         notifyListeners()
@@ -1309,6 +1436,15 @@ object TranslatorRuntime {
         if (clean.isEmpty()) return
         if (pendingRequest) return
         if (!sessionActive) startSession()
+        // v1.8: Live 동시통역 중에는 입력한 글자를 Live 세션으로 보낸다
+        if (liveActive && liveClient?.isRunning() == true) {
+            liveClient?.sendText(clean)
+            lastSpeechAtMs = System.currentTimeMillis()
+            liveLastActivityAtMs = System.currentTimeMillis()
+            notice = "실시간 동시통역으로 보냈어요"
+            notifyListeners()
+            return
+        }
         val turn = turnMachine.turn
         val now = System.currentTimeMillis()
         lastSpeechAtMs = now
@@ -1374,7 +1510,10 @@ object TranslatorRuntime {
         var r = outcome.result ?: return
         val now = System.currentTimeMillis()
         touchActivity()
-        notice = outcome.notice
+        // v1.8 #15: 발화 중에 띄운 장문 경고를 결과 안내가 덮지 않는다(경고 1회 표시 뒤 清⤴)
+        val longWarnPending = pendingLongWarn
+        notice = if (longWarnPending) LongUtterancePolicy.WARN_TEXT else outcome.notice
+        pendingLongWarn = false
         val isMine = r.direction == Direction.KO_TO_TARGET
         // v1.5-AUTO-DETECT-02: 내 말도 자동 감지 모드에서는 감지된 언어로 번역·TTS
         var lang = if (prefs.autoLangMode && autoDetectedLang.isNotBlank()) autoDetectedLang else prefs.targetLang
@@ -1447,15 +1586,19 @@ object TranslatorRuntime {
         val replies: ReplyMessage? = when (replyAction) {
             ReplyHintDeferPolicy.Action.HOLD -> {
                 if (currentReplies != null) deferredReplyMessage = currentReplies
+                // v1.8 #18 v1.7.4-DEFERRED-REPLY-ORPHAN-01: deferReply 고착 대비 보류 답변힌트를 1.5초 뒤 1회 표시하는 폴백
+                scheduleDeferredReplyFlush()
                 null
             }
             ReplyHintDeferPolicy.Action.SHOW_CURRENT -> {
                 deferredReplyMessage = null
+                cancelDeferredReplyFlush()
                 currentReplies
             }
             ReplyHintDeferPolicy.Action.SHOW_DEFERRED -> {
                 val d = deferredReplyMessage
                 deferredReplyMessage = null
+                cancelDeferredReplyFlush()
                 d
             }
             ReplyHintDeferPolicy.Action.NONE -> {
@@ -1518,8 +1661,10 @@ object TranslatorRuntime {
 
         // TTS (기본 OFF — 켰을 때만, 통화 중에는 안 함)
         // v1.4 #5: 내 말은 >>상대 언어 TTS<<(현지어)로 읽어 들려준다 — 목소리·속도 설정 적용, 미지원 로케일은 한글 발음 폴백
-        if (prefs.ttsOn) {
+        if (prefs.ttsOn && !liveActive) {
             if (isMine) {
+                ttsHoldQueue.clear()
+                ttsReadCursor = 0
                 val ttsText = TtsVoice.textForMine(r.targetText, r.pronunciationHangul)
                 if (ttsText.isNotBlank()) {
                     TranslatorService.speak(
@@ -1531,14 +1676,34 @@ object TranslatorRuntime {
                     )
                 }
             } else {
+                // v1.8 #4↔#10↔#6 필수 충돌 수칙:
+                //  · 상대 발화 중(deferReply)에는 TTS 를 보류하고 **완성 문장만** 버퍼링한다 — 부분 조각엔 speak() 금지.
+                //  · 발화가 끝나면 보류 문장 + 남은 꼬리를 문장 단위 QUEUE_ADD(append) 로 이어 읽는다(중복 0).
+                //  · 에코 게이트 해제는 TTS 큐가 비었을 때(TranslatorService.onTtsUtteranceDone)만.
                 val ttsText = r.translationKo
                 if (ttsText.isNotBlank()) {
-                    TranslatorService.speak(
-                        appContext, ttsText,
-                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
-                        lang = "ko",
-                        pitch = TtsVoice.pitch(prefs.ttsVoice)
-                    )
+                    val (sentences, newCursor) = TtsSentencePolicy.takeCompleteSentences(ttsText, ttsReadCursor)
+                    ttsReadCursor = newCursor
+                    ttsHoldQueue.addAll(sentences)
+                    if (deferReply) {
+                        // 상대가 아직 말 중 — 마이크를 유지하고 문장만 쏴 둔다
+                    } else {
+                        val tail = TtsSentencePolicy.finalRemainder(ttsText, ttsReadCursor)
+                        if (tail.isNotBlank()) ttsHoldQueue.addAll(listOf(tail))
+                        ttsReadCursor = 0
+                        val toRead = ttsHoldQueue.drainAll()
+                        var firstTts = true
+                        for (sentence in toRead) {
+                            TranslatorService.speak(
+                                appContext, sentence,
+                                rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                                lang = "ko",
+                                pitch = TtsVoice.pitch(prefs.ttsVoice),
+                                append = !firstTts
+                            )
+                            firstTts = false
+                        }
+                    }
                 }
             }
         }
@@ -1548,6 +1713,43 @@ object TranslatorRuntime {
         // v1.7.2-BUBBLE-REPLY3-OVERFLOW-01: 답장 3칸이 뜨는 턴에는 안내 줄을 생략해 자막 줄이 밀리지 않게 한다
         sendStatus(if (outcome.notice.isNotBlank() && replies == null) outcome.notice.take(44) else "")
         notifyListeners()
+    }
+
+    /** v1.8 #18 v1.7.4-DEFERRED-REPLY-ORPHAN-01: deferReply 로 보류된 답변힌트가 도착할 새 결과 없이 고착될 때 1.5초 뒤 1회 표시 */
+    private fun scheduleDeferredReplyFlush() {
+        deferredReplyFlushTask?.let { main.removeCallbacks(it) }
+        val gen = ++deferredReplyFlushGen
+        val task = Runnable {
+            if (gen != deferredReplyFlushGen) return@Runnable
+            if (!DeferredReplyPolicy.shouldFlush(
+                    sessionActive = sessionActive,
+                    hasDeferred = deferredReplyMessage != null,
+                    pendingRepliesVisible = pendingReplies != null,
+                    pendingRequest = pendingRequest,
+                    queueEmpty = utteranceQueue.isEmpty,
+                    otherSpeaking = otherSpeakingNow()
+                )) return@Runnable
+            val d = deferredReplyMessage ?: return@Runnable
+            if (turnMachine.state != TurnState.SHOW_OTHER && turnMachine.state != TurnState.REPLY_WAIT) return@Runnable
+            deferredReplyMessage = null
+            pendingReplies = d
+            replyStage = ReplyVoiceStage.CHOOSING
+            directReplyMode = false
+            turnMachine.handle(TurnEvent.REPLY_WAIT_OPEN)
+            glassesLink?.broadcast(TranslatorCodec.encodeReply(d))
+            scheduleReplyTimeout(REPLY_WAIT_MS)
+            updateGlassesMicRequest()
+            sendStatus()
+            notifyListeners()
+        }
+        deferredReplyFlushTask = task
+        main.postDelayed(task, DeferredReplyPolicy.FLUSH_MS)
+    }
+
+    private fun cancelDeferredReplyFlush() {
+        deferredReplyFlushGen++
+        deferredReplyFlushTask?.let { main.removeCallbacks(it) }
+        deferredReplyFlushTask = null
     }
 
     private fun addBubble(speaker: String, text: String, translated: String, atMs: Long) {
@@ -2870,19 +3072,25 @@ object TranslatorRuntime {
     private fun handleGlassesMicChunk(chunk: MicChunk?) {
         if (chunk == null) return
         if (!sessionActive || !prefs.micPath.usesGlassesMic) return
+        // v1.8 S2-T01/T02: 안경 직접 녹음 VAD·청커를 현재 듣기 범위·대상 언어 설정으로 맞춘다
+        rebuildGlassesPolicy()
         val now = System.currentTimeMillis()
         // v1.7.1-CHUNK-DROP-FIX-01 / UTTERANCE-QUEUE-FIX-01: 분할한 같은 발화의 뒷조각·번역 중 다음 발화를 버리지 않는다
         val baseAllowed = !feedbackMicActive && !idlePaused &&
             (echoGuard.canOpenMic(now) || (!echoGuard.ttsPlaying && !echoGuard.callActive && echoGuard.isReadingLocked(now)))
         val normalMic = baseAllowed && turnMachine.micShouldBeOpen() && !pendingRequest
         val translatingMic = baseAllowed && pendingRequest && turnMachine.state == TurnState.TRANSLATING
+        // v1.8 S2-T01: 번역 중 시작한 다음 발화는 결과가 먼저 와도 끝까지 받는다(폰 경로와 동일)
+        if (MicCapturePolicy.shouldArm(translatingMic, glassesVad.speaking, glassesBuffer != null)) glassesArmedWhileTranslating = true
+        val armedMic = baseAllowed && MicCapturePolicy.shouldKeep(glassesArmedWhileTranslating, glassesVad.speaking, glassesBuffer != null)
         val continuingMic = baseAllowed && glassesContinuing && glassesVad.speaking && glassesBuffer != null
-        if (!(normalMic || translatingMic || continuingMic)) {
+        if (!(normalMic || translatingMic || continuingMic || armedMic)) {
             glassesBuffer = null
             glassesVad.reset()
             glassesChunker.reset()
             glassesContinuing = false
             glassesPartIndex = 0
+            glassesArmedWhileTranslating = false
             glassesPreroll.clear()
             glassesVoicedMs = 0
             glassesSegmentRms.clear()
@@ -2922,6 +3130,8 @@ object TranslatorRuntime {
         // v1.7.4-SOFT-VOICE-GAIN-THRESHOLD-01: 안경 직접 녹음도 소프트 게인 도메인 하나로 VAD·전송을 계산
         val gain = SoftGainPolicy.gainFor(glassesRawNoise)
         val pcm = SoftGainPolicy.applyGain(rawPcm, 0, rawPcm.size, gain)
+        // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: 안경 마이크 PCM 도 Live 세션으로 바로 올린다
+        feedLiveAudio(pcm, 0, pcm.size)
         val rms = PcmAudio.rms(pcm)
         glassesRawNoise = SoftGainPolicy.trackNoise(glassesRawNoise, rawRms, glassesVad.speaking)
         val event = glassesVad.onFrame(rms, frameMs)
@@ -2950,6 +3160,7 @@ object TranslatorRuntime {
                 glassesChunker.reset()
                 glassesContinuing = false
                 glassesPartIndex = 0
+                glassesArmedWhileTranslating = false
                 glassesVoicedMs = frameMs
                 glassesSegmentRms.clear()
                 glassesSegmentRms.add(rms)
@@ -2962,7 +3173,7 @@ object TranslatorRuntime {
             else -> if (glassesVad.speaking) {
                 if (rms >= glassesVad.currentThreshold()) glassesVoicedMs += frameMs
                 glassesSegmentRms.add(rms)
-                if (glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold())) {
+                if (glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold(), inSilence = glassesVad.silenceMsNow > 0)) {
                     val verdict = NoisyEnvPolicy.analyze(glassesSegmentRms, frameMs)
                     if ((glassesPartIndex > 0 && glassesFlatNoise) || NoisyEnvPolicy.shouldDrop(verdict)) {
                         // v1.7.4-NOISY-ENV-SNR-GATE-01: 평탄 지속 소음 chunk 전송 차단 + 세션 적응 상한
@@ -3012,6 +3223,8 @@ object TranslatorRuntime {
         glassesSegmentRms.clear()
         glassesFlatNoise = false
         if (force && (bytes == null || bytes.isEmpty())) return
+        // v1.8 S2-T01: mic_stop(강제 종료)으로 끝난 250~400ms 파편은 별도 발화로 번역하지 않는다
+        if (MicStopFragmentPolicy.shouldDropFragment(force, voicedMs, 150)) return
         if (bytes != null && bytes.size >= PcmAudio.BYTES_PER_MS * 250) {
             val verdict = NoisyEnvPolicy.analyze(seg, 100)
             if (flatNoise || NoisyEnvPolicy.shouldDrop(verdict)) {
@@ -3066,8 +3279,10 @@ object TranslatorRuntime {
     fun updateGlassesMicRequest() {
         val service = TranslatorService.instance ?: return
         val now = System.currentTimeMillis()
+        // v1.8 S2-T01: 번역 중(pendingRequest && TRANSLATING)에도 안경 마이크를 닫지 않는다 — 연속 발화를 이어 듣는다
         val want = sessionActive && !idlePaused && !feedbackMicActive && prefs.micPath.usesGlassesMic &&
-            turnMachine.micShouldBeOpen() && echoGuard.canOpenMic(now) && linkConnected() && !pendingRequest
+            echoGuard.canOpenMic(now) && linkConnected() &&
+            ((turnMachine.micShouldBeOpen() && !pendingRequest) || (pendingRequest && turnMachine.state == TurnState.TRANSLATING))
         if (want == glassesMicRequested) return
         glassesMicRequested = want
         lastMicRequestSentAt = now
@@ -3158,6 +3373,323 @@ object TranslatorRuntime {
             force = true
         )
         notice = if (started) "다시 읽어 드려요" else "음성을 재생하지 못했어요 — TTS 설정을 확인해 주세요"
+        notifyListeners()
+    }
+
+    // ── v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 실시간 동시통역 ───────────
+
+    /** 설정 토글 — 켜면 세션 중 Live 로 전환, 끄면 기존 방식(방법 A 스트리밍) */
+    fun setLiveTranslate(on: Boolean) {
+        prefs.liveTranslateOn = on
+        if (sessionActive) {
+            if (on) {
+                prefs.liveRetryBlockedUntilMs = 0L
+                startLiveTranslator()
+                notice = "실시간 동시통역(제미나이 라이브)으로 전환했어요"
+            } else {
+                stopLiveTranslator()
+                notice = "기존 번역 방식으로 전환했어요"
+            }
+            sendStatus(); notifyListeners()
+        } else {
+            notice = if (on) "실시간 동시통역(제미나이 라이브)을 켰어요 — 통역 시작 때 연결합니다"
+            else "실시간 동시통역을 껐어요 — 기존 번역 방식으로 동작합니다"
+            notifyListeners()
+        }
+    }
+
+    private val liveListener = object : GeminiLiveClient.Listener {
+        override fun onSetupComplete() {
+            main.post {
+                if (!liveActive) return@post
+                liveStatus = "실시간 동시통역 연결됨"
+                liveReconnectAttempts = 0
+                liveLastActivityAtMs = System.currentTimeMillis()
+                notice = ""
+                sendStatus(); notifyListeners()
+            }
+        }
+
+        override fun onText(text: String, turnComplete: Boolean) {
+            main.post { onLiveText(text, turnComplete) }
+        }
+
+        override fun onAudio(base64: String, mimeType: String) {
+            liveAudioPlayer?.play(base64, mimeType)
+        }
+
+        override fun onGoAway(timeLeftMs: Long) {
+            main.post { onLiveGoAway(timeLeftMs) }
+        }
+
+        override fun onResumption(handle: String) {
+            liveResumptionHandle = handle
+        }
+
+        override fun onError(code: Int, message: String) {
+            main.post { onLiveError(code, message) }
+        }
+
+        override fun onClosed(reason: String) {
+            main.post { onLiveClosed(reason) }
+        }
+    }
+
+    /** 세션 시작/토글 시 Live 연결 시작(실패 시 자동으로 기존 방식 폴백) */
+    fun startLiveTranslator() {
+        if (!sessionActive || !prefs.liveTranslateOn) return
+        val now = System.currentTimeMillis()
+        if (prefs.liveRetryBlockedUntilMs > now) {
+            fallbackFromLive(LiveSessionPolicy.FALLBACK_NOTICE, blockMs = 0L)
+            return
+        }
+        val key = prefs.geminiApiKey
+        if (key.isBlank()) {
+            fallbackFromLive("API 키가 없어 실시간 동시통역 대신 기존 번역 방식으로 진행해요", blockMs = 0L)
+            return
+        }
+        stopLiveClientOnly()
+        liveActive = true
+        liveSessionStartedAtMs = now
+        liveLastActivityAtMs = now
+        liveRenewAtMs = 0L
+        liveReconnectAttempts = 0
+        liveTextAcc = null
+        liveIdleClosed = false
+        liveStatus = "연결 중…"
+        if (liveAudioPlayer == null) liveAudioPlayer = LiveAudioPlayer()
+        val client = GeminiLiveClient(key, activeTargetLang(), "ko", liveListener)
+        liveClient = client
+        client.connect(liveResumptionHandle)
+        startLiveWatch()
+        notice = "실시간 동시통역(제미나이 라이브) 연결 중…"
+        notifyListeners()
+    }
+
+    /** 세션 종료·토글 OFF — Live 연결과 재생기를 정리한다 */
+    fun stopLiveTranslator() {
+        liveActive = false
+        liveStatus = ""
+        liveRenewAtMs = 0L
+        liveTextAcc = null
+        liveIdleClosed = false
+        main.removeCallbacks(liveWatch)
+        stopLiveClientOnly()
+        try { liveAudioPlayer?.release() } catch (_: Exception) {}
+        liveAudioPlayer = null
+        liveResumptionHandle = ""
+    }
+
+    private fun stopLiveClientOnly() {
+        val c = liveClient
+        liveClient = null
+        try { c?.close() } catch (_: Exception) {}
+    }
+
+    private fun startLiveWatch() {
+        main.removeCallbacks(liveWatch)
+        main.postDelayed(liveWatch, 5_000L)
+    }
+
+    /** 5초마다 — 최대 60분 세션 갱신 · goAway 예약 갱신 · 120초 무입력 종료 가드 */
+    private val liveWatch = object : Runnable {
+        override fun run() {
+            if (!sessionActive || !liveActive) return
+            val now = System.currentTimeMillis()
+            when {
+                liveRenewAtMs > 0L && now >= liveRenewAtMs -> renewLiveConnection()
+                liveSessionStartedAtMs > 0L && LiveSessionPolicy.shouldStartNewSession(now - liveSessionStartedAtMs) -> renewLiveConnection()
+                liveClient != null && LiveSessionPolicy.isIdle(now - liveLastActivityAtMs) -> {
+                    val c = liveClient
+                    liveClient = null
+                    liveIdleClosed = true
+                    try { c?.close() } catch (_: Exception) {}
+                    liveStatus = "대기 중(무입력 120초)"
+                    notifyListeners()
+                }
+            }
+            if (sessionActive && liveActive) main.postDelayed(this, 5_000L)
+        }
+    }
+
+    /** 폰 마이크·안경 마이크 PCM을 Live 세션으로 보낸다(20ms 프레임 · 16kHz) */
+    internal fun feedLiveAudio(pcm: ByteArray, offset: Int = 0, length: Int = pcm.size - offset) {
+        if (!liveActive || !sessionActive || feedbackMicActive) return
+        val now = System.currentTimeMillis()
+        liveLastActivityAtMs = now
+        val c = liveClient
+        if (c != null && c.isRunning()) {
+            c.sendAudio(pcm, offset, length)
+            return
+        }
+        // 120초 무입력으로 닫힌 뒤 새 소리가 들어오면 재연결
+        if (c == null && liveIdleClosed) {
+            liveIdleClosed = false
+            reconnectLiveNow()
+        }
+    }
+
+    private fun onLiveText(text: String, turnComplete: Boolean) {
+        if (!sessionActive || !liveActive) return
+        liveLastActivityAtMs = System.currentTimeMillis()
+        val acc = liveTextAcc ?: StringBuilder().also { liveTextAcc = it }
+        if (text.isNotBlank()) {
+            acc.append(text)
+            showLivePartial(acc.toString())
+        }
+        if (turnComplete) {
+            val full = acc.toString().trim()
+            liveTextAcc = null
+            if (full.isNotBlank()) finalizeLiveResult(full)
+        }
+    }
+
+    /** 실시간 자막 — 서버가 보내는 텍스트를 안경·폰에 나오는 대로 표시(200ms 스로틀) */
+    private fun showLivePartial(text: String) {
+        val now = System.currentTimeMillis()
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        streamingPreview = clean
+        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        if (streamingThrottle.shouldSend(clean + "\u0000live", now)) {
+            val sub = SubtitleMessage(
+                id = "live-$now",
+                mode = HudMode.OTHER_KO,
+                main = clean.take(300),
+                original = "",
+                badge = badge,
+                fontSize = prefs.fontSizeKey,
+                maxLines = Prefs.linesForFontKey(prefs.fontSizeKey),
+                durationMs = 9_000L,
+                strip = stripText,
+                turn = "other",
+                mic = prefs.micPath.short,
+                state = "실시간 번역 중",
+                page = 1,
+                pages = 1,
+                sentAtMillis = now
+            )
+            lastSubtitle = sub
+            pendingPages = listOf(sub)
+            pageIndex = 0
+            glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(sub))
+        }
+        notifyListeners()
+    }
+
+    /** Live 한 문장 완료 — 문맥·말풍선·안경 자막·기록에 반영(로컬 TTS 없음 — 서버가 24kHz 음성을 보냄) */
+    private fun finalizeLiveResult(text: String) {
+        val now = System.currentTimeMillis()
+        pickFeedbackGen++
+        val r = TranslationResult(
+            requestId = "live-$now",
+            direction = Direction.TARGET_TO_KO,
+            translationKo = text,
+            targetText = "",
+            confidence = 1.0,
+            model = LiveEndpointPolicy.MODEL,
+            engine = "gemini-live"
+        )
+        lastResult = r
+        lastResultAt = now
+        lastError = ""
+        lastSpeechAtMs = now
+        streamingPreview = ""
+        synchronized(recentTurns) {
+            recentTurns.addLast(ContextTurn("other", text.take(600)))
+            while (recentTurns.size > GeminiProtocol.MAX_CONTEXT_TURNS) recentTurns.removeFirst()
+        }
+        addBubble("other", text, "", now)
+        val extracted = KeyInfoExtractor.extract(text, "")
+        retainedStrip = KeyStripPolicy.retain(retainedStrip, extracted)
+        stripText = retainedStrip.text
+        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        val pages = buildPages(r, text, badge, "실시간 번역", false, now)
+        pendingPages = pages
+        pageIndex = 0
+        pages.firstOrNull()?.let {
+            lastSubtitle = it
+            glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(it))
+        }
+        appendSessionLog(r, isMine = false, lang = activeTargetLang(), now = now)
+        saveRecentResult(r, badge, now)
+        sendStatus()
+        notifyListeners()
+    }
+
+    private fun onLiveGoAway(timeLeftMs: Long) {
+        if (!liveActive) return
+        if (LiveSessionPolicy.shouldRenewOnGoAway(timeLeftMs)) {
+            renewLiveConnection()
+        } else {
+            liveRenewAtMs = System.currentTimeMillis() + (timeLeftMs - LiveSessionPolicy.GOAWAY_RENEW_LEAD_MS).coerceAtLeast(0L)
+        }
+    }
+
+    private fun onLiveError(code: Int, message: String) {
+        Log.w(TAG, "Live 오류 code=$code")
+        if (LiveSessionPolicy.shouldFallbackOnError(code)) {
+            val blockMs = if (code == 429) 10 * 60_000L else 60_000L
+            fallbackFromLive(LiveSessionPolicy.fallbackNotice(code), blockMs)
+        } else {
+            scheduleLiveReconnect()
+        }
+    }
+
+    private fun onLiveClosed(reason: String) {
+        if (!liveActive || !sessionActive) return
+        if (liveClient == null) return // 의도적 종료·폴백·세션 종료
+        if (liveClient?.isRunning() == true) return
+        scheduleLiveReconnect()
+    }
+
+    private fun scheduleLiveReconnect() {
+        if (!sessionActive || !liveActive) return
+        if (!LiveSessionPolicy.canReconnect(liveReconnectAttempts)) {
+            fallbackFromLive(LiveSessionPolicy.FALLBACK_NOTICE, blockMs = 60_000L)
+            return
+        }
+        val attempt = liveReconnectAttempts++
+        notice = LiveSessionPolicy.RECONNECTING_NOTICE
+        notifyListeners()
+        main.postDelayed({ if (sessionActive && liveActive) reconnectLiveNow() }, LiveSessionPolicy.reconnectDelayMs(attempt))
+    }
+
+    private fun reconnectLiveNow() {
+        if (!sessionActive || !liveActive) return
+        val key = prefs.geminiApiKey
+        if (key.isBlank()) {
+            fallbackFromLive(LiveSessionPolicy.FALLBACK_NOTICE, blockMs = 0L)
+            return
+        }
+        stopLiveClientOnly()
+        val client = GeminiLiveClient(key, activeTargetLang(), "ko", liveListener)
+        liveClient = client
+        client.connect(liveResumptionHandle)
+        liveStatus = "다시 연결 중…"
+    }
+
+    private fun renewLiveConnection() {
+        liveRenewAtMs = 0L
+        liveSessionStartedAtMs = System.currentTimeMillis()
+        reconnectLiveNow()
+    }
+
+    /** 무료 한도(429)·한도 초과·키 오류·연속 실패 → 기존 방식(방법 A 스트리밍)으로 즉시 폴백 + 안내 */
+    private fun fallbackFromLive(message: String, blockMs: Long) {
+        liveActive = false
+        liveStatus = ""
+        streamingPreview = ""
+        liveRenewAtMs = 0L
+        liveTextAcc = null
+        liveIdleClosed = false
+        main.removeCallbacks(liveWatch)
+        stopLiveClientOnly()
+        try { liveAudioPlayer?.release() } catch (_: Exception) {}
+        liveAudioPlayer = null
+        if (blockMs > 0L) prefs.liveRetryBlockedUntilMs = System.currentTimeMillis() + blockMs
+        notice = message
+        sendStatus()
         notifyListeners()
     }
 

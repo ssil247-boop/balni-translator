@@ -288,7 +288,7 @@ class V172SharedFeatureTest {
         assertEquals(1_100, ListenRangePolicy.vadParams("one", "ja").endSilenceMs)
         assertEquals(700, ListenRangePolicy.vadParams("one", "en").endSilenceMs)
         assertEquals(8_500 to 12_000, ListenRangePolicy.chunkParams("de"))
-        assertEquals(4_500 to 12_000, ListenRangePolicy.chunkParams("en"))
+        assertEquals(1_500 to 4_000, ListenRangePolicy.chunkParams("en"))
         // 최대 분할 직전에는 짧은(80ms) 은 텀에서도 자른다
         val chunker = UtteranceChunker(minChunkMs = 8_500, maxChunkMs = 12_000)
         var cut = false

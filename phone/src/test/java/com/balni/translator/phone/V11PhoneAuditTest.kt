@@ -99,8 +99,8 @@ class V11PhoneAuditTest {
 
     @Test fun `응답 안전성 - SAFETY 폴백 금지 · 200 파싱 실패 재전송 금지 · 타임아웃 단축`() {
         val gc = phoneSrc("GeminiClient.kt")
-        assertTrue(gc.contains("READ_TIMEOUT_MS = 12_000"))
-        assertTrue(gc.contains("CONNECT_TIMEOUT_MS = 5_000"))
+        assertTrue(gc.contains("READ_TIMEOUT_MS = NetLatencyPolicy.READ_TIMEOUT_MS"))
+        assertTrue(gc.contains("CONNECT_TIMEOUT_MS = NetLatencyPolicy.CONNECT_TIMEOUT_MS"))
         assertTrue(gc.contains("inspectResponse"))
         assertTrue(gc.contains("ins.blocked"))
         assertTrue(gc.contains("KIND_SAFETY"))

@@ -3,81 +3,106 @@
 >
 > **이 저장소와 APK 빌드는 개인 실험·개발 중인 테스트 빌드이며, 실기기(폰·로키드 AI 글래스) 동작이 일부 확인 전입니다. 일반 사용자는 다운로드 및 설치하지 마세요.**
 
-VERSION_CODE=12
-VERSION_NAME=1.7.4
+VERSION_CODE=13
+VERSION_NAME=1.8
 
-# Balni 양방향 통역 v1.7.4 (versionCode 12) — Wave 1
+# Balni 양방향 통역 v1.8 (versionCode 13) — Wave 2 16건 + Gemini Live 실시간 동시통역
 
-폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 4종 — en-GB · en-AU · es-419 · pt-BR) 양방향 통역**을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.7.4 업데이트입니다.
-기존 v1.7.3 과 **같은 debug 키**로 서명해 덮어쓰기 업데이트가 됩니다(인증서 SHA-256 `e1044484…7a8462`). 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
-이번 버전은 **Wave 1 — P0·안정성 핵심 9건**만 반영했습니다. Wave 2(`#4 · #9 · #10 · #13~#18`), 2차 점검 6건, `v1.8`(`gemini-4-live-translate`)은 대기 유지입니다.
+폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 4종)** 양방향 통역을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.8 업데이트입니다.
+기존 v1.7.4 와 **같은 debug 키**로 서명해 덮어쓰기 업데이트가 됩니다(인증서 SHA-256 `e1044484…7a8462`). 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
+이번 버전은 **Wave 2 16건 전부 + `v1.8-GEMINI-LIVE-TRANSLATE-WS-01` (Gemini Live 동시통역, 기본 ON)** 을 한 번에 통합했습니다.
 
 ## 내려받기
 | 파일 | 설명 |
 | --- | --- |
-| `BalniTranslator-Phone-v1.7.4.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 12, versionName 1.7.4 (**19,805,843 bytes · 18.9MB** · R8 축소) |
-| `BalniTranslator-Glasses-v1.7.4.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 12, versionName 1.7.4 (**1,492,721 bytes · 1.42MB** · R8 축소) |
+| `BalniTranslator-Phone-v1.8.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 13, versionName 1.8 (**19,854,995 bytes · 18.9MB** · R8 축소) |
+| `BalniTranslator-Glasses-v1.8.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 13, versionName 1.8 (**1,521,085 bytes · 1.45MB** · R8 축소) |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱이 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 
-- `BalniTranslator-Phone-v1.7.4.apk` — `800b362a01b7157159bf52745dba8ce5feca2db419d79384df4360a8621eb130`
-- `BalniTranslator-Glasses-v1.7.4.apk` — `688ba16597123176adebbc8f95dc771f7bf60d7d4685d14ee9f02fa75fc69a8f`
-- 서명: 기존 v1.0~v1.7.3 과 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
+- `BalniTranslator-Phone-v1.8.apk` — `878c38f3208e3d5a1ab85c225f19374234dc22082a91d35d2f4195e56fa8effa`
+- `BalniTranslator-Glasses-v1.8.apk` — `8000800d2d06999860ee592c620389954c91c467f4e1f187ef95e295e44a3330`
+- 서명: 기존 v1.0~v1.7.4 와 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
+- 직링크
+  - 폰 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8/BalniTranslator-Phone-v1.8.apk`
+  - 안경 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8/BalniTranslator-Glasses-v1.8.apk`
+  - 최신(apk-latest): `…/releases/download/apk-latest/BalniTranslator-Phone-v1.8.apk` · `…/apk-latest/BalniTranslator-Glasses-v1.8.apk`
 
-## Wave 1 — 9건
+---
 
-### 🔁 1. 정지 → 즉시 재시작 뒤 음성인식이 또 안 되던 레이스 (`v1.7.4-RESTART-RACE-MIC-FIX-01`, P0)
-- **원인**: `TranslatorService.stopSession()` 뒤 OS 가 이전 서비스의 `onDestroy()` 를 늦게 호출하면서 `TranslatorRuntime.onServiceStopped()` 가 새로 켠 `sessionActive=true` 를 다시 꺼 버렸고, `stopPhoneMic()` 이 이전 `AudioRecord` release 완료를 기다리지 않아 마이크 핸들이 충돌할 수 있었습니다.
-- **수정**:
-  - `TranslatorService` 인스턴스마다 고유 **`serviceToken`(Long)** 부여 → `TranslatorRuntime.onServiceStopped(serviceToken)` 이 **최신 토큰과 일치할 때만** 세션을 종료하고, `instance = null` 도 `instance === this` 일 때만 수행합니다. `stopSession()` 은 토큰을 즉시 무효화합니다.
-  - 마이크 개방·해제를 **단일 마이크 워커(`micWorker`)** 로 직렬화하고, 이전 레코드 release 완료(`micReleasedLatch`, 최대 **250ms**)는 **마이크 워커에서만** 기다립니다(메인 스레드 대기 0 → ANR 없음).
-- **검증**: `ServiceTokenPolicy`·`MicReleaseLatchPolicy` 단위 테스트 + 소스 계약 감사.
+## ⚡ 최우선 — Gemini Live 실시간 동시통역 (`v1.8-GEMINI-LIVE-TRANSLATE-WS-01`)
 
-### 👓 2. 번역 음성은 나오는데 안경 화면이 `통역 대기 중` 에 머물던 문제 (`v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01`, P0)
-- **수정**:
-  - `GlassesLink` 가 마지막 자막(`lastSubtitleJson`)을 기억하고 **`resendLastSubtitle()`** 로 다시 보냅니다 — 안경 재연결(`onClientChanged`) 때 세션이 살아 있으면 마지막 자막을 즉시 재전송합니다(`replaySessionToGlasses()` 누락 경로 보완).
-  - `StatusMessage` 에 세션 진행 여부 **`sa`(sessionActive)** 를 추가하고, 안경은 **세션 중 방금(1.5초 안) 받은 자막은 조기 `clear` 로 지우지 않습니다**(레이스 가드). 폰이 세션 종료(`sa=false`)를 알리면 남은 자막을 바로 지웁니다.
-  - 안경 **`통역 대기 중` 화면 구석(우하단 13px, DIM)**에 실제 설치 버전 **`v1.7.4 · b12`** 를 작게 표시합니다 — 구버전 설치 여부를 눈으로 1초에 확인.
-- **검증**: 대기 화면 버전 표기 렌더 겹침 0건(480×640 · 320×480 스케일), `sa` 왕복(키 없는 구버전 폰 메시지는 `true`), 조기 clear 1.5초 가드 단위 테스트. 실제 `HudView.onDraw` 렌더 PNG `hud_v1_7_4_waiting_version.png` · `hud_v1_7_4_waiting_notice.png` 에서 `v1.7.4 · b12` 표기 확인.
+발니님 지시(2026-12-30 09:41) `"아니 바로 제미나이 라이브로 해."` 로 Wave 2 와 함께 한 번에 통합했습니다.
 
-### ⬛ 3. 안경 화면 옅은 녹색 잔광 — 창·데코 바탕 순수 검정 강제 (`v1.7.4-GLASSES-BLACK-OPTICAL-CHECK-01`, P1)
-- **수정**: `HudActivity.onCreate()` 에 `window.setBackgroundDrawable(ColorDrawable(Color.BLACK))` · `window.decorView.setBackgroundColor(Color.BLACK)` 추가. `themes.xml` 불투명 검정(`#000000` · `windowIsTranslucent=false`)·`activity_hud.xml` 루트 `#000000`·`HudView.onDraw` 첫 줄 `canvas.drawColor(Color.BLACK)` 재검증.
-- **검증**: 실제 `HudView.onDraw` 렌더 PNG 4장 전 픽셀 배경 RGB `#000000` 자동 단언(모서리·테두리·배경 표본 `badBackgroundPixels=0`, `frame.background=0xff000000`, `HudOverlapChecker` 겹침 0). 단위 테스트 `V174GlassesTest`.
+- **모델·연결**: `gemini-4-live-translate` · `BidiGenerateContent` WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`). 외부 라이브러리 없이 `SSLSocket` 위에 RFC 6455 WebSocket 을 직접 구현(`WebSocketFrameCodec`, `GeminiLiveClient`).
+- **입력 `16kHz 16-bit PCM 모노` → 출력: 실시간 텍스트 자막 + `24kHz 16-bit PCM` 번역 음성**
+  - 폰 마이크·안경 마이크 PCM 을 소프트 게인 뒤 **20ms(640바이트) 프레임**으로 잘라 base64 로 `realtimeInput.audio` 전송(`LiveAudioFramer`).
+  - 서버 텍스트 자막은 안경·폰에 받는 대로 표시(200ms 스로틀), 한 문장(`turnComplete`)이 끝나면 문맥·말풍선·기록·안경 자막에 확정 반영.
+  - 서버 24kHz PCM 오디오는 `AudioTrack` 스트리밍으로 바로 재생(`LiveAudioPlayer`). Live 모드에서는 로컬 TTS 를 쓰지 않습니다.
+- **수명 관리**: 최대 **60분** 세션(도달 시 자동 새 세션) · **`goAway`** 수신 시 남은 시간이 5초 이하면 재개 핸들(`sessionResumption`)로 자동 갱신 · **120초 무입력**이면 연결을 닫고 다음 소리 때 재연결 · 끊김 시 최대 2회 백오프 재연결.
+- **ON/OFF 토글(설정 → v1.8 카드)**: 기본 **ON**(발니님 지시). 끄면 기존 방식(방법 A 스트리밍)으로 동작합니다.
+- **자동 폴백 + 안내**: 무료 한도(429)·키 오류(401/403)·미지원(400/404)·연속 실패 시 **기존 방식(방법 A)으로 즉시 자동 전환**하고 안내 문구를 띄웁니다(`실시간(Live) 무료 한도를 다 써서 기존 번역 방식으로 자동 전환했어요` 등). 폴백 후 10분 동안은 Live 를 다시 시도하지 않습니다.
+- **고지 문구(필수)**: 설정 카드에 **`무료 체험(무료 티어)에서는 입력한 음성이 Google 제품 개선에 활용될 수 있어요 — 민감한 대화는 주의하세요`** 를 표시합니다.
+- **키**: URL 에 넣지 않고 업그레이드 요청의 **`x-goog-api-key` 헤더로만** 전송합니다(`LiveEndpointPolicy.isSafeEndpoint` 가 `?key=` URL 거부).
+- **검증(모킹/단위)**: setup 메시지·재개 setup·20ms 오디오 프레이밍·서버 메시지 파싱(setupComplete · 텍스트 자막 · 24kHz 오디오 · goAway · resumption · 429 오류 · usage) · WebSocket 프레임(마스킹·7/16/64bit 길이·continuation·ping) · 60분/goAway/120초/폴백 정책 — `V18SharedFeatureTest` · `V18PhoneAuditTest`.
+- **실기기·실키 미확인**: 이 작업 환경에는 API 키가 없고 `adb` 연결 기기도 0대라, **실제 Google Live 키 연결·실기기 음질·에코 특성은 확인하지 못했습니다.** 첫 실사용에서 문제가 있으면 설정 토글을 끄거나, 자동 폴백으로 기존 방식이 동작합니다.
 
-### ✂️ 5. 4.5초 넘는 발화에서 꼬리 침묵을 final 로 중복 전송하던 버그 (`v1.7.4-CHUNKER-TAIL-SILENCE-REQ-01`, P1)
-- **원인**: chunk 전송 뒤 남은 침묵(0.4~0.8초)이 `UTTERANCE_END` 에서 final 로 한 번 더 Gemini 에 전송돼 호출 2배·정상 번역 덮어쓰기가 났습니다.
-- **수정**: 발화 버퍼에서 문턱을 넘은 **유성 시간(`voicedMsInBuffer`)** 을 세고 `ChunkerTailPolicy.shouldSendFinal(voicedMs, partsSent)` 로 **chunk 뒤 남은 침묵만 있는 final 을 차단**합니다(폰 마이크·안경 직접 녹음 경로 모두). `de·ja` 8.5초 청커는 그대로 유지.
-- **검증**: 5초·10초 발화 시뮬레이션 → chunk 1건·final 0건·꼬리 버림 1건 / 3초 → final 1건 / chunk 뒤 유성 있는 final 은 유지.
+---
 
-### ⏱ 6. TTS 를 켜면 6초↑/10초↑ 번역 뒤 마이크가 닫힌 채 갇히던 문제 (`v1.7.4-TTS-LOCKED-TIMER-STUCK-01`, P1)
-- **원인**: `scheduleDisplayDone`·`scheduleReplyTimeout` 타이머가 `TTS_START → LOCKED` 상태에서 소모돼 버렸습니다.
-- **수정**: `TtsTimerPolicy` — 타이머가 `LOCKED` 에서 만료되면 소모하지 않고 **400ms 뒤 재예약**(답장 대기 남은 초도 함께 연장)하고, TTS 가 끝나 `SHOW_OTHER`/`REPLY_WAIT` 로 돌아오면 이어서 발동합니다. TTS 재생 중 안경 1탭이 표시 타이머를 지우지 않도록 가드.
-- **검증**: 가상 시계 시뮬레이션 — 6.2초 TTS 중 6초 표시 타이머 만료 → 재예약 1회 → TTS 뒤 발동 → `LISTEN_ME` 복귀 / 12초 TTS 중 10초 답장 타이머 만료 → TTS 뒤 발동.
+## Wave 2 — 16건 전부
 
-### 🎙 7. 작은 소리·"Yes" 같은 짧은 대답을 놓치던 VAD (`v1.7.4-SOFT-VOICE-GAIN-THRESHOLD-01`, P1)
-- **수정**:
-  - **소프트 게인 1~6×** (`SoftGainPolicy`, `70 / 원본 소음` 제한) — 마이크 프레임을 먼저 증폭해 **VAD·RMS·전송 PCM·폴백 판정을 같은 게인 도메인**으로 통일.
-  - 문턱 하한 `max(90(1:1)·70(주변 전체), 소음 바닥 × 1.9)` · **히스테리시스 0.65**(말 중 유지 문턱) · **`minSpeech 150ms`**.
-  - **실제 300ms 프리롤 링버퍼**(`PrerollBuffer`) — 디지털 무음 150ms 대신 발화 직전 실제 PCM 을 앞에 붙입니다. 캡처 블록을 **50ms 서브프레임 2개**로 나눠 VAD 입도를 높였습니다.
-- **검증**: 조용한 방(20~25 RMS)에서 **50·80·120 RMS 발화 감지**, **150ms "Yes" 통과**, 게인 1~6×·클리핑·프리롤 300ms 단위 테스트. 기존 태블릿 스피커 400~1,200 RMS 회귀 보존.
+### 🥇 #16 안경 배경 옅은 녹색 — `Balni 내비` 와 1:1 통일 (`v1.7.5-GLASSES-BG-PARITY-WITH-NAVI-01`, P1)
+- `themes.xml`·`AndroidManifest.xml`: 내비 `Theme.RokidGlasses` 와 같은 구조 — `windowBackground`/`colorBackground` 리터럴 `#000000`, `Theme.BalniTranslatorGlasses.Fullscreen`(`windowFullscreen=true`, `windowContentOverlay=@null`). `windowIsTranslucent`·`statusBarColor`·`navigationBarColor` 항목 제거.
+- `screenOrientation` `portrait` → **`nosensor`**.
+- `HudActivity`: `window.setBackgroundDrawable(ColorDrawable(BLACK))`·`decorView.setBackgroundColor(BLACK)` 제거. **`BrightnessSyncPolicy`** 도입 — 안경 시스템 밝기(`Settings.System.SCREEN_BRIGHTNESS`)를 실시간 옵저버로 따라가고(내비와 동일), 절전 0.02 · 저전력 0.2 · 야외 1.0 · 배터리 절약 0.5 상한으로 MicroLED 잔광을 억제.
+- `HudView`: `setBackgroundColor(Color.BLACK)`·`canvas.drawColor(Color.BLACK)` → 내비와 동일하게 **`bgPaint`(FILL `#000000`) `canvas.drawRect(0,0,w,h)`**.
+- **렌더 검증**: `tools/hud_real_render_v18` 실제 `HudView.onDraw` PNG 4장(`/workspace/downloads/balni_translator_v1_8/`) — 전부 배경 RGB `#000000`(모서리·테두리 `badBackgroundPixels=0`), `HudOverlapChecker` 겹침 0, 대기 화면 **`v1.8 · b13`** 표기.
+- 실기기 안경에서 내비와 나란히 비교하기 전에는 "완전 해결"로 표기하지 않습니다(adb 0대).
 
-### 🔇 8. 식당·거리 소음(RMS 220~450)을 말로 오인해 계속 전송하던 문제 (`v1.7.4-NOISY-ENV-SNR-GATE-01`, P1)
-- **수정**:
-  - **SNR 2프레임 연속 게이트** — `rms ≥ 문턱 && rms ≥ 소음 바닥×1.5+40` 이 2프레임(50ms×2=100ms) 연속일 때만 발화 시작.
-  - **평탄 지속 소음만** 차단 — 3초 이상 이어지고 프레임 RMS 변동계수(CV)≤0.18 인 평탄 신호는 Gemini 전송을 막고 `주변이 너무 시끄러워요 — …` 안내를 띄우며, 그 세션의 **평탄 신호 전용 적응 상한**(평균×1.15, 최대 900)을 올립니다.
-  - 변조 있는 태블릿 스피커 음성(400/800/1200 RMS)은 평탄 판정·적응 상한 대상이 아니어서 그대로 감지됩니다.
-- **검증**: 식당 소음 220~300·300~400·380~450 RMS 30초 시뮬레이션 → **전송 0건**+안내+상한 설정 / 변조 있는 태블릿 스피커 400·800·1200 RMS 60초 → 초반·중반·후반 모두 `SPEECH_START`.
+### ⚡ #4·#10·#6 실시간 번역 + TTS 큐 통일 (`SIMULTANEOUS-STREAM-A-01` · `TTS-MIDUTTERANCE-MIC-RESET-01`)
+- **짧은 슬라이딩 구간**: 1:1·주변 전체 청커 `4.5초 → 1.5초`(dip 120ms · ratio 0.70 · 최대 4초). **de·ja 8.5초 청커는 유지**(일괄 단축 금지). VAD 종료 대기(무음) 구간에서는 dip 을 세지 않아 꼬리 침묵에서 먼저 잘리지 않습니다.
+- **부분 자막 즉시 갱신**: `onPartial` 스트림 결과를 안경·폰에 나오는 대로 표시(첫 조각 즉시 · 이후 200ms 스로틀).
+- **문장 단위 TTS 큐**: 상대 발화 중에는 **TTS 를 보류하고 완성 문장만 버퍼링**(`. ! ? , 。！？…` 경계, 숫자 `1.5`/`1,000` 제외, 중복 0건) → 발화가 끝나면 문장 단위 **`QUEUE_ADD`** 로 이어 읽기. 부분 조각엔 절대 `speak()` 하지 않습니다. **에코 게이트 해제는 TTS 큐가 완전히 비었을 때만**(`TtsTimeoutPolicy.shouldEndGate`) — 문장마다 게이트를 풀지 않습니다.
+- **TTS 중 마이크 유지**: TTS 재생 중 `resetCapture()` 로 수집 중이던 상대 발화를 버리지 않고, 번역 중에도 마이크를 열어 다음 발화를 큐에 모읍니다.
 
-### 🩺 11. 마이크가 한 번 오류를 내면 세션 내내 죽던 문제 (`v1.7.4-MIC-DEATH-RECOVER-01`, P2)
-- **수정**: `rec.read < 0`/예외 시 세대 토큰(`gen == micGeneration.get()`)과 녹음 중 여부를 검사해 같은 소스로 **자동 재개(최대 2회)** + `마이크가 끊겨 자동으로 다시 연결했어요` 안내. 복구 불가면 `마이크가 끊겼어요 — 통역을 다시 시작해 주세요`.
+### 🌐 #9 지연·취소·큐 (`NET-FALLBACK-LATENCY-01`)
+- 연결 타임아웃 `5초 → 3초`, 읽기 `12초 → 8초`, **오디오 요청 전체 9초 예산**(최악 46.5초 → 9초), 백오프 300/700/1200ms.
+- **스트림 HTTP 4xx(429 포함)는 비스트리밍 재호출 금지** — 429 중복 호출 0.
+- `UtteranceQueue` 용량 2 → **4** — 짧은 조각 요청이 늘어도 다음 발화가 조용히 사라지지 않습니다.
+- **`streamingPreview` 폰 메인 카드 표시** — 안경과 같이 폰에서도 받는 대로 글자가 보입니다.
 
-### 🔄 12. 무음 2.5~4초마다 소스가 바뀌고 일시정지 뒤 원소스로 회귀하던 문제 (`v1.7.4-MIC-SOURCE-FALLBACK-RESET-01`, P2)
-- **수정**: 약한 이득(4초 최대 RMS 150 미만) 폴백은 **그 소스에서 발화가 한 번이라도 잡혔을 때만**(`MicSourceFallbackPolicy.allowed`) — 조용한 방에서 말이 없을 때 소스가 바뀌며 보정이 재시작되지 않습니다. 입력이 아예 죽은 경우(2.5초 최대 RMS 8 미만)는 기존대로 폴백. 마지막으로 발화를 잡은 소스(`preferredMicSource`)를 기억해 **일시정지(음성제보·답장 음성 인식) 뒤 재개 때 그 소스부터** 시작합니다.
+### 🔁 #13 끼어들기 턴 되돌림 차단 (`INTERRUPT-TURN-OVERRIDE-01`)
+- `chooseMe`/`chooseOther`/토글 직후 1.2초 안에 늦게 도착한 **반대 턴 발화는 버립니다** — 이미 모으던 상대 발화가 턴을 `LISTEN_OTHER` 로 되돌리지 않습니다.
+
+### 📄 #14 부분 자막 중 이전 페이지 표시 차단 (`STREAM-PARTIAL-PAGES-STALE-01`)
+- `showStreamingPartial` 이 `pendingPages` 를 현재 부분 자막 페이지로 교체 — 스트리밍 중 1탭에 직전 결과의 2/2 페이지가 나오던 버그 수정.
+
+### ⚠️ #15 장문 경고 표시 (`LONG-WARN-DURING-SPEECH-01`)
+- 12초 넘는 발화의 `장문 발화예요 — 나눠 말하면 더 정확해요` 경고를 `applyResult` 가 덮어쓰지 않습니다(`pendingLongWarn`).
+
+### 🔄 #16-orig 재연결 replay 부분 자막 제외 (`REPLAY-PARTIAL-SUBTITLE-01`)
+- `… · 받는 중` 부분 자막은 `replayJson`·`lastSubtitleJson` 에 남기지 않습니다 — BT 재연결 뒤 대기 화면에 부분 자막이 다시 실리지 않습니다.
+
+### 🧹 #17 미사용 `gateUntilMs` 정리 (`GATE-UNTIL-MS-CLEANUP-01`)
+- 아무도 읽지 않던 `EchoGuard.gateUntilMs` 쓰기 제거 — 마이크 게이트는 `micBlockReason`(읽기 잠금·TTS 쿨다운·TTS 재생·통화)만으로 판단.
+
+### ⏳ #18 보류 답변힌트 고착 폴백 (`DEFERRED-REPLY-ORPHAN-01`)
+- `deferReply` 로 보류된 답변힌트가 새 결과 없이 고착되면 **1.5초 뒤 1회 표시**(`DeferredReplyPolicy`, 세션·표시중·요청중·대기열·상대 발화 조건 검사).
+
+### 🎙 S2-T01~T06 (독립 2차 점검 6건)
+- **S2-T01 안경 직접 녹음**: 번역 중에도 `mic_req on` 유지(연속 발화를 이어 들음), `mic_stop` 파편(150ms 미만) 폐기, 안경 VAD·청커가 **듣기 범위·대상 언어 설정**을 따름, 번역 중 시작한 다음 발화 끝까지 수신(`glassesArmedWhileTranslating`).
+- **S2-T02 세션 중 설정 변경**: `onTargetLangChanged`·설정의 듣기 범위 변경 시 **`restartPhoneMicForPolicy()`** 로 마이크 루프 VAD·청커를 새 설정으로 즉시 재생성(마이크 루프 안에서도 변경 감지 → `RESTART_POLICY`).
+- **S2-T03 TTS 초기화 전 첫 문장**: `ttsReady=false` 면 버리지 않고 보관 → 초기화 완료 콜백에서 1회 재생(2초 타임아웃 시 게이트 해제).
+- **S2-T04 TTS 타임아웃**: 상한 25초 → **60초**(155자+ 장문에서 TTS 중 게이트가 먼저 열리던 문제).
+- **S2-T05 BT A2DP 지연**: 블루투스 출력이면 TTS 종료 쿨다운에 **+250ms**(300 → 550ms), 유선·스피커는 기존 300ms.
+- **S2-T06 `clear_reply` 자막 타이머**: 안경 `onReply` 가 `message != null` 일 때만 `clearSubtitleRunnable` 을 취소 — `clear_reply` 가 자막 자동 소멸 타이머를 취소하지 않습니다.
+
+---
 
 ## 검증 요약
-- JVM 테스트 **411건(debug) / 411건(release) = 822건 통과, 실패 0** — 기준선 v1.7.3 385건 × 2 = 770건 + 신규 26건(`V174SharedFeatureTest` 13 · `V174GlassesTest` 4 · `V174PhoneAuditTest` 9).
-- 기존 계약 갱신(의도적 변경): 버전 핀 `11/1.7.3`→`12/1.7.4`, `onServiceStopped(serviceToken)` 서명, `HudActivity` 검정 창 배경, `withSubtitle(message, nowElapsed)`.
-- `HudOverlapChecker` **겹침 0건** — 대기(버전 표기)·상대 말+답장·내 말 발음·긴급 조합, 320×480 스케일 포함.
-- 실제 `HudView.onDraw` 렌더 PNG 4장 → `/workspace/downloads/balni_translator_v1_7_4/` (`hud_v1_7_4_waiting_version.png` · `hud_v1_7_4_other_reply.png` · `hud_v1_7_4_mine_pron.png` · `hud_v1_7_4_waiting_notice.png`) — 전부 배경 RGB `#000000` 자동 단언 통과.
-- 두 APK 같은 서명 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462` (v1.7.3 과 동일) · `aapt2 badging` versionCode 12 / versionName 1.7.4 · 새 클래스(`NoisyEnvPolicy`·`SoftGainPolicy`·`PrerollBuffer`·`TtsTimerPolicy`·`ChunkerTailPolicy`·`SubtitleWaitingPolicy`·`resendLastSubtitle` 등) dex 포함 확인.
-- GitHub 릴리스 재다운로드 `v1.7.4`·`apk-latest` 폰·안경 4링크 HTTP 200 + SHA-256 + `cmp` 일치.
-- **실기기 미확인(adb 연결 기기 0대)**: 정지→즉시 재시작 뒤 마이크 정상 여부, 안경 실기기 `통역 대기 중` 화면의 `v1.7.4 · b12` 표시와 MicroLED 옅은 녹색 잔광 소멸, 작은 소리·"Yes" 감지, 식당 소음 차단, 안경 직접 녹음 경로.
+- JVM 테스트 **433건(debug) / 433건(release) = 866건 통과, 실패 0** — 기준선 v1.7.4 411건 × 2 = 822건 + 신규 22건(`V18SharedFeatureTest` 13 · `V18GlassesTest` 3 · `V18PhoneAuditTest` 6).
+- 기존 계약 갱신(의도적 변경): 버전 핀 `12/1.7.4`→`13/1.8`, 안경 창·테마 구조(내비 1:1), 청커 파라미터(1:1 1.5s~4s), Gemini 지연 상수(3s/8s), `UtteranceQueue` 4, `EchoGuard.onTtsEnd(now, btOutput)`·`gateUntilMs` 제거.
+- `HudOverlapChecker` **겹침 0건** — 대기(`v1.8 · b13`)·자막·내 말 발음·긴급, 320×480 스케일 포함.
+- 실제 `HudView.onDraw` 렌더 PNG 4장 → `/workspace/downloads/balni_translator_v1_8/` (`hud_v1_8_waiting_version.png` · `hud_v1_8_other_reply.png` · `hud_v1_8_mine_pron.png` · `hud_v1_8_waiting_notice.png`) — 전부 배경 RGB `#000000` 자동 단언 통과.
+- APK: 폰 19,854,995B `878c38f3…8effa` · 안경 1,521,085B `8000800d…a3330` — `aapt2 badging` versionCode 13 / versionName 1.8, 서명 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462`(동일), R8 축소 유지.
+- GitHub 릴리스 재다운로드 `v1.8`·`apk-latest` 폰·안경 4링크 HTTP 200 + SHA-256 + `cmp` 일치.
+- **실기기·실키 미확인(adb 연결 기기 0대)**: 실제 Gemini Live 키 연결·안경 실기기 음질·에코, 안경 배경 옅은 녹색(내비와 나란히 육안 비교), 작은 소리·문장 단위 TTS·부분 자막 체감 지연, 안경 직접 녹음 경로.

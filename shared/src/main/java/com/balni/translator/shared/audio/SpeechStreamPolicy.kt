@@ -30,9 +30,11 @@ class UtteranceChunker(
 
     /**
      * VAD 가 발화 중이라 판단한 프레임마다 호출한다.
+     * @param inSilence v1.8 #4: VAD 가 무음 구간(종료 대기)으로 보고 있는 프레임이면 dip 을 세지 않는다 — 꼬리 침묵에서 먼저 잘려
+     *        별도 final 이 생기던 문제(2차 점검 §3-2)를 막는다. 최대 길이 강제 분할은 그대로 적용.
      * @return true 면 **지금까지의 버퍼를 하나의 chunk 로 잘라 보내고**, 이후 프레임은 새 chunk 로 이어 붙인다.
      */
-    fun onFrame(rms: Double, frameMs: Int, threshold: Double): Boolean {
+    fun onFrame(rms: Double, frameMs: Int, threshold: Double, inSilence: Boolean = false): Boolean {
         val t = frameMs.coerceAtLeast(1)
         chunkMs += t
         if (chunkMs >= maxChunkMs) {
@@ -40,6 +42,10 @@ class UtteranceChunker(
             return true
         }
         if (chunkMs < minChunkMs) {
+            dipMs = 0
+            return false
+        }
+        if (inSilence) {
             dipMs = 0
             return false
         }

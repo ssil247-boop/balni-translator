@@ -28,14 +28,15 @@ class V173GlassesTest {
         projectFile("glasses", "src/main/java/com/balni/translator/glasses/$name").readText()
 
     @Test fun `v1_7_3 P0 HudView - onDraw 첫 그리기 문장이 drawColor(Color_BLACK) · 뷰 바탕 Color_BLACK`() {
+        // v1.8 #16: Balni 내비와 1:1 통일 — bgPaint FILL #000000 drawRect / setBackgroundColor 없음
         val src = glassesSrc("HudView.kt")
-        val drawIdx = src.indexOf("canvas.drawColor(Color.BLACK)")
+        val drawIdx = src.indexOf("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)")
         val frameIdx = src.indexOf("val frame = buildFrame(width, height)", drawIdx)
         val saveIdx = src.indexOf("canvas.save()", drawIdx)
-        assertTrue("drawColor(Color.BLACK) 존재", drawIdx > 0)
-        assertTrue("drawColor 가 buildFrame 보다 먼저", frameIdx > drawIdx)
-        assertTrue("drawColor 가 canvas.save 보다 먼저", saveIdx > drawIdx)
-        assertTrue("뷰 바탕 Color.BLACK", src.contains("setBackgroundColor(Color.BLACK)"))
+        assertTrue("v1.8: bgPaint drawRect 존재", drawIdx > 0)
+        assertTrue("drawRect 가 buildFrame 보다 먼저", frameIdx > drawIdx)
+        assertTrue("drawRect 가 canvas.save 보다 먼저", saveIdx > drawIdx)
+        assertTrue("bgPaint FILL Color.BLACK", src.contains("private val bgPaint = Paint().apply {") && src.contains("color = Color.BLACK"))
         assertFalse("투명 뷰 바탕 제거", src.contains("setBackgroundColor(Color.TRANSPARENT)"))
     }
 
@@ -43,7 +44,10 @@ class V173GlassesTest {
         val theme = projectFile("glasses", "src/main/res/values/themes.xml").readText()
         assertTrue(theme.contains("<item name=\"android:windowBackground\">#000000</item>"))
         assertTrue(theme.contains("<item name=\"android:colorBackground\">#000000</item>"))
-        assertTrue(theme.contains("<item name=\"android:windowIsTranslucent\">false</item>"))
+        // v1.8 #16: 내비 Theme.RokidGlasses 와 1:1 — windowIsTranslucent/statusBarColor/navigationBarColor 항목 없음
+        assertFalse("v1.8 내비 동일: windowIsTranslucent 항목 없음", theme.contains("android:windowIsTranslucent"))
+        assertFalse("v1.8 내비 동일: statusBarColor 항목 없음", theme.contains("android:statusBarColor"))
+        assertFalse("v1.8 내비 동일: navigationBarColor 항목 없음", theme.contains("android:navigationBarColor"))
         assertTrue(theme.contains("<item name=\"android:windowContentOverlay\">@null</item>"))
         assertFalse("리소스 참조 @android:color/black 대신 리터럴 #000000", theme.contains("@android:color/black"))
 
@@ -99,8 +103,8 @@ class V173GlassesTest {
 
     @Test fun `v1_7_3 R8 리소스 축소 설정 유지 - 안경 HudActivity·HudView keep 규칙`() {
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 12"))
-        assertTrue(gradle.contains("versionName = \"1.7.4\""))
+        assertTrue(gradle.contains("versionCode = 13"))
+        assertTrue(gradle.contains("versionName = \"1.8\""))
         assertTrue(gradle.contains("isMinifyEnabled = true"))
         assertTrue(gradle.contains("isShrinkResources = true"))
         val rules = projectFile("glasses", "proguard-rules.pro").readText()

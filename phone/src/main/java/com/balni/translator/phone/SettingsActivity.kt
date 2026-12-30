@@ -125,6 +125,8 @@ class SettingsActivity : AppCompatActivity() {
     private val ttsVoiceButtons = LinkedHashMap<String, Button>()
 
     // v1.5: 전화 통역 · 데이터 절약 · 기록함 · 야외 · 조용한 곳 · 오프라인 팩 · 일괄 비우기 · 의료 카드 · 프로필 팩
+    // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 동시통역 ON/OFF 토글
+    private lateinit var swLiveTranslate: Switch
     private lateinit var swCallTranslation: Switch
     private lateinit var swDataSaver: Switch
     private lateinit var swArchive: Switch
@@ -535,6 +537,14 @@ class SettingsActivity : AppCompatActivity() {
         content.addView(displayCard)
 
         // v1.4 #19 듣기 범위 · v1.4 #21 무음 자동 일시정지
+        // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: 실시간 동시통역(제미나이 라이브) — 기본 ON · OFF 면 기존 방식(방법 A 스트리밍)
+        val liveCard = newCard()
+        liveCard.addView(sectionTitle("v1.8 — 실시간 동시통역 (제미나이 라이브)"))
+        swLiveTranslate = newSwitch(android.view.View.generateViewId())
+        liveCard.addView(switchRow(textView("⚡ 실시간 동시통역 (Gemini Live · 기본 켜짐)", 15f, R.color.text), swLiveTranslate))
+        liveCard.addView(note("켜면 제미나이 라이브(WebSocket)로 말하는 즉시 번역 글자와 음성을 함께 들려줍니다 — 최대 60분 연속 · 120초 무입력이면 자동 종료 · 연결이 끊기거나 무료 한도(429)를 다 쓰면 기존 번역 방식으로 자동으로 넘어갑니다."))
+        liveCard.addView(note(com.balni.translator.shared.v18.LiveSessionPolicy.PRIVACY_NOTICE))
+        content.addView(liveCard)
         val listenCard = newCard()
         listenCard.addView(sectionTitle("듣기 범위 · 무음 대기"))
         listenCard.addView(label("듣기 범위 (폰 마이크 단독 — 방향 빔포밍은 불가)"))
@@ -1040,6 +1050,7 @@ class SettingsActivity : AppCompatActivity() {
         val prefs = TranslatorRuntime.prefs
         swCallTranslation.isChecked = prefs.callTranslationMode
         swDataSaver.isChecked = prefs.dataSaverOn
+        swLiveTranslate.isChecked = prefs.liveTranslateOn
         swOutdoor.isChecked = prefs.outdoorMode
         swQuiet.isChecked = prefs.quietMode
         swArchive.isChecked = prefs.archiveOn
@@ -1586,6 +1597,8 @@ class SettingsActivity : AppCompatActivity() {
                 for ((key, b) in listenButtons) {
                     b.setOnClickListener {
                         TranslatorRuntime.prefs.listeningRange = key
+                        // v1.8 S2-T02: 세션 중 듣기 범위 변경을 마이크 루프 VAD·청커에 즉시 반영
+                        TranslatorRuntime.onListeningRangeChanged()
                         refreshCaption()
                     }
                 }
@@ -1632,6 +1645,9 @@ class SettingsActivity : AppCompatActivity() {
                     TranslatorRuntime.prefs.dataSaverOn = checked
                     TranslatorRuntime.onDataSaverChanged()
                     refreshV15Status()
+                }
+                swLiveTranslate.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.setLiveTranslate(checked)
                 }
                 swOutdoor.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.prefs.outdoorMode = checked

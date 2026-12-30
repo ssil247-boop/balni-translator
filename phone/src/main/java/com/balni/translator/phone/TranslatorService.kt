@@ -44,6 +44,7 @@ import com.balni.translator.shared.v174.MicSourceFallbackPolicy
 import com.balni.translator.shared.v174.NoisyEnvPolicy
 import com.balni.translator.shared.v174.PrerollBuffer
 import com.balni.translator.shared.v174.SoftGainPolicy
+import com.balni.translator.shared.v18.TtsTimeoutPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -112,7 +113,9 @@ class TranslatorService : Service() {
             lang: String = "ko",
             pitch: Float = 1.0f,
             fallbackText: String = "",
-            force: Boolean = false
+            force: Boolean = false,
+            /** v1.8 #4↔#10: 문장 단위 이어 읽기 — true 면 QUEUE_ADD(현재 읽는 문장 뒤에 쌓는다) */
+            append: Boolean = false
         ): Boolean {
             val svc = instance ?: return false
             val rt = TranslatorRuntime
@@ -128,13 +131,16 @@ class TranslatorService : Service() {
             }
             val now = System.currentTimeMillis()
             rt.echoGuard.onTtsStart(now)
-            rt.turnMachine.handle(TurnEvent.TTS_START)
+            if (!append) rt.turnMachine.handle(TurnEvent.TTS_START)
             rt.sendStatus()
             rt.notifyListeners()
             svc.requestAudioFocus(true)
-            svc.mainHandler.post { svc.doTts(text, rate, lang, pitch, fallbackText) }
+            svc.mainHandler.post { svc.doTts(text, rate, lang, pitch, fallbackText, append) }
             return true
         }
+
+        /** v1.8 #4↔#10: TTS 큐가 완전히 비었는가 — 큐 소진 시에만 에코 게이트 해제 */
+        fun ttsPendingCount(context: Context): Int = instance?.ttsPendingUtterances ?: 0
 
         /** 안경 앱 APK 를 SPP 로 보내기 (수동 펌업 · 자동 펌업 공용) */
         fun pushGlassesApk(context: Context, file: File, release: ReleaseInfo) {
@@ -201,11 +207,15 @@ class TranslatorService : Service() {
     @Volatile private var micReleasedLatch: CountDownLatch? = null
     /** v1.7.4-MIC-SOURCE-FALLBACK-RESET-01: 세션 안에서 마지막으로 발화를 잡은 소스 — 일시정지 뒤 재개 때 이 소스부터 */
     @Volatile private var preferredMicSource: Int = -1
-    private enum class MicLoopResult { STOPPED, SWITCH_NEXT, MIC_DIED }
+    private enum class MicLoopResult { STOPPED, SWITCH_NEXT, MIC_DIED, RESTART_POLICY }
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingTts: String? = null
+    private var pendingTts: PendingTts? = null
+    private var ttsInitFailed = false
+    private data class PendingTts(val text: String, val rate: Float, val lang: String, val pitch: Float, val fallbackText: String, val append: Boolean)
+    /** v1.8 #4↔#10: 아직 재생이 끝나지 않은 TTS 문장 수 — 0 이 되는 순간에만 에코 게이트 해제 */
+    private var ttsPendingUtterances = 0
     private val ttsCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private var ttsTimeout: Runnable? = null
     private var audioManager: AudioManager? = null
@@ -405,6 +415,18 @@ class TranslatorService : Service() {
         }
     }
 
+    /** v1.8 S2-T02: 세션 중 듣기 범위·대상 언어가 바뀌면 마이크 루프만 다시 열어 VAD·청커를 새 설정으로 만든다(메인 스레드 무대기) */
+    fun restartPhoneMicForPolicy() {
+        try {
+            if (activePath.usesGlassesMic) return
+            if (!TranslatorRuntime.sessionActive || TranslatorRuntime.feedbackMicActive) return
+            stopPhoneMic()
+            startPhoneMic(activePath)
+        } catch (e: Exception) {
+            Log.w(TAG, "정책 변경 마이크 재시작 실패: ${e.javaClass.simpleName}")
+        }
+    }
+
     /** v1.6-VOICE-FEEDBACK-TAB-01: `음성제보` 녹음이 마이크를 쓸 동안 폰 마이크 루프만 잠시 멈춘다(세션 유지) */
     fun suspendPhoneMic() {
         try {
@@ -560,6 +582,10 @@ class TranslatorService : Service() {
                 if (idx + 1 < sources.size) { idx++; continue }
                 break
             }
+            if (result == MicLoopResult.RESTART_POLICY) {
+                // v1.8 S2-T02: 듣기 범위·대상 언어 변경 — 같은 소스로 VAD·청커만 새 설정으로 다시 시작
+                continue
+            }
             if (result == MicLoopResult.MIC_DIED) {
                 // v1.7.4-MIC-DEATH-RECOVER-01: rec.read<0/예외 — 같은 세대·녹음 중이면 자동 재개(최대 MAX_RECOVER 회)
                 if (MicDeathPolicy.shouldRecover(recoveries, recording.get(), gen == micGeneration.get())) {
@@ -591,7 +617,8 @@ class TranslatorService : Service() {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         // v1.4 #19: 듣기 범위 프리셋 — VAD 문턱·발화 종료 대기·최대 발화 길이 (v1.7.2: 독일어·일본어는 종료 무음 1.1초)
         val listenLang = rt.currentListenLang()
-        val range = ListenRangePolicy.vadParams(rt.prefs.listeningRange, listenLang)
+        val listenRangeKey = rt.prefs.listeningRange
+        val range = ListenRangePolicy.vadParams(listenRangeKey, listenLang)
         val vad = AdaptiveVadDetector(
             baseThresholdRms = range.baseThresholdRms,
             noiseMultiplier = range.noiseMultiplier,
@@ -608,8 +635,14 @@ class TranslatorService : Service() {
         var utteranceTurn = rt.turnMachine.turn
         // v1.7-FAST-SPEECH-STREAM-CHUNK-01 ②: 긴 연속 발화를 호흡 틈(4.5초 뒤)에서 앞부분부터 먼저 보낸다
         // v1.7.2-GERMAN-LONG-SPLIT-FIX-01: 독일어·일본어는 최소 분할 8.5초·문장 끝 우선
-        val (chunkMin, chunkMax) = ListenRangePolicy.chunkParams(listenLang)
-        val chunker = UtteranceChunker(minChunkMs = chunkMin, maxChunkMs = chunkMax)
+        // v1.8 #4 v1.7.4-SIMULTANEOUS-STREAM-A-01: 1:1·주변 전체는 짧은 슬라이딩 구간(1.5초 · dip 120ms · ratio 0.70 · max 4초)
+        val chunkSpec = ListenRangePolicy.chunkSpec(listenLang)
+        val chunker = UtteranceChunker(
+            minChunkMs = chunkSpec.minChunkMs,
+            dipFramesMs = chunkSpec.dipFramesMs,
+            dipRatio = chunkSpec.dipRatio,
+            maxChunkMs = chunkSpec.maxChunkMs
+        )
         // v1.7.1-CHUNK-DROP-FIX-01: 같은 발화 안의 조각 번호(0 = 첫 조각)와 뒷조각을 계속 듣는 중인가
         var utterancePart = 0
         var continuingUtterance = false
@@ -704,6 +737,8 @@ class TranslatorService : Service() {
             val gain = SoftGainPolicy.gainFor(rawNoise)
             val gained = SoftGainPolicy.applyGain(buf, off, n, gain)
             val rms = PcmAudio.rms(gained, 0, gained.size)
+            // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Live 모드면 게인 적용 PCM 을 20ms 프레임으로 서버에 바로 올린다
+            rt.feedLiveAudio(gained, 0, gained.size)
             rawNoise = SoftGainPolicy.trackNoise(rawNoise, rawRms, vad.speaking)
             val ev = vad.onFrame(rms, frameMs)
             // v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 상대 발화가 계속되는 중인지 런타임에 보고(중간엔 답변힌트 억제)
@@ -766,7 +801,8 @@ class TranslatorService : Service() {
                     if (rms >= vad.currentThreshold()) voicedMsInBuffer += frameMs
                     segmentRms.add(rms)
                     // v1.7 ②: 4.5초를 넘긴 발화에 180ms 짧은 호흡·에너지 저하 틈이 오면 앞부분을 먼저 보낸다(25초 대기 방지)
-                    if (chunker.onFrame(rms, frameMs, vad.currentThreshold())) {
+                    // v1.8 #4: VAD 가 종료 대기(무음) 중인 프레임에서는 dip 을 세지 않는다(꼬리 침묵에서 먼저 잘리는 문제 방지)
+                    if (chunker.onFrame(rms, frameMs, vad.currentThreshold(), inSilence = vad.silenceMsNow > 0)) {
                         val verdict = NoisyEnvPolicy.analyze(segmentRms, frameMs)
                         if ((utterancePart > 0 && utteranceFlatNoise) || NoisyEnvPolicy.shouldDrop(verdict)) {
                             // v1.7.4-NOISY-ENV-SNR-GATE-01: 평탄 지속 소음 chunk 도 전송 차단 + 세션 적응 상한
@@ -797,6 +833,13 @@ class TranslatorService : Service() {
 
         try {
             while (recording.get() && gen == micGeneration.get()) {
+                // v1.8 S2-T02: 세션 중 듣기 범위·대상 언어가 바뀌으면 VAD·청커를 새 설정으로 다시 만든다
+                if (rt.prefs.listeningRange != listenRangeKey || rt.currentListenLang() != listenLang) {
+                    if (vad.speaking || out != null) resetCapture()
+                    rt.onMicSpeechActivity(false)
+                    releaseChunkLatch()
+                    return MicLoopResult.RESTART_POLICY
+                }
                 val now = System.currentTimeMillis()
                 // v1.4 #21: 무음 자동 일시정지 — 마이크는 읽기만 하면서 소리 감지 때 재개한다
                 if (rt.idlePaused) {
@@ -898,6 +941,7 @@ class TranslatorService : Service() {
         try {
             tts = TextToSpeech(this) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
+                ttsInitFailed = !ttsReady
                 if (ttsReady) {
                     tts?.language = Locale.KOREAN
                     try {
@@ -911,21 +955,48 @@ class TranslatorService : Service() {
                     } catch (_: Exception) {}
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
-                        override fun onDone(utteranceId: String?) { endTtsGate() }
+                        override fun onDone(utteranceId: String?) { mainHandler.post { onTtsUtteranceDone(utteranceId) } }
                         @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) { endTtsGate() }
-                        override fun onError(utteranceId: String?, errorCode: Int) { endTtsGate() }
+                        override fun onError(utteranceId: String?) { mainHandler.post { onTtsUtteranceDone(utteranceId) } }
+                        override fun onError(utteranceId: String?, errorCode: Int) { mainHandler.post { onTtsUtteranceDone(utteranceId) } }
                     })
+                    // v1.8 S2-T03: TTS 초기화 전에 들어온 첫 번역 문장을 준비되자마자 읽는다
+                    pendingTts?.let { p ->
+                        pendingTts = null
+                        mainHandler.post { doTts(p.text, p.rate, p.lang, p.pitch, p.fallbackText, p.append) }
+                    }
+                } else {
+                    pendingTts = null
+                    endTtsGate()
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "TTS 초기화 실패: ${e.message}")
+            ttsInitFailed = true
         }
     }
 
-    private fun doTts(text: String, rate: Float = 1.0f, lang: String = "ko", pitch: Float = 1.0f, fallbackText: String = "") {
+    /** v1.8 #4↔#10: 문장 하나가 끝났다 — 큐에 남은 문장이 0 일 때만 에코 게이트를 해제한다 */
+    private fun onTtsUtteranceDone(utteranceId: String?) {
+        ttsPendingUtterances = (ttsPendingUtterances - 1).coerceAtLeast(0)
+        if (TtsTimeoutPolicy.shouldEndGate(ttsPendingUtterances)) endTtsGate()
+    }
+
+    private fun doTts(text: String, rate: Float = 1.0f, lang: String = "ko", pitch: Float = 1.0f, fallbackText: String = "", append: Boolean = false) {
         val engine = tts
         if (!ttsReady || engine == null) {
+            // v1.8 S2-T03: 초기화가 끝나기 전(200~800ms)이면 버리지 않고 보관 — onInit 성공 콜백에서 1회 재생
+            //  (2초 안에 준비되지 않으면 포기하고 게이트를 열어 무한 LOCKED 방지)
+            if (!ttsInitFailed && tts != null && pendingTts == null) {
+                pendingTts = PendingTts(text, rate, lang, pitch, fallbackText, append)
+                mainHandler.postDelayed({
+                    if (pendingTts != null) {
+                        pendingTts = null
+                        endTtsGate()
+                    }
+                }, 2_000L)
+                return
+            }
             endTtsGate()
             return
         }
@@ -947,16 +1018,26 @@ class TranslatorService : Service() {
             }
         } catch (_: Exception) {}
         val id = "utt-${ttsCounter.incrementAndGet()}"
-        ttsTimeout?.let { mainHandler.removeCallbacks(it) }
-        val timeout = Runnable { endTtsGate() }
-        ttsTimeout = timeout
-        mainHandler.postDelayed(timeout, ((say.length * 220L + 2_500L) / rate.coerceIn(0.5f, 1.5f)).toLong().coerceIn(3_000L, 25_000L))
+        ttsPendingUtterances += 1
+        if (!append) {
+            // QUEUE_FLUSH 는 이전 문장을 버리므로 남은 문장 수를 이번 것 하나로 맞춘다
+            ttsPendingUtterances = 1
+            ttsTimeout?.let { mainHandler.removeCallbacks(it) }
+            // v1.8 S2-T04: 155자+ 장문에서 타임아웃이 먼저 끝나 게이트가 열리던 25초 상한 → 60초
+            val timeout = Runnable {
+                ttsPendingUtterances = 0
+                endTtsGate()
+            }
+            ttsTimeout = timeout
+            mainHandler.postDelayed(timeout, TtsTimeoutPolicy.timeoutMs(say.length, rate))
+        }
         try {
             engine.setSpeechRate(rate.coerceIn(0.5f, 1.5f))
             engine.setPitch(pitch.coerceIn(0.5f, 1.6f))
-            engine.speak(say, TextToSpeech.QUEUE_FLUSH, null, id)
+            engine.speak(say, if (append) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id)
         } catch (_: Exception) {
-            endTtsGate()
+            ttsPendingUtterances = (ttsPendingUtterances - 1).coerceAtLeast(0)
+            if (TtsTimeoutPolicy.shouldEndGate(ttsPendingUtterances)) endTtsGate()
         }
     }
 
@@ -964,9 +1045,11 @@ class TranslatorService : Service() {
         mainHandler.post {
             ttsTimeout?.let { mainHandler.removeCallbacks(it) }
             ttsTimeout = null
+            ttsPendingUtterances = 0
             releaseTtsAudioFocus()
             val rt = TranslatorRuntime
-            rt.echoGuard.onTtsEnd(System.currentTimeMillis())
+            // v1.8 S2-T05: 블루투스(A2DP) 출력이면 실제 소리가 150~400ms 늦게 끝난다 — 쿨다운에 250ms 가산
+            rt.echoGuard.onTtsEnd(System.currentTimeMillis(), hasBluetoothAudioOutput())
             rt.turnMachine.handle(TurnEvent.TTS_END)
             rt.refreshMicState()
             // v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 TTS 가 끝났으면 0.4초 에코 가드 뒤 상대방 차례로 자동 전환

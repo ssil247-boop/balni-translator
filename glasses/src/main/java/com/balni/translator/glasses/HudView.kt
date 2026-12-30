@@ -58,6 +58,11 @@ class HudView @JvmOverloads constructor(
         strokeWidth = 1f
         style = Paint.Style.STROKE
     }
+    /** v1.8 #16: Balni 내비와 동일한 바탕 채우기 — FILL #000000 paint 로 drawRect(0,0,w,h) */
+    private val bgPaint = Paint().apply {
+        color = Color.BLACK
+        style = Paint.Style.FILL
+    }
     private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
@@ -155,9 +160,9 @@ class HudView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        // v1.7.3-HUD-FORCE-PURE-BLACK-01: 첫 줄에서 화면 전체를 불투명 순수 검정(#000000 · 0xFF000000)으로 채운다.
-        //  단색 녹색 MicroLED 에서 #000000 은 LED OFF = 사람 눈에 투명. Android Color.TRANSPARENT 는 합성 레이어가 비쳐 옅은 녹색 잔광이 난다.
-        canvas.drawColor(Color.BLACK)
+        // v1.8 #16 v1.7.5-GLASSES-BG-PARITY-WITH-NAVI-01: Balni 내비와 1:1 동일하게 FILL #000000 paint 로 화면 전체를 채운다
+        //  (v1.7.3~1.7.4 의 drawColor(Color.BLACK) + setBackgroundColor 대신 내비 구조 그대로).
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         super.onDraw(canvas)
         val frame = buildFrame(width, height)
         val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
@@ -240,8 +245,7 @@ class HudView @JvmOverloads constructor(
     init {
         // v1.2 P0-04: clickable 뷰로 등록해 터치 DOWN 을 확실히 소비한다
         isClickable = true
-        // v1.7.3-HUD-FORCE-PURE-BLACK-01: 뷰 바탕도 불투명 순수 검정(#000000) — 투명 바탕(합성 레이어 비침) 차단
-        setBackgroundColor(Color.BLACK)
+        // v1.8 #16: 내비 HudView 와 동일 — 뷰 배경은 onDraw 의 bgPaint drawRect 로만 채운다(별도 setBackgroundColor 없음).
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean =

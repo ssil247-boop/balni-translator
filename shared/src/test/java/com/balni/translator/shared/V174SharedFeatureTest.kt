@@ -58,15 +58,15 @@ class V174SharedFeatureTest {
     // ── ② 안경 대기 화면 버전 표기 · 조기 clear 가드 ─────────────────────────
 
     @Test fun `v1_7_4 P0 안경 대기 화면 - 실제 설치 버전 v1_7_4 · b12 표기 · 겹침 0건`() {
-        assertEquals("v1.7.4 · b12", SubtitleWaitingPolicy.versionLabel("1.7.4", 12))
+        assertEquals("v1.8 · b13", SubtitleWaitingPolicy.versionLabel("1.8", 13))
         val frame = HudLayoutEngine.build(
             subtitle = null,
             status = StatusMessage(connected = true, batteryPercent = 72, turn = "other", sessionActive = true),
             connected = true,
             batteryPercent = 66,
-            versionLabel = SubtitleWaitingPolicy.versionLabel("1.7.4", 12)
+            versionLabel = SubtitleWaitingPolicy.versionLabel("1.8", 13)
         )
-        val label = frame.texts.firstOrNull { it.text == "v1.7.4 · b12" }
+        val label = frame.texts.firstOrNull { it.text == "v1.8 · b13" }
         assertTrue("대기 화면에 버전 표기 있음: ${frame.texts.map { it.text }}", label != null)
         assertEquals("작게(13px)", 13f, label!!.sizePx, 0.01f)
         assertTrue("겹침 0건: ${HudOverlapChecker.check(frame)}", HudOverlapChecker.check(frame).isEmpty())
@@ -78,7 +78,7 @@ class V174SharedFeatureTest {
             status = StatusMessage(connected = true, batteryPercent = 50, turn = "other"),
             connected = true,
             notice = "주변이 너무 시끄러워요 — 폰을 말하는 사람 가까이 두거나 1:1 모드로 바꿔 주세요",
-            versionLabel = "v1.7.4 · b12"
+            versionLabel = "v1.8 · b13"
         )
         assertTrue("안내+버전 겹침 0건: ${HudOverlapChecker.check(withNotice)}", HudOverlapChecker.check(withNotice).isEmpty())
 
@@ -87,9 +87,9 @@ class V174SharedFeatureTest {
             subtitle = com.balni.translator.shared.protocol.SubtitleMessage(main = "예약하셨나요?", badge = "[EN → KO] 상대 말", turn = "other"),
             status = StatusMessage(connected = true, batteryPercent = 72, turn = "other"),
             connected = true,
-            versionLabel = "v1.7.4 · b12"
+            versionLabel = "v1.8 · b13"
         )
-        assertTrue(withSub.texts.none { it.text == "v1.7.4 · b12" })
+        assertTrue(withSub.texts.none { it.text == "v1.8 · b13" })
         assertTrue(HudOverlapChecker.check(withSub).isEmpty())
     }
 

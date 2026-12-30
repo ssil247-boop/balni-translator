@@ -229,7 +229,12 @@ class GlassesLink(
     fun broadcast(json: String): Int {
         val list = snapshot()
         val kind = kindOf(json)
+        val prevLastSubtitle = lastSubtitleJson
         if (kind == SppOutboundQueue.Kind.SUBTITLE) lastSubtitleJson = json
+        // v1.8 #16-orig N12: 부분 자막("… · 받는 중")은 재연결 재전송 대상에서 제외한다 — 직전 완성 자막을 유지
+        if (kind == SppOutboundQueue.Kind.SUBTITLE && com.balni.translator.shared.v18.ReplayPartialPolicy.isPartialSubtitle(json)) {
+            lastSubtitleJson = prevLastSubtitle
+        }
         val item = SppOutboundQueue.Item(json, kind)
         var sent = 0
         for (s in list) {
@@ -246,7 +251,8 @@ class GlassesLink(
 
     /** 지금 상태를 보내고 다음 접속 때 다시 보낼 수 있게 기억한다 */
     fun broadcastAndRemember(json: String): Int {
-        replayJson = json
+        // v1.8 #16-orig N12: 스트리밍 부분 자막은 replay 에 넣지 않는다
+        if (!com.balni.translator.shared.v18.ReplayPartialPolicy.isPartialSubtitle(json)) replayJson = json
         return broadcast(json)
     }
 

@@ -1491,6 +1491,16 @@ class MainActivity : AppCompatActivity() {
             } else ""
             tvPron.visibility = if (tvPron.text.isNullOrBlank()) View.GONE else View.VISIBLE
         }
+        // v1.8 #9 v1.7.4-NET-FALLBACK-LATENCY-01: 실시간 부분 번역(streamingPreview)을 폰 메인 카드에 표시 — 안경과 같이 글자가 나오는 대로
+        if (rt.pendingRequest && rt.streamingPreview.isNotBlank()) {
+            tvBadge.text = "실시간 번역 · 받는 중…"
+            tvMainResult.text = rt.streamingPreview
+            tvMainResult.setTextColor(col(R.color.text))
+        }
+        // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Live 동시통역 연결 상태 한 줄
+        if (rt.liveActive && rt.liveStatus.isNotBlank()) {
+            tvTurnHint.text = tvTurnHint.text.toString() + " · ⚡ " + rt.liveStatus
+        }
         // 2지선다 답장 제안 — 상대 말 번역 뒤 2개(안경 1탭·발음 = 선택, 폰 버튼 = 같은 동작)
         // v1.3: [직접 말하기] 가 붙으면 그것도 함께 보여 준다
         val pendingOpts = rt.pendingReplies?.options.orEmpty()

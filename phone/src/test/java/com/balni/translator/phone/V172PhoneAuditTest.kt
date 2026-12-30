@@ -24,10 +24,10 @@ class V172PhoneAuditTest {
     @Test fun `v1_7_2 완결성 - 버전 1_7_2 code 10 · 폰·안경 동일 · R8 축소 · 같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 12"))
-        assertTrue(p.contains("versionName = \"1.7.4\""))
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.7.4\""))
+        assertTrue(p.contains("versionCode = 13"))
+        assertTrue(p.contains("versionName = \"1.8\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.8\""))
         // v1.7.2-RELEASE-R8-SHRINK-OPT-01
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
@@ -55,8 +55,8 @@ class V172PhoneAuditTest {
         assertTrue(lrp.contains("fun vadParams(key: String?, lang: String? = null): VadParams"))
         assertTrue(lrp.contains("fun chunkParams(lang: String?): Pair<Int, Int>"))
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("ListenRangePolicy.vadParams(rt.prefs.listeningRange, listenLang)"))
-        assertTrue(svc.contains("UtteranceChunker(minChunkMs = chunkMin, maxChunkMs = chunkMax)"))
+        assertTrue(svc.contains("ListenRangePolicy.vadParams(listenRangeKey, listenLang)"))
+        assertTrue(svc.contains("val chunkSpec = ListenRangePolicy.chunkSpec(listenLang)"))
         // 반복 청커가 아니라 언어별 파라미터로 매 발화 새로 만든다
         assertFalse(svc.contains("private val chunker = UtteranceChunker("))
         val sp = sharedSrc("audio/SpeechStreamPolicy.kt")

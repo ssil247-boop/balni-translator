@@ -54,8 +54,13 @@ object ListenRangePolicy {
         return base == "de" || base == "ja"
     }
 
-    /** 언어별 청커(중간 분할) 파라미터 — (최소 분할 ms, 최대 강제 분할 ms) */
-    fun chunkParams(lang: String?): Pair<Int, Int> = if (isLongClauseLang(lang)) 8_500 to 12_000 else 4_500 to 12_000
+    /** 언어별 청커(중간 분할) 파라미터 — (최소 분할 ms, 최대 강제 분할 ms)
+     *  v1.8 #4 `v1.7.4-SIMULTANEOUS-STREAM-A-01`: 1:1·주변 전체는 짧은 슬라이딩 구간(1.5초~4초) — de·ja 8.5초 규칙은 그대로 유지 */
+    fun chunkParams(lang: String?): Pair<Int, Int> = if (isLongClauseLang(lang)) 8_500 to 12_000 else 1_500 to 4_000
+
+    /** v1.8: 언어별 청커 전체 설정(최소·dip·비율·최대) — `SimultaneousStreamPolicy.chunkSpec` 위임 */
+    fun chunkSpec(lang: String?): com.balni.translator.shared.v18.SimultaneousStreamPolicy.ChunkSpec =
+        com.balni.translator.shared.v18.SimultaneousStreamPolicy.chunkSpec(lang)
 
     /** 읽기 잠금을 30초 상한으로 자른다 */
     fun capReadingLockMs(ms: Long): Long = ms.coerceIn(2_500L, READING_LOCK_CAP_MS)

@@ -67,6 +67,10 @@ class Prefs(context: Context) {
         const val DEFAULT_ARCHIVE_RETENTION_DAYS = 90
         /** v1.5: 야외·햇빛 프리셋 — 기본 OFF(eco 0.5 유지) */
         const val DEFAULT_OUTDOOR_MODE = false
+
+        /** v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 동시통역 기본값 — 발니님 지시(2026-12-30 `아니 바로 제미나이 라이브로 해`)로 기본 ON.
+         *  OFF 로 토글하면 기존 방식(방법 A 스트리밍)으로 동작한다. 실패 시 자동으로 기존 방식으로 폴백한다. */
+        const val DEFAULT_LIVE_TRANSLATE_ON = true
         /** v1.5: 조용한 곳 모드 — 기본 OFF */
         const val DEFAULT_QUIET_MODE = false
 
@@ -337,6 +341,16 @@ class Prefs(context: Context) {
     var outdoorMode: Boolean
         get() = sp.getBoolean("outdoor_mode", DEFAULT_OUTDOOR_MODE)
         set(value) { sp.edit().putBoolean("outdoor_mode", value).apply() }
+
+    /** v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 동시통역(WebSocket) ON/OFF 토글 — OFF 면 기존 방법 A 스트리밍 */
+    var liveTranslateOn: Boolean
+        get() = sp.getBoolean("live_translate_on", DEFAULT_LIVE_TRANSLATE_ON)
+        set(value) { sp.edit().putBoolean("live_translate_on", value).apply() }
+
+    /** v1.8: Live 연결이 무료 한도(429)·오류로 폴백된 뒤 이번 세션에서 다시 시도하지 않는다(세션 시작 때 초기화) */
+    var liveRetryBlockedUntilMs: Long
+        get() = sp.getLong("live_retry_blocked_until_ms", 0L)
+        set(value) { sp.edit().putLong("live_retry_blocked_until_ms", value).apply() }
 
     /** v1.5-QUIET-MODE-01: 조용한 곳 모드(원탭) — 켰을 때 이전 TTS/이어폰/eco 값을 보관한다 */
     var quietMode: Boolean

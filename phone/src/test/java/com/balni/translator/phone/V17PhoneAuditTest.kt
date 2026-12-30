@@ -19,11 +19,11 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 완결성 - 버전 1_7 code 8 · 폰·안경 동일 · 서명 release`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 12"))
-        assertTrue(pg.contains("versionName = \"1.7.4\""))
+        assertTrue(pg.contains("versionCode = 13"))
+        assertTrue(pg.contains("versionName = \"1.8\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 12"))
-        assertTrue(gg.contains("versionName = \"1.7.4\""))
+        assertTrue(gg.contains("versionCode = 13"))
+        assertTrue(gg.contains("versionName = \"1.8\""))
         assertTrue(pg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(gg.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -50,12 +50,12 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 빠른 발화 ② - 폰·안경 마이크에 호흡 틈 중간 분할 연결`() {
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("UtteranceChunker(minChunkMs = chunkMin, maxChunkMs = chunkMax)"))
-        assertTrue(svc.contains("if (chunker.onFrame(rms, frameMs, vad.currentThreshold()))"))
+        assertTrue(svc.contains("val chunkSpec = ListenRangePolicy.chunkSpec(listenLang)"))
+        assertTrue(svc.contains("if (chunker.onFrame(rms, frameMs, vad.currentThreshold(), inSilence = vad.silenceMsNow > 0))"))
         assertTrue(svc.contains("rt.onUtteranceChunk(turn, bytes, PcmAudio.DEFAULT_SAMPLE_RATE, part)"))
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("fun onUtteranceChunk(turn: String, pcm: ByteArray, sampleRate: Int = 16000"))
-        assertTrue(rt.contains("glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold())"))
+        assertTrue(rt.contains("glassesChunker.onFrame(rms, frameMs, glassesVad.currentThreshold(), inSilence = glassesVad.silenceMsNow > 0)"))
         assertTrue(rt.contains("onUtteranceChunk(glassesTurn, chunkBytes, PcmAudio.DEFAULT_SAMPLE_RATE"))
         // 문맥 연결 — chunk 결과가 recentTurns 에 쌓인 뒤 다음 chunk 가 그 문맥으로 번역된다
         assertTrue(rt.contains("recentTurns.addLast(ContextTurn(speaker, text.take(600)))"))
@@ -63,7 +63,7 @@ class V17PhoneAuditTest {
 
     @Test fun `v1_7 빠른 발화 ③ - 번역 중 다음 발화 큐잉 · 끝나면 이어서 번역`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
-        assertTrue(rt.contains("private val utteranceQueue = UtteranceQueue<QueuedUtterance>(2)"))
+        assertTrue(rt.contains("private val utteranceQueue = UtteranceQueue<QueuedUtterance>(NetLatencyPolicy.UTTERANCE_QUEUE_CAPACITY)"))
         assertTrue(rt.contains("utteranceQueue.enqueue(QueuedUtterance(turn, pcm, sampleRate, partIndex, finalPart))"))
         assertTrue(rt.contains("drainUtteranceQueue()"))
         assertTrue(rt.contains("private fun startUtterance(turn: String, pcm: ByteArray, sampleRate: Int, partIndex: Int, finalPart: Boolean = true)"))

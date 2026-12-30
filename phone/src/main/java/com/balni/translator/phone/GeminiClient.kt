@@ -11,6 +11,7 @@ import com.balni.translator.shared.engine.StreamRetryPolicy
 import com.balni.translator.shared.engine.TranslationRequest
 import com.balni.translator.shared.engine.TranslationResult
 import com.balni.translator.shared.fallback.FallbackPolicy
+import com.balni.translator.shared.v18.NetLatencyPolicy
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -46,8 +47,9 @@ class GeminiClient(
 ) {
     companion object {
         private const val TAG = "GeminiClient"
-        const val CONNECT_TIMEOUT_MS = 5_000
-        const val READ_TIMEOUT_MS = 12_000
+        /** v1.8 #9 v1.7.4-NET-FALLBACK-LATENCY-01: 연결 5초→3초 · 읽기 12초→8초 · 전체 9초 예산 */
+        const val CONNECT_TIMEOUT_MS = NetLatencyPolicy.CONNECT_TIMEOUT_MS
+        const val READ_TIMEOUT_MS = NetLatencyPolicy.READ_TIMEOUT_MS
         private const val MAX_RESPONSE_BYTES = 512 * 1024
     }
 
@@ -87,6 +89,7 @@ class GeminiClient(
 
         val model = GeminiModelPolicy.normalize(request.model.ifBlank { modelId })
         val url = GeminiModelPolicy.endpoint(model)
+        val callStartedAt = System.currentTimeMillis()
         try {
             GeminiSecurity.assertSafeUrl(url, key)
         } catch (e: Exception) {
@@ -122,6 +125,10 @@ class GeminiClient(
                 }
             }
             if (isCancelled()) return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", cancelled = true)
+            // v1.8 #9: 전체 시간 예산(9초) — 스트림 실패 뒤 비스트리밍 폴백까지 포함해 이 예산을 넘기면 즉시 시간 초과
+            if (NetLatencyPolicy.overBudget(callStartedAt, System.currentTimeMillis())) {
+                return CallResult(null, FallbackPolicy.KIND_TIMEOUT, "응답 시간 초과")
+            }
             Log.i(TAG, "스트리밍 미지원·실패 → :generateContent 폴백")
         }
 
@@ -188,6 +195,16 @@ class GeminiClient(
             conn.outputStream.use { it.write(body) }
             code = conn.responseCode
             if (code !in 200..299) {
+                // v1.8 #9: 스트림 HTTP 4xx(429·400·403)는 비스트리밍으로 재호출하지 않는다 — 429 중복 호출 차단
+                if (!NetLatencyPolicy.shouldFallbackToNonStream(code)) {
+                    val kind = when (code) {
+                        401, 403 -> FallbackPolicy.KIND_AUTH
+                        429 -> FallbackPolicy.KIND_RATE_LIMIT
+                        else -> FallbackPolicy.KIND_BAD_REQUEST
+                    }
+                    Log.w(TAG, "스트리밍 HTTP $code → 4xx 폴백 금지(즉시 오류)")
+                    return CallResult(null, kind, GeminiSecurity.maskSecrets("HTTP $code", apiKey), code)
+                }
                 Log.w(TAG, "스트리밍 HTTP $code → 폴백")
                 return null
             }
@@ -281,8 +298,14 @@ class GeminiClient(
         var lastKind: String? = null
         var lastMessage = ""
         var lastCode = 0
+        val budgetStart = System.currentTimeMillis()
         while (attempt < attempts) {
             if (isCancelled()) return CallResult(null, FallbackPolicy.KIND_CANCELLED, "취소됨", cancelled = true)
+            if (NetLatencyPolicy.overBudget(budgetStart, System.currentTimeMillis())) {
+                lastKind = FallbackPolicy.KIND_TIMEOUT
+                lastMessage = "응답 시간 초과"
+                break
+            }
             val started = System.currentTimeMillis()
             try {
                 val (code, responseText) = post(url, body, headers)
@@ -338,7 +361,10 @@ class GeminiClient(
             if (attempt + 1 >= attempts) break
             if (!BackoffPolicy.shouldRetry(attempt, lastCode)) break
             try {
-                Thread.sleep(BackoffPolicy.delayMs(attempt))
+                // v1.8 #9: 백오프 300/700/1200ms + 남은 예산 초과 시 재시도 중단
+                val delay = NetLatencyPolicy.delayMs(attempt)
+                if (NetLatencyPolicy.overBudget(budgetStart, System.currentTimeMillis() + delay)) break
+                Thread.sleep(delay)
             } catch (_: InterruptedException) {
                 break
             }

@@ -204,6 +204,10 @@ class AdaptiveVadDetector(
     private var devAvg = 0.0
     private var warmupDone = false
 
+    /** v1.8: 지금 VAD 가 종료 대기(무음) 중인지 — 청커가 꼬리 침묵에서 dip 을 세지 않게 한다 */
+    val silenceMsNow: Int
+        get() = silenceMs
+
     /** 현재 발화 문턱 — 소음 바닥에 따라 움직이고, 소음 바닥·문턱 상한이 있다 */
     fun currentThreshold(): Double = maxOf(
         baseThresholdRms,

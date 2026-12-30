@@ -1,5 +1,20 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8 (2026-12-30) — versionCode 13 · Wave 2 16건 + Gemini Live 동시통역
+
+### ⚡ Gemini Live 실시간 동시통역 (`v1.8-GEMINI-LIVE-TRANSLATE-WS-01`, 기본 ON)
+- `gemini-4-live-translate` · `BidiGenerateContent` WSS. 외부 라이브러리 없이 `SSLSocket` 위 RFC 6455 WebSocket 직접 구현(`WebSocketFrameCodec`·`GeminiLiveClient`·`LiveProtocol`). 키는 `x-goog-api-key` 헤더로만.
+- 16kHz PCM 20ms 프레임 업링크 → 실시간 텍스트 자막 + 24kHz PCM `AudioTrack` 재생. 최대 60분 · `goAway` 재개 핸들 갱신 · 120초 무입력 종료/재연결 · 2회까지 백오프 재연결.
+- 설정 토글(기본 ON, 끄면 방법 A) · `429/401/403/400/404`·연속 실패 시 기존 방식 자동 폴백 + 안내 · 무료 티어 음성 활용 고지 문구(`LiveSessionPolicy.PRIVACY_NOTICE`).
+
+### Wave 2 16건
+- **👓 `#16 GLASSES-BG-PARITY-WITH-NAVI-01`**: 테마·매니페스트(`nosensor`·`Fullscreen`)·`HudActivity` 창 배경 지정 제거·`BrightnessSyncPolicy`(시스템 밝기 연동+절전/저전력/야외/eco 배율)·`HudView` `bgPaint` drawRect — `Balni 내비` 와 1:1.
+- **⚡ `#4 SIMULTANEOUS-STREAM-A-01`**: 1:1·wide 청커 1.5초/120ms/0.70/4초(de·ja 8.5초 유지), 무음 구간 dip 무시, 문장 단위 TTS `QUEUE_ADD`(발화 중 보류·중복 0·큐 소진 시에만 게이트 해제).
+- **🌐 `#9 NET-FALLBACK-LATENCY-01`**: connect 3s · read 8s · 9초 예산 · 스트림 4xx(429) 비스트리밍 폴백 금지 · 백오프 300/700/1200 · `UtteranceQueue` 4 · `streamingPreview` 폰 메인 카드 표시.
+- **🎙 `#10 TTS-MIDUTTERANCE-MIC-RESET-01`** · **🔁 `#13 INTERRUPT-TURN-OVERRIDE-01`** · **📄 `#14 STREAM-PARTIAL-PAGES-STALE-01`** · **⚠️ `#15 LONG-WARN-DURING-SPEECH-01`** · **🔄 `#16-orig REPLAY-PARTIAL-SUBTITLE-01`** · **🧹 `#17 GATE-UNTIL-MS-CLEANUP-01`**(`gateUntilMs` 제거) · **⏳ `#18 DEFERRED-REPLY-ORPHAN-01`**(1.5초 폴백).
+- **🎙 `S2-T01~T06`**: 안경 직접 녹음 번역 중 마이크 유지·파편 폐기·범위/언어 반영 · 세션 중 설정 변경 마이크 루프 재시작 · TTS 초기화 전 첫 문장 보관 재생 · TTS 타임아웃 60초 · BT A2DP +250ms 쿨다운 · `clear_reply` 자막 타이머 유지.
+- 검증: JVM **433건(debug)/433건(release)=866건 0 fail** — 신규 `V18SharedFeatureTest`(13)·`V18GlassesTest`(3)·`V18PhoneAuditTest`(6). HUD 겹침 0. 렌더 PNG 4장 배경 `#000000`. 서명 `e1044484…7a8462` 유지(versionCode 13 / versionName 1.8). 실제 Gemini Live 키 연결·실기기 음질은 미확인.
+
 ## v1.7.4 (2026-12-30) — versionCode 12 · Wave 1
 
 ### P0·안정성 핵심 9건 (Wave 2 · 2차 점검 · v1.8 은 대기)

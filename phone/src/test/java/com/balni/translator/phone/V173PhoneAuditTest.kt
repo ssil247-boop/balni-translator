@@ -23,10 +23,10 @@ class V173PhoneAuditTest {
     @Test fun `v1_7_3 완결성 - 버전 1_7_3 code 11 · 폰·안경 동일 · R8 축소·같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 12"))
-        assertTrue(p.contains("versionName = \"1.7.4\""))
-        assertTrue(g.contains("versionCode = 12"))
-        assertTrue(g.contains("versionName = \"1.7.4\""))
+        assertTrue(p.contains("versionCode = 13"))
+        assertTrue(p.contains("versionName = \"1.8\""))
+        assertTrue(g.contains("versionCode = 13"))
+        assertTrue(g.contains("versionName = \"1.8\""))
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
         assertTrue(g.contains("isMinifyEnabled = true"))
@@ -39,17 +39,19 @@ class V173PhoneAuditTest {
         assertTrue(projectFile("glasses", "proguard-rules.pro").exists())
     }
 
-    @Test fun `v1_7_3 P0 HUD 순수 검정 - HudView drawColor 첫 줄 · setBackgroundColor BLACK · 테마·레이아웃 리터럴 #000000`() {
+    @Test fun `v1_7_3 P0 HUD 순수 검정 - HudView bgPaint drawRect 첫 줄 · 테마·레이아웃 리터럴 #000000`() {
         val hv = glassesSrc("HudView.kt")
-        val drawIdx = hv.indexOf("canvas.drawColor(Color.BLACK)")
+        val drawIdx = hv.indexOf("canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)")
         assertTrue(drawIdx > 0)
         assertTrue(hv.indexOf("val frame = buildFrame(width, height)", drawIdx) > drawIdx)
-        assertTrue(hv.contains("setBackgroundColor(Color.BLACK)"))
+        assertTrue(hv.contains("private val bgPaint = Paint().apply {"))
         assertFalse(hv.contains("setBackgroundColor(Color.TRANSPARENT)"))
         val theme = projectFile("glasses", "src/main/res/values/themes.xml").readText()
         assertTrue(theme.contains("<item name=\"android:windowBackground\">#000000</item>"))
         assertTrue(theme.contains("<item name=\"android:colorBackground\">#000000</item>"))
-        assertTrue(theme.contains("<item name=\"android:windowIsTranslucent\">false</item>"))
+        // v1.8 #16: 내비 Theme.RokidGlasses 와 1:1 — windowIsTranslucent 항목 없음 · Fullscreen 스타일 추가
+        assertTrue(theme.contains("<item name=\"android:windowFullscreen\">true</item>"))
+        assertTrue(theme.contains("Theme.BalniTranslatorGlasses.Fullscreen"))
         val layout = projectFile("glasses", "src/main/res/layout/activity_hud.xml").readText()
         assertTrue(layout.contains("android:background=\"#000000\""))
         assertFalse(layout.contains("@android:color/transparent"))
@@ -61,9 +63,10 @@ class V173PhoneAuditTest {
         assertTrue(eco.contains("BRIGHTNESS_OUTDOOR = 1.0f"))
         assertTrue(eco.contains("BRIGHTNESS_SLEEP = 0.02f"))
         val hudActivity = glassesSrc("HudActivity.kt")
-        // v1.7.4-GLASSES-BLACK-OPTICAL-CHECK-01: 창·데코 바탕도 불투명 검정으로 강제하게 됨(투명만 금지)
-        assertTrue(hudActivity.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
-        assertTrue(hudActivity.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
+        // v1.8 #16: 내비와 1:1 — 창·데코 배경 직접 지정 제거 · BrightnessSyncPolicy 연동
+        assertFalse(hudActivity.contains("window.setBackgroundDrawable(ColorDrawable(Color.BLACK))"))
+        assertFalse(hudActivity.contains("window.decorView.setBackgroundColor(Color.BLACK)"))
+        assertTrue(hudActivity.contains("BrightnessSyncPolicy.target("))
         assertFalse(hudActivity.contains("Color.TRANSPARENT"))
     }
 

@@ -164,7 +164,7 @@ class V14PhoneAuditTest {
 
     @Test fun `v1_4 ⑲ 듣기 범위 - VAD 파라미터 적용 · 읽기 잠금 30초 상한 · 설정 2택`() {
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue(svc.contains("ListenRangePolicy.vadParams(rt.prefs.listeningRange, listenLang)"))
+        assertTrue(svc.contains("ListenRangePolicy.vadParams(listenRangeKey, listenLang)"))
         assertTrue(svc.contains("baseThresholdRms = range.baseThresholdRms"))
         assertTrue(svc.contains("endSilenceMs = range.endSilenceMs"))
         assertTrue(svc.contains("maxUtteranceMs = com.balni.translator.shared.audio.DataSaverPolicy.maxUtteranceMs(rt.prefs.dataSaverOn, range.maxUtteranceMs)"))
@@ -284,11 +284,11 @@ class V14PhoneAuditTest {
 
     @Test fun `v1_4 완결성 - 버전 1_4 code 5 · 초기화 순서 · 권한·오프라인 유지 · 키 하드코딩 0`() {
         val pgradle = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pgradle.contains("versionCode = 12"))
-        assertTrue(pgradle.contains("versionName = \"1.7.4\""))
+        assertTrue(pgradle.contains("versionCode = 13"))
+        assertTrue(pgradle.contains("versionName = \"1.8\""))
         val ggradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(ggradle.contains("versionCode = 12"))
-        assertTrue(ggradle.contains("versionName = \"1.7.4\""))
+        assertTrue(ggradle.contains("versionCode = 13"))
+        assertTrue(ggradle.contains("versionName = \"1.8\""))
 
         // 초기화 순서: init → prefs → prepNote 복원은 prefs 초기화 뒤에
         val rt = phoneSrc("TranslatorRuntime.kt")

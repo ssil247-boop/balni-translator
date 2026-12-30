@@ -244,14 +244,9 @@ class EchoGuard(
     /** 전화 통역 모드 ON/OFF — 통화 중에 켜면 잠금 게이트를 풀고, 끄면 다시 잠근다 */
     fun setCallTranslationMode(on: Boolean, nowMs: Long) {
         callTranslationMode = on
-        if (callActive) {
-            gateUntilMs = if (on) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
-        }
+        // v1.8 #17 v1.7.4-GATE-UNTIL-MS-CLEANUP-01: 아무도 읽지 않던 gateUntilMs 쓰기 제거 —
+        //  마이크 게이트는 micBlockReason(readingLockUntilMs·ttsCooldownUntilMs·ttsPlaying·callActive)만으로 판단한다.
     }
-
-    /** 이 시각(now)까지는 마이크를 열지 않는다 */
-    var gateUntilMs: Long = 0L
-        private set
 
     /** 읽기 잠금이 끝나는 시각 */
     var readingLockUntilMs: Long = 0L
@@ -264,23 +259,25 @@ class EchoGuard(
     fun onPronunciationShown(nowMs: Long, pronunciation: String) {
         val until = nowMs + readingLockMs(pronunciation)
         readingLockUntilMs = maxOf(readingLockUntilMs, until)
-        gateUntilMs = maxOf(gateUntilMs, until)
     }
 
     /** 안경 1탭 — 읽기 잠금만 즉시 푼다(통화·TTS 재생 게이트는 유지) */
     fun releaseReadingLock(nowMs: Long) {
         readingLockUntilMs = nowMs
-        gateUntilMs = maxOf(ttsCooldownUntilMs, if (ttsPlaying) Long.MAX_VALUE else 0L)
     }
 
     fun onTtsStart(nowMs: Long) {
         ttsPlaying = true
     }
 
-    fun onTtsEnd(nowMs: Long) {
+    /**
+     * TTS 재생 종료 — 잔향 쿨다운 300ms.
+     * v1.8 S2-T05: 블루투스(A2DP) 출력이면 실제 소리가 150~400ms 늦게 끝나므로 쿨다운에 [BT_COOLDOWN_EXTRA_MS] 250ms 를 가산한다.
+     */
+    fun onTtsEnd(nowMs: Long, btOutput: Boolean = false) {
         ttsPlaying = false
-        ttsCooldownUntilMs = maxOf(ttsCooldownUntilMs, nowMs + COOLDOWN_AFTER_TTS_MS)
-        gateUntilMs = maxOf(gateUntilMs, ttsCooldownUntilMs)
+        val cooldown = COOLDOWN_AFTER_TTS_MS + if (btOutput) BT_COOLDOWN_EXTRA_MS else 0L
+        ttsCooldownUntilMs = maxOf(ttsCooldownUntilMs, nowMs + cooldown)
     }
 
     /** AudioManager mode — MODE_IN_CALL(2)/MODE_IN_COMMUNICATION(3) */
@@ -288,13 +285,10 @@ class EchoGuard(
         val active = callModeActive(mode)
         if (active && !callActive) {
             callActive = true
-            gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
         } else if (!active && callActive) {
             callActive = false
             // v1.5: 통화가 끝나면 전화 통역 모드를 자동으로 끈다(다음 통화는 다시 명시적으로)
-            val wasTranslation = callTranslationMode
             callTranslationMode = false
-            gateUntilMs = if (wasTranslation) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
         }
     }
 
@@ -306,14 +300,10 @@ class EchoGuard(
      */
     fun onCallActive(active: Boolean, nowMs: Long) {
         if (active) {
-            if (!callActive) {
-                callActive = true
-                gateUntilMs = if (callTranslationMode) maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs) else Long.MAX_VALUE
-            }
+            callActive = true
         } else if (callActive) {
             callActive = false
             callTranslationMode = false
-            gateUntilMs = maxOf(readingLockUntilMs, ttsCooldownUntilMs, nowMs)
         }
     }
 
@@ -332,6 +322,8 @@ class EchoGuard(
 
     companion object {
         const val COOLDOWN_AFTER_TTS_MS = 300L
+        /** v1.8 S2-T05: 블루투스 A2DP 출력 지연(150~400ms) 보정 */
+        const val BT_COOLDOWN_EXTRA_MS = 250L
         const val MODE_IN_CALL = 2
         const val MODE_IN_COMMUNICATION = 3
         const val CALL_BLOCK_REASON = "통화 중에는 마이크를 열지 않습니다"
