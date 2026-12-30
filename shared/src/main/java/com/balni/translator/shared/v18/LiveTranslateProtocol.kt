@@ -7,6 +7,7 @@ import com.balni.translator.shared.str
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -27,6 +28,34 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
+    const val USER_AGENT = "BalniTranslator/1.8.2"
+
+    /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
+    data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)
+
+    /**
+     * v1.8.2 `v1.8.2-GEMINI-LIVE-WSS-URL-FIX-01`: **`java.net.URL` 은 `wss://` 프로토콜을 모른다**(`MalformedURLException: unknown protocol: wss`).
+     * `java.net.URI` 는 스킴·호스트·포트·경로를 그대로 파싱하므로 소켓 연결과 업그레이드 요청 경로는 여기서 만든다.
+     * (경로에는 키를 넣지 않는다 — `isSafeEndpoint` 가 막는다)
+     */
+    fun parseEndpoint(url: String = WS_ENDPOINT): Endpoint {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = uri.host.orEmpty()
+        val port = if (uri.port > 0) uri.port else defaultPort(scheme)
+        val path = uri.rawPath.orEmpty().ifBlank { "/" }
+        return Endpoint(scheme, host, port, path)
+    }
+
+    /** wss → 443, 그 외 → 80 (URI 에 포트가 없을 때의 기본값) */
+    fun defaultPort(scheme: String): Int = if (scheme.lowercase(Locale.ROOT) == "wss") 443 else 80
+
+    /** v1.8.2: 업그레이드 응답 첫 줄 → HTTP 상태 코드. 예: `HTTP/1.1 101 Switching Protocols` → 101, 못 읽으면 0 */
+    fun httpStatusOf(statusLine: String): Int =
+        Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?=\\s|$)").find(statusLine.trim())?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /** v1.8.2: RFC 6455 업그레이드가 101 Switching Protocols 로 수락됐는가 */
+    fun isUpgradeAccepted(statusLine: String): Boolean = httpStatusOf(statusLine) == 101
 
     /** URL 에 키가 들어가지 않았고 허용된 Google Live 엔드포인트인가 */
     fun isSafeEndpoint(url: String, apiKey: String = ""): Boolean {
@@ -44,13 +73,14 @@ object LiveEndpointPolicy {
         "Connection" to "Upgrade",
         "Sec-WebSocket-Version" to "13",
         API_KEY_HEADER to apiKey.trim(),
-        "User-Agent" to "BalniTranslator/1.8.1"
+        "User-Agent" to USER_AGENT
     )
 
     /** RFC 6455 HTTP Upgrade 요청 전문 — Sec-WebSocket-Key 는 클라이언트가 16바이트 난수로 만든 base64 */
     fun buildUpgradeRequest(apiKey: String, wsKeyBase64: String): String {
         val sb = StringBuilder(256)
-        val path = WS_ENDPOINT.removePrefix("wss://" + HOST)
+        // v1.8.2: 문자열 자르기 대신 URI 파싱 결과의 경로를 그대로 쓴다(소켓 연결과 같은 파서)
+        val path = parseEndpoint().path
         sb.append("GET ").append(path).append(" HTTP/1.1\r\n")
         for ((k, v) in upgradeHeaders(apiKey)) sb.append(k).append(": ").append(v).append("\r\n")
         sb.append("Sec-WebSocket-Key: ").append(wsKeyBase64).append("\r\n")
@@ -347,7 +377,34 @@ object LiveSessionPolicy {
     /** 재연결까지 실패했을 때 — 마지막 연결 종료 사유를 짧게 표시 */
     fun fallbackNoticeForReason(reason: String): String {
         val r = reason.trim()
-        return if (r.isBlank()) FALLBACK_NOTICE else "$FALLBACK_NOTICE (${r.take(24)})"
+        return if (r.isBlank()) FALLBACK_NOTICE else "$FALLBACK_NOTICE (${r.take(REASON_MAX)})"
+    }
+
+    /** v1.8.2: 사유를 안내 줄에 붙일 때 최대 글자 수 */
+    const val REASON_MAX = 24
+
+    /**
+     * v1.8.2 `v1.8.2-GEMINI-LIVE-WSS-URL-FIX-01`: 연결 예외를 **조용히 삼키지 않고** 리스너에 넘길 짧은 이유.
+     * 예: `MalformedURLException` → `Live 연결 예외: MalformedURLException`
+     */
+    fun exceptionMessage(e: Throwable): String = "Live 연결 예외: ${e.javaClass.simpleName}"
+
+    /** v1.8.2: 코드 0 = 소켓·TLS·프로토콜 **전송 계층 예외** — 즉시 폴백하지 않고 재연결로 처리한다(사유는 안내 줄에 표시) */
+    fun isTransportError(code: Int): Boolean = code == 0
+
+    /**
+     * v1.8.2: 예외 메시지 `Live 연결 예외: MalformedURLException` 에서 안내 줄에 넣을 짧은 예외 이름만 꺼낸다
+     * (24자 제한 안에 예외 클래스 이름이 통째로 들어가게)
+     */
+    fun transportErrorReason(message: String): String {
+        val name = message.trim().removePrefix("Live 연결 예외:").trim()
+        return name.ifBlank { "전송 오류" }.take(REASON_MAX)
+    }
+
+    /** v1.8.2: 재연결 중에도 마지막 종료 사유를 안내 줄에 함께 보여 준다 */
+    fun reconnectingNotice(reason: String = ""): String {
+        val r = reason.trim()
+        return if (r.isBlank()) RECONNECTING_NOTICE else "$RECONNECTING_NOTICE (${r.take(REASON_MAX)})"
     }
 
     fun canReconnect(attempt: Int): Boolean = attempt < MAX_RECONNECT_ATTEMPTS

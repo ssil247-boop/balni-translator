@@ -1,5 +1,13 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.2 (2026-12-30) — versionCode 15 · Gemini Live WSS 주소 수정 · 실시간 저지연 · 안경 바탕 순검정 강제
+
+### 실기기 `⚡` 미표시 확정 버그 1건 + 저지연 지시 1건 + 안경 배경 조사·강화 1건
+- **⚡ `v1.8.2-GEMINI-LIVE-WSS-URL-FIX-01` (P0)**: `GeminiLiveClient` 의 `URL(LiveEndpointPolicy.WS_ENDPOINT)` 제거 — `java.net.URL` 은 `wss://` 를 몰라 매번 `MalformedURLException: unknown protocol: wss` 를 던졌고 `catch` 가 `onError` 없이 삼켰다. → `LiveEndpointPolicy.parseEndpoint()`(`java.net.URI`)로 호스트·포트·경로 파싱, `SSLSocketFactory.createSocket(endpoint.host, endpoint.port)` + HTTPS 호스트 이름 검증·SNI, 업그레이드 응답 `httpStatusOf`/`isUpgradeAccepted`(101만 성공). `catch` 에서 `listener.onError(0, LiveSessionPolicy.exceptionMessage(e))` 호출, `onLiveError` 는 `isTransportError(0)` 이면 예외 이름을 안내 줄에 남기고 `onClosed` 가 재연결 예약(500ms→1000ms, 2회 뒤 사유와 함께 폴백). 재연결 안내 줄에도 사유(`reconnectingNotice`). 요청 헤더 RFC 6455 + `x-goog-api-key`·User-Agent `BalniTranslator/1.8.2`·`Origin` 없음.
+- **🚀 `v1.8.2-LIVE-AUDIO-LOW-LATENCY-01` (P1)**: `LiveAudioPlayer` 버퍼 `rate*2/5`(200ms·9,600B) → `LiveLowLatencyPolicy.outputBufferBytes`(24kHz 4,000B = **83ms**, 기기 minBuf 이상) + `PERFORMANCE_MODE_LOW_LATENCY`. `AudioTrack.write` 블록이 수신 스레드를 막지 않게 오디오 전용 단일 스레드(`gemini-live-audio`)로 분리(종료 시 `shutdownNow`). 부분 자막 스로틀 **200ms → 80ms**, 폰 `streamingPreview` 즉시 갱신, 80ms 창 끝에 마지막 조각 재전송(trailing flush — Live·폴백 `onPartial` 둘 다). v1.8.1 `released`/`flush()`·TTL 가드 유지.
+- **👓 `v1.8.2-GLASSES-BG-HARD-BLACK-INVESTIGATION-01` (P1)**: 내비(rokid-maps)와 전수 대조로 남은 미세 차이 3가지 — ① `HudActivity.onCreate` 에서 `setContentView` 전에 `window.setFormat(PixelFormat.OPAQUE)`(불투명 표면) ② 내비와 같은 `applyWakeFlags()`(`setShowWhenLocked`/`setTurnScreenOn` + `FLAG_SHOW_WHEN_LOCKED`/`FLAG_TURN_SCREEN_ON`) ③ `HudView.bgPaint` 에 `xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)` · `isAntiAlias = false` · `isDither = false`(alpha=255 순검정 강제). 렌더 PNG 4장 픽셀 히스토그램: 순검정 97.66%(대기) / 89.06%(자막+답장) / 93.93%(내 말) / 97.34%(대기+안내), alpha<255 0px, 콘텐츠 바깥 비검정 0px, 채움 박스 0건.
+- 검증: JVM **459건(debug)/459건(release)=918건 0 fail** — 신규 `V182SharedFeatureTest`(6)·`V182PhoneAuditTest`(4)·`V182GlassesTest`(3). HUD 겹침 0 · `badBackgroundPixels=0` · `v1.8.2 · b15`. 서명 `e1044484…7a8462` 유지(versionCode 15 / versionName 1.8.2). 실제 Live 키 연결·실기기 잔광·체감 지연은 미확인(adb 0대).
+
 ## v1.8.1 (2026-12-30) — versionCode 14 · Gemini Live setup 수정 · 안경 내비 1:1 · 정지 TTS 즉시 폐기
 
 ### 실기기 확정 버그 2건 + 안경 화면 제보 1건

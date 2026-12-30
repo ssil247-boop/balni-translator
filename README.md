@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 18개 언어(+지역 변이 3종) 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 14 / versionName 1.8.1)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 14 / versionName 1.8.1)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 15 / versionName 1.8.2)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 15 / versionName 1.8.2)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29`(안경·shared 28) · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.8.2 (versionCode 15)**: **Gemini Live `wss://` 주소 수정**(`java.net.URL` 이 `wss://` 에서 `MalformedURLException` → `java.net.URI` `LiveEndpointPolicy.parseEndpoint()` 로 호스트·포트·경로 파싱 · HTTPS 호스트 이름 검증·SNI · 업그레이드 101 판정 · `catch` 에서 `onError(0, 예외)` 반드시 전달 · 재연결·폴백 안내 줄에 사유 표시) · **실시간 저지연**(Live 출력 버퍼 200ms→83ms + `PERFORMANCE_MODE_LOW_LATENCY` · 오디오 전용 스레드로 수신 분리 · 부분 자막 스로틀 200ms→80ms · 마지막 조각 창 끝 즉시 전송) · **안경 바탕 순검정 강제**(`window.setFormat(PixelFormat.OPAQUE)` · `applyWakeFlags` · `bgPaint` PorterDuff `SRC`/비안티앨리어스/비디더 — 렌더 픽셀 alpha<255 0px). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.1 (versionCode 14)**: **Gemini Live `setup` 공식 스키마 수정**(`inputAudioTranscription`/`outputAudioTranscription` → `setup` 최상위 · `generationConfig.translationConfig:{targetLanguageCode, echoTargetLanguage:true}` · `realtimeInputConfig` 제거 · 폴백 안내에 실패 코드 `Live 400/401/403`·`종료 1008` 표시) · **안경 내비 1:1 통일**(기본 밝기는 시스템 밝기 그대로·프리셋은 야외/절전/저전력만 · `super.onDraw` 먼저 → `drawRect` · `minSdk 28` · 안경 비축소 빌드) · **정지 시 TTS 큐 즉시 폐기**(`ttsEpoch` 세대 가드 · TTL 10초 초과 문장 폐기 · `LiveAudioPlayer` flush·재생 가드). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8 (versionCode 13 · Wave 2 16건 + Gemini Live)**: **Gemini Live 실시간 동시통역**(`gemini-4-live-translate` BidiGenerateContent WSS · 16kHz 입력 → 실시간 자막 + 24kHz 음성 · 60분 · goAway 갱신 · 120초 무입력 · 설정 토글 기본 ON · 429/오류 시 기존 방식 자동 폴백 · 무료 티어 음성 활용 고지) · **안경 배경 내비 1:1 통일**(`nosensor`·Fullscreen 테마·`BrightnessSyncPolicy`·`bgPaint` drawRect) · **짧은 슬라이딩 청커 1.5초** + 문장 단위 TTS `QUEUE_ADD` · **지연 3s/8s·9초 예산·4xx 폴백 금지·큐 4·폰 streamingPreview** · `#13~#18` · `S2-T01~T06`. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.7.4 (versionCode 12 · Wave 1)**: **정지→즉시 재시작 레이스**(`serviceToken` 가드·단일 마이크 워커·release latch 250ms) · **안경 `통역 대기 중` 고착 수정**(마지막 자막 재전송·조기 clear 1.5초 가드·대기 화면 구석 `v1.7.4 · b12` 표기) · **안경 창·데코 바탕 순수 검정 강제** · **꼬리 침묵 중복 final 차단** · **TTS 6초↑ 뒤 타이머 고착 수정** · **작은 소리 소프트 게인 1~6×·문턱 90/70·히스테리시스·300ms 실제 프리롤·minSpeech 150** · **식당 평탄 소음 SNR 게이트·세션 적응 상한**(태블릿 스피커 400~1200 보존) · **마이크 사망 자동 복구** · **소스 폴백 리셋/선호 소스**. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
@@ -46,8 +47,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.8.1.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 14 · versionName 1.8.1 |
-| `BalniTranslator-Glasses-v1.8.1.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 14 · versionName 1.8.1 |
+| `BalniTranslator-Phone-v1.8.2.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 15 · versionName 1.8.2 |
+| `BalniTranslator-Glasses-v1.8.2.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 15 · versionName 1.8.2 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 

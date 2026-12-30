@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -250,9 +251,16 @@ class HudActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v1.8.2 `GLASSES-BG-HARD-BLACK-01`: 창 표면을 **불투명(PixelFormat.OPAQUE)** 으로 고정한다 —
+        //  반투명(RGBA) 표면이면 합성기가 뒤 프레임과 alpha 블렌드를 해 옅은 녹색 잔광처럼 보일 수 있다.
+        //  setContentView 보다 먼저(window 가 아직 데이코레이션을 만들기 전) 호출해야 효과가 있다.
+        try { window.setFormat(PixelFormat.OPAQUE) } catch (_: Exception) {}
         // v1.8 #16: Balni 내비와 1:1 동일 — 창·데코 뷰 배경을 따로 칠하지 않는다(테마 windowBackground #000000 + HudView bgPaint drawRect).
         setContentView(R.layout.activity_hud)
         goFullscreen()
+        // v1.8.2: Balni 내비(HudWakeController.applyWakeFlags)와 동일 — 잠금 화면 위 표시·화면 켜기 플래그
+        //  (내비처럼 안경이 잠겨 있을 때 키가드 뒤 합성 상태로 보이지 않게 한다)
+        applyWakeFlags()
         hudView = findViewById(R.id.hudView)
         // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 대기 화면 구석에 실제 설치 버전을 작게 표시 — 구버전 설치 여부를 눈으로 확인
         hudView.state = hudView.state.copy(
@@ -602,6 +610,27 @@ class HudActivity : AppCompatActivity() {
                     or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 )
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * v1.8.2: `Balni 내비`(rokid-maps) HudWakeController.applyWakeFlags 와 동일 —
+     * API 27+ `setShowWhenLocked(true)` · `setTurnScreenOn(true)` + 구형 폴백 플래그. 실패해도 앱은 계속.
+     */
+    @Suppress("DEPRECATION")
+    private fun applyWakeFlags() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
+        } catch (_: Exception) {}
+        try {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
         } catch (_: Exception) {}
     }
 }

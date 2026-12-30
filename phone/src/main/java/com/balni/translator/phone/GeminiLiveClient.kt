@@ -10,14 +10,17 @@ import com.balni.translator.shared.v18.LiveAudioPolicy
 import com.balni.translator.shared.v18.LiveEndpointPolicy
 import com.balni.translator.shared.v18.LiveProtocol
 import com.balni.translator.shared.v18.LiveServerEvent
+import com.balni.translator.shared.v18.LiveSessionPolicy
 import com.balni.translator.shared.v18.WebSocketFrameCodec
+import com.balni.translator.shared.v182.LiveLowLatencyPolicy
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.Socket
-import java.net.URL
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * v1.8 `v1.8-GEMINI-LIVE-TRANSLATE-WS-01` — **Gemini Live 동시통역 WebSocket 클라이언트** (폰 앱).
@@ -55,6 +58,13 @@ class GeminiLiveClient(
     @Volatile private var out: OutputStream? = null
     private val writeLock = Any()
     private val framer = LiveAudioFramer()
+    /**
+     * v1.8.2 `LIVE-AUDIO-LOW-LATENCY-01`: 출력 버퍼가 ~83ms 로 작아지면 AudioTrack.write 가 자주 블록된다 —
+     * 수신(자막) 스레드를 막지 않도록 오디오 재생만 전용 단일 스레드로 넘긴다(순서 보장).
+     */
+    private val audioPlayback = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "gemini-live-audio").apply { isDaemon = true }
+    }
     @Volatile var resumptionHandle: String = ""
         private set
     @Volatile var setupComplete: Boolean = false
@@ -73,13 +83,20 @@ class GeminiLiveClient(
     private fun runLoop(handle: String) {
         var reason = ""
         try {
-            val url = URL(LiveEndpointPolicy.WS_ENDPOINT)
-            val raw = Socket().let { s ->
-                val factory = javax.net.ssl.SSLSocketFactory.getDefault()
-                val plain = factory.createSocket(url.host, 443)
-                plain as SSLSocket
+            // v1.8.2 `GEMINI-LIVE-WSS-URL-FIX-01`: java.net.URL 은 `wss://` 프로토콜을 모른다(MalformedURLException: unknown protocol: wss).
+            //  java.net.URI 기반 [LiveEndpointPolicy.parseEndpoint] 로 호스트·포트·경로를 나누어 읽는다.
+            val endpoint = LiveEndpointPolicy.parseEndpoint()
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val raw = (factory.createSocket(endpoint.host, endpoint.port) as SSLSocket).apply {
+                soTimeout = CONNECT_TIMEOUT_MS
+                try {
+                    // 인증서 호스트 이름 검증 + SNI 를 명시(URI 파싱한 호스트를 그대로 쓴다)
+                    val params = sslParameters
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    params.serverNames = listOf(SNIHostName(endpoint.host))
+                    sslParameters = params
+                } catch (_: Exception) {}
             }
-            raw.soTimeout = CONNECT_TIMEOUT_MS
             raw.startHandshake()
             raw.soTimeout = READ_TIMEOUT_MS
             socket = raw
@@ -95,12 +112,15 @@ class GeminiLiveClient(
             val input = BufferedInputStream(raw.inputStream, 32 * 1024)
             val headers = readHttpHeaders(input)
             val firstLine = headers.lineSequence().firstOrNull().orEmpty()
-            if (!firstLine.contains(" 101")) {
-                val code = Regex("HTTP/1\\.[01] (\\d{3})").find(firstLine)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            // v1.8.2: 업그레이드 응답 코드를 URI 파서와 같은 규칙으로 읽는다(101 Switching Protocols 만 성공)
+            val code = LiveEndpointPolicy.httpStatusOf(firstLine)
+            if (!LiveEndpointPolicy.isUpgradeAccepted(firstLine)) {
+                Log.w(TAG, "Live 업그레이드 거부: HTTP $code")
                 listener.onError(code, "Live WebSocket 업그레이드 실패: ${firstLine.take(80)}")
                 reason = "upgrade_failed"
                 return
             }
+            Log.i(TAG, "Live 업그레이드 성공: HTTP $code · ${endpoint.host}:${endpoint.port}${endpoint.path.take(40)}")
             val setup = if (handle.isBlank()) LiveProtocol.buildSetupMessage(targetLang, sourceLang)
             else LiveProtocol.buildResumeSetupMessage(targetLang, handle, sourceLang)
             sendTextFrame(setup)
@@ -133,9 +153,14 @@ class GeminiLiveClient(
         } catch (e: Exception) {
             reason = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(120)}"
             Log.w(TAG, "Live 연결 오류: $reason")
+            // v1.8.2 `GEMINI-LIVE-WSS-URL-FIX-01`: 예외를 조용히 삼키지 않는다 — 코드 0(전송 계층 오류)으로 리스너에 반드시 알린다
+            try {
+                listener.onError(0, LiveSessionPolicy.exceptionMessage(e))
+            } catch (_: Exception) {}
         } finally {
             running = false
             out = null
+            try { audioPlayback.shutdownNow() } catch (_: Exception) {}
             try { socket?.close() } catch (_: Exception) {}
             socket = null
             listener.onClosed(reason)
@@ -174,7 +199,18 @@ class GeminiLiveClient(
             listener.onResumption(ev.resumptionHandle)
         }
         if (ev.text.isNotBlank() || ev.turnComplete) listener.onText(ev.text, ev.turnComplete)
-        if (ev.hasAudio) listener.onAudio(ev.audioBase64, ev.audioMime)
+        if (ev.hasAudio) {
+            // v1.8.2 `LIVE-AUDIO-LOW-LATENCY-01`: 오디오 재생(write 블록)이 수신 스레드를 막아 자막이 늦어지지 않게 전용 스레드로 넘긴다
+            val audio = ev.audioBase64
+            val mime = ev.audioMime
+            try {
+                audioPlayback.execute {
+                    try { listener.onAudio(audio, mime) } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                listener.onAudio(audio, mime)
+            }
+        }
     }
 
     /** 폰 마이크 PCM(16kHz)을 20ms 프레임으로 잘라 전송한다 */
@@ -262,7 +298,8 @@ class LiveAudioPlayer {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(minBuf, rate * 2 / 5))
+                .setBufferSizeInBytes(LiveLowLatencyPolicy.outputBufferBytes(rate, minBuf))
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (_: Exception) { null }

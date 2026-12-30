@@ -401,6 +401,17 @@ class HudSendThrottle(private val minIntervalMs: Long = MIN_PARTIAL_INTERVAL_MS)
         return true
     }
 
+    /** v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 지금 보낼 수 있을 때까지 남은 시간(ms) — 0이면 즉시. 스로틀 창 끝에 마지막 조각을 보낼 때 쓴다 */
+    fun remainingMs(nowMs: Long): Long {
+        if (lastSentAtMs == Long.MIN_VALUE) return 0L
+        val remain = minIntervalMs - (nowMs - lastSentAtMs)
+        return when {
+            remain <= 0L -> 0L
+            remain > minIntervalMs -> minIntervalMs
+            else -> remain
+        }
+    }
+
     fun reset() {
         lastSentAtMs = Long.MIN_VALUE
         lastPayload = ""

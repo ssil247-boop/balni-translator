@@ -254,8 +254,15 @@ object TranslatorRuntime {
     /** v1.7 ①: 스트리밍으로 받는 중인 부분 번역(폰 카드·안경에 나오는 대로 표시) */
     @Volatile var streamingPreview: String = ""
         private set
-    /** v1.7.2-STREAM-PARTIAL-THROTTLE-OPT-01: 스트리밍 부분 자막 200ms 스로틀(HudSendThrottle 연결) */
-    private val streamingThrottle = com.balni.translator.shared.turn.HudSendThrottle(200L)
+    /** v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 스트리밍 부분 자막 최소 간격 200ms → 80ms(SPP 폭주 방지 최소 상한) */
+    private val streamingThrottle = com.balni.translator.shared.turn.HudSendThrottle(
+        com.balni.translator.shared.v182.LiveLowLatencyPolicy.PARTIAL_THROTTLE_MS
+    )
+    /** v1.8.2: 스로틀에 걸려 못 보낸 마지막 부분 자막을 창 끝에 보내기 위한 예약 */
+    private var livePartialFlush: Runnable? = null
+    private var streamPartialFlush: Runnable? = null
+    private var pendingStreamPartial: TranslationResult? = null
+    private var pendingStreamPartialGen: Int = -1
     /** v1.7 ②: 같은 발화가 호흡 틈에서 잘려 들어올 때 chunk 번호(0 = 첫 chunk) */
     private var utterancePartIndex: Int = 0
     /** v1.7-REPLY-VOICE-MIC-GUARD-01: 답장 음성 인식 실패 횟수 — 1회 확인·재시도 뒤에만 오디오 직접 번역 */
@@ -1416,14 +1423,38 @@ object TranslatorRuntime {
         if (!sessionActive || !sessionGeneration.isCurrent(gen) || feedbackMicActive || !pendingRequest) return
         val now = System.currentTimeMillis()
         touchActivity()
+        val mainRaw = streamPartialMain(partial) ?: return
+        val badge = streamPartialBadge(partial)
+        // v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 폰 화면은 80ms 스로틀과 무관하게 조각이 도착하자마자 갱신
+        streamingPreview = mainRaw
+        pendingStreamPartial = partial
+        pendingStreamPartialGen = gen
+        // v1.8.2: 80ms 최소 간격(SPP 폭주 방지) — 걸린 마지막 조각은 창 끝에 한 번 더 보낸다
+        if (streamingThrottle.shouldSend(mainRaw + "\u0000" + badge, now)) {
+            livePartialFlush?.let { main.removeCallbacks(it) }
+            streamPartialFlush?.let { main.removeCallbacks(it) }
+            streamPartialFlush = null
+            emitStreamingPartial(partial, mainRaw, badge, now)
+        } else {
+            scheduleStreamPartialFlush()
+        }
+        notifyListeners()
+    }
+
+    private fun streamPartialMain(partial: TranslationResult): String? {
+        val isMine = partial.direction == Direction.KO_TO_TARGET
+        return (if (isMine) HangulPronunciation.forHud(partial.targetText, partial.pronunciationHangul) else partial.translationKo.ifBlank { partial.targetText })
+            .ifBlank { null }
+    }
+
+    private fun streamPartialBadge(partial: TranslationResult): String {
         val isMine = partial.direction == Direction.KO_TO_TARGET
         val lang = if (prefs.autoLangMode && autoDetectedLang.isNotBlank() && isMine) autoDetectedLang else prefs.targetLang
-        val mainRaw = (if (isMine) HangulPronunciation.forHud(partial.targetText, partial.pronunciationHangul) else partial.translationKo.ifBlank { partial.targetText })
-            .ifBlank { return }
-        val badge = buildBadge(isMine, lang, partial, false) + " · 받는 중"
+        return buildBadge(isMine, lang, partial, false) + " · 받는 중"
+    }
+
+    private fun emitStreamingPartial(partial: TranslationResult, mainRaw: String, badge: String, now: Long) {
         val stateText = "받는 중… 말이 끝나면 마무리돼요"
-        // v1.7.2-STREAM-PARTIAL-THROTTLE-OPT-01: 200ms 스로틀 — 조각마다 안경 전송하지 않는다
-        if (!streamingThrottle.shouldSend(mainRaw + "\u0000" + badge, now)) return
         val pages = buildPages(partial, mainRaw, badge, stateText, false, now)
         val first = pages.firstOrNull() ?: return
         lastSubtitle = first
@@ -1433,8 +1464,31 @@ object TranslatorRuntime {
         pageIndex = 0
         // v1.8 #16-orig N12: 부분 자막("받는 중")은 replayJson·lastSubtitleJson 에 남기지 않는다(GlassesLink 내부에서 판별)
         glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(first))
-        streamingPreview = mainRaw
-        notifyListeners()
+    }
+
+    /** v1.8.2: 스로틀 창(80ms)이 끝나는 순간 가장 최근 부분 결과를 한 번 더 보낸다 */
+    private fun scheduleStreamPartialFlush() {
+        streamPartialFlush?.let { main.removeCallbacks(it) }
+        val delay = streamingThrottle.remainingMs(System.currentTimeMillis()).coerceAtLeast(1L)
+        val r = object : Runnable {
+            override fun run() {
+                streamPartialFlush = null
+                val p = pendingStreamPartial ?: return
+                val gen = pendingStreamPartialGen
+                if (!sessionActive || !sessionGeneration.isCurrent(gen) || feedbackMicActive || !pendingRequest) return
+                val mainRaw = streamPartialMain(p) ?: return
+                val badge = streamPartialBadge(p)
+                val now = System.currentTimeMillis()
+                if (streamingThrottle.shouldSend(mainRaw + "\u0000" + badge, now)) {
+                    emitStreamingPartial(p, mainRaw, badge, now)
+                    notifyListeners()
+                } else if (streamingThrottle.remainingMs(now) > 0L) {
+                    scheduleStreamPartialFlush()
+                }
+            }
+        }
+        streamPartialFlush = r
+        main.postDelayed(r, delay)
     }
 
     /** 직접 입력한 문장(텍스트 모드) — 오프라인/조용한 곳에서도 동작 */
@@ -3557,37 +3611,70 @@ object TranslatorRuntime {
         }
     }
 
-    /** 실시간 자막 — 서버가 보내는 텍스트를 안경·폰에 나오는 대로 표시(200ms 스로틀) */
+    /** 실시간 자막 — 서버가 보내는 텍스트를 안경·폰에 나오는 대로 표시 (v1.8.2: 80ms 최소 간격 + 늦은 마지막 조각은 창 끝에 즉시) */
     private fun showLivePartial(text: String) {
-        val now = System.currentTimeMillis()
         val clean = text.trim()
         if (clean.isBlank()) return
+        // v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 폰 화면은 스로틀과 무관하게 도착 즉시
         streamingPreview = clean
-        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        val now = System.currentTimeMillis()
         if (streamingThrottle.shouldSend(clean + "\u0000live", now)) {
-            val sub = SubtitleMessage(
-                id = "live-$now",
-                mode = HudMode.OTHER_KO,
-                main = clean.take(300),
-                original = "",
-                badge = badge,
-                fontSize = prefs.fontSizeKey,
-                maxLines = Prefs.linesForFontKey(prefs.fontSizeKey),
-                durationMs = 9_000L,
-                strip = stripText,
-                turn = "other",
-                mic = prefs.micPath.short,
-                state = "실시간 번역 중",
-                page = 1,
-                pages = 1,
-                sentAtMillis = now
-            )
-            lastSubtitle = sub
-            pendingPages = listOf(sub)
-            pageIndex = 0
-            glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(sub))
+            livePartialFlush?.let { main.removeCallbacks(it) }
+            livePartialFlush = null
+            broadcastLivePartial(clean, now)
+        } else {
+            scheduleLivePartialFlush()
         }
         notifyListeners()
+    }
+
+    /** Live 자막 한 조각을 안경·폰 카드에 내보낸다 */
+    private fun broadcastLivePartial(clean: String, now: Long) {
+        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        val sub = SubtitleMessage(
+            id = "live-$now",
+            mode = HudMode.OTHER_KO,
+            main = clean.take(300),
+            original = "",
+            badge = badge,
+            fontSize = prefs.fontSizeKey,
+            maxLines = Prefs.linesForFontKey(prefs.fontSizeKey),
+            durationMs = 9_000L,
+            strip = stripText,
+            turn = "other",
+            mic = prefs.micPath.short,
+            state = "실시간 번역 중",
+            page = 1,
+            pages = 1,
+            sentAtMillis = now
+        )
+        lastSubtitle = sub
+        pendingPages = listOf(sub)
+        pageIndex = 0
+        glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(sub))
+    }
+
+    /** v1.8.2: 스로틀 창(80ms)이 끝나는 순간 가장 최근 Live 자막을 한 번 더 보낸다 */
+    private fun scheduleLivePartialFlush() {
+        livePartialFlush?.let { main.removeCallbacks(it) }
+        val delay = streamingThrottle.remainingMs(System.currentTimeMillis()).coerceAtLeast(1L)
+        val r = object : Runnable {
+            override fun run() {
+                livePartialFlush = null
+                if (!sessionActive || !liveActive) return
+                val latest = streamingPreview.trim()
+                if (latest.isBlank()) return
+                val now = System.currentTimeMillis()
+                if (streamingThrottle.shouldSend(latest + "\u0000live", now)) {
+                    broadcastLivePartial(latest, now)
+                    notifyListeners()
+                } else if (streamingThrottle.remainingMs(now) > 0L) {
+                    scheduleLivePartialFlush()
+                }
+            }
+        }
+        livePartialFlush = r
+        main.postDelayed(r, delay)
     }
 
     /** Live 한 문장 완료 — 문맥·말풍선·안경 자막·기록에 반영(로컬 TTS 없음 — 서버가 24kHz 음성을 보냄) */
@@ -3642,7 +3729,17 @@ object TranslatorRuntime {
     private fun onLiveError(code: Int, message: String) {
         Log.w(TAG, "Live 오류 code=$code")
         if (!liveActive) return
-        liveLastCloseReason = LiveSessionPolicy.failureCodeTag(code).ifBlank { "code=$code" }
+        // v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 전송 계층 예외(code 0)는 이유를 그대로 안내 줄에 남긴다
+        liveLastCloseReason = if (LiveSessionPolicy.isTransportError(code)) {
+            LiveSessionPolicy.transportErrorReason(message)
+        } else {
+            LiveSessionPolicy.failureCodeTag(code).ifBlank { "code=$code" }
+        }
+        if (LiveSessionPolicy.isTransportError(code)) {
+            // 소켓·TLS·프로토콜 예외 — 바로 폴백하지 않고 재연결(최대 2회) 뒤 사유와 함께 폴백한다.
+            //  재연결 예약은 예외 뒤 항상 뒤따르는 onClosed 가 맡는다(중복 예약 방지).
+            return
+        }
         if (LiveSessionPolicy.shouldFallbackOnError(code)) {
             val blockMs = if (code == 429) 10 * 60_000L else 60_000L
             fallbackFromLive(LiveSessionPolicy.fallbackNotice(code), blockMs)
@@ -3667,7 +3764,8 @@ object TranslatorRuntime {
             return
         }
         val attempt = liveReconnectAttempts++
-        notice = LiveSessionPolicy.RECONNECTING_NOTICE
+        // v1.8.2: 재연결 중에도 마지막 종료 사유를 안내 줄에 함께 보여 준다(조용한 삼킴 0건)
+        notice = LiveSessionPolicy.reconnectingNotice(liveLastCloseReason)
         notifyListeners()
         main.postDelayed({ if (sessionActive && liveActive) reconnectLiveNow() }, LiveSessionPolicy.reconnectDelayMs(attempt))
     }
@@ -3697,6 +3795,12 @@ object TranslatorRuntime {
         liveActive = false
         liveStatus = ""
         streamingPreview = ""
+        streamingThrottle.reset()
+        pendingStreamPartial = null
+        livePartialFlush?.let { main.removeCallbacks(it) }
+        streamPartialFlush?.let { main.removeCallbacks(it) }
+        livePartialFlush = null
+        streamPartialFlush = null
         liveRenewAtMs = 0L
         liveTextAcc = null
         liveIdleClosed = false
