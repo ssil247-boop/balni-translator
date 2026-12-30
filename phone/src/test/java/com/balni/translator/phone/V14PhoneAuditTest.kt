@@ -284,11 +284,11 @@ class V14PhoneAuditTest {
 
     @Test fun `v1_4 완결성 - 버전 1_4 code 5 · 초기화 순서 · 권한·오프라인 유지 · 키 하드코딩 0`() {
         val pgradle = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pgradle.contains("versionCode = 17"))
-        assertTrue(pgradle.contains("versionName = \"1.8.4\""))
+        assertTrue(pgradle.contains("versionCode = 18"))
+        assertTrue(pgradle.contains("versionName = \"1.8.5\""))
         val ggradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(ggradle.contains("versionCode = 17"))
-        assertTrue(ggradle.contains("versionName = \"1.8.4\""))
+        assertTrue(ggradle.contains("versionCode = 18"))
+        assertTrue(ggradle.contains("versionName = \"1.8.5\""))
 
         // 초기화 순서: init → prefs → prepNote 복원은 prefs 초기화 뒤에
         val rt = phoneSrc("TranslatorRuntime.kt")

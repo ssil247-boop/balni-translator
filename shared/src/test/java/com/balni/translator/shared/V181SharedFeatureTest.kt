@@ -47,7 +47,7 @@ class V181SharedFeatureTest {
         assertFalse("전사 설정이 generationConfig 안에 있으면 안 된다", gen.containsKey("outputAudioTranscription"))
         val tc = gen["translationConfig"].asMap() ?: error("translationConfig 없음")
         assertEquals("en", tc["targetLanguageCode"])
-        assertEquals(true, tc["echoTargetLanguage"])
+        assertEquals(false, tc["echoTargetLanguage"])
         assertTrue(LiveSetupSchemaPolicy.GENERATION_CONFIG_KEYS.all { gen.containsKey(it) })
 
         // systemInstruction 은 parts[0].text 구조
@@ -63,7 +63,7 @@ class V181SharedFeatureTest {
         assertEquals("H-9", rsetup["sessionResumption"].asMap()!!["handle"])
         val rgen = rsetup["generationConfig"].asMap()!!
         assertEquals("ja", rgen["translationConfig"].asMap()!!["targetLanguageCode"])
-        assertEquals(true, rgen["translationConfig"].asMap()!!["echoTargetLanguage"])
+        assertEquals(false, rgen["translationConfig"].asMap()!!["echoTargetLanguage"])
         assertTrue(rsetup.containsKey("inputAudioTranscription"))
         assertFalse(resume.contains("realtimeInputConfig"))
 
@@ -93,7 +93,7 @@ class V181SharedFeatureTest {
         // x-goog-api-key 업그레이드 인증 헤더 고정
         val headers = LiveEndpointPolicy.upgradeHeaders("secret-key")
         assertTrue(headers.any { it.first == "x-goog-api-key" && it.second == "secret-key" })
-        assertEquals("BalniTranslator/1.8.4", headers.first { it.first == "User-Agent" }.second)
+        assertEquals("BalniTranslator/1.8.5", headers.first { it.first == "User-Agent" }.second)
         val req = LiveEndpointPolicy.buildUpgradeRequest("secret-key", "dGhlIHNhbXBsZSBub25jZQ==")
         assertTrue(req.contains("x-goog-api-key: secret-key\r\n"))
         assertFalse("URL 에 키 없음", req.lineSequence().first().contains("secret-key"))
@@ -105,14 +105,15 @@ class V181SharedFeatureTest {
         assertEquals(28, GlassesNaviParityPolicy.NAVI_MIN_SDK)
         assertFalse(GlassesNaviParityPolicy.NAVI_GLASSES_MINIFY)
         assertFalse(GlassesNaviParityPolicy.shouldApplyPresets(sleeping = false, lowBattery = false, outdoor = false))
-        assertTrue(GlassesNaviParityPolicy.shouldApplyPresets(sleeping = true, lowBattery = false, outdoor = false))
+        // v1.8.5 H1 계약 변경(의도적): 수면(잠듦)은 더 이상 밝기 프리셋을 얹지 않는다(0.02 암흑 밝기 제거)
+        assertFalse(GlassesNaviParityPolicy.shouldApplyPresets(sleeping = true, lowBattery = false, outdoor = false))
         assertTrue(GlassesNaviParityPolicy.shouldApplyPresets(sleeping = false, lowBattery = true, outdoor = false))
         assertTrue(GlassesNaviParityPolicy.shouldApplyPresets(sleeping = false, lowBattery = false, outdoor = true))
 
         // 기본 모드(eco 만 켜짐·깨어 있음) → 시스템 기본 밝기 그대로(내비 resolve 와 동일)
         assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = false), 0.0001f)
-        // 절전(잠듦) → 0.02
-        assertEquals(0.02f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = true, lowBattery = false, outdoor = false), 0.0001f)
+        // v1.8.5 H1 계약 변경(의도적): v1.8.4 까지는 잠들면 0.02 였다 → 이제는 잠들어도 시스템 밝기 그대로
+        assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = true, lowBattery = false, outdoor = false), 0.0001f)
         // 저전력 → 0.2 상한
         assertEquals(0.2f, BrightnessSyncPolicy.target(200, -1f, ecoOn = false, sleeping = false, lowBattery = true, outdoor = false), 0.0001f)
         // 야외 → 1.0

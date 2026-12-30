@@ -15,11 +15,16 @@ import com.balni.translator.shared.v18.WebSocketFrameCodec
 import com.balni.translator.shared.v182.LiveLowLatencyPolicy
 import com.balni.translator.shared.v183.LiveCloseReasonPolicy
 import com.balni.translator.shared.v184.LiveSetupOrderPolicy
+import com.balni.translator.shared.v185.BoundedSendQueue
+import com.balni.translator.shared.v185.LiveAudioBacklogPolicy
+import com.balni.translator.shared.v185.LiveSendQueuePolicy
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -47,6 +52,10 @@ class GeminiLiveClient(
         fun onResumption(handle: String)
         fun onError(code: Int, message: String)
         fun onClosed(reason: String)
+        /** v1.8.5 B5 `FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01`: 입력 원문 전사(`inputTranscription`) 조각 */
+        fun onInput(text: String) {}
+        /** v1.8.5 B4: 서버 끼어들기(`interrupted`) — 이전 응답의 오디오·자막을 폐기 */
+        fun onInterrupted() {}
     }
 
     companion object {
@@ -69,6 +78,22 @@ class GeminiLiveClient(
     private val audioPlayback = Executors.newSingleThreadExecutor { r ->
         Thread(r, "gemini-live-audio").apply { isDaemon = true }
     }
+    /**
+     * v1.8.5 B6 `FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01`: 마이크 캡처 스레드가 소켓 write/flush 에서 블록되지 않게
+     * 유한 큐(8프레임 = 0.8초)에 넣기만 하고 **전용 송신 스레드**(`gemini-live-send`)가 쓴다. 가득 차면 가장 오래된 프레임을 버린다.
+     */
+    private val sendQueue = BoundedSendQueue<String>(LiveSendQueuePolicy.CAPACITY_FRAMES)
+    @Volatile private var senderRunning = false
+    private var senderThread: Thread? = null
+    /** v1.8.5 B3: 재생 대기 오디오 백로그(디코드될 PCM 바이트 추정) — 600ms 넘으면 가장 오래된 조각을 건너뛴다 */
+    private val audioBacklogBytes = AtomicLong(0L)
+    private val audioPendingChunks = AtomicInteger(0)
+    /** v1.8.5 B4: 끼어들기(interrupted)로 이전 응답 오디오를 버리기 위한 세대 */
+    @Volatile private var audioEpoch = 0
+    @Volatile var droppedAudioChunks: Int = 0
+        private set
+    /** 송신 큐가 가득 차 버린 오래된 프레임 수 */
+    val droppedSendFrames: Int get() = sendQueue.droppedTotal
     @Volatile var resumptionHandle: String = ""
         private set
     @Volatile var setupComplete: Boolean = false
@@ -156,6 +181,9 @@ class GeminiLiveClient(
                 }
             }
             Log.i(TAG, "Live setup 전송: ${setupFrame.size}B · setupComplete 대기")
+            // v1.8.5 B6: setup 을 직접 쓴 뒤에야 전용 송신 스레드를 연다 — 이후 오디오 프레임은 이 큐를 거친다
+            senderRunning = true
+            senderThread = Thread({ sendLoop() }, "gemini-live-send").apply { isDaemon = true }.also { it.start() }
             val assembler = WebSocketFrameCodec.MessageAssembler()
             while (running) {
                 val frame = WebSocketFrameCodec.readServerFrame(input) ?: break
@@ -193,6 +221,10 @@ class GeminiLiveClient(
             } catch (_: Exception) {}
         } finally {
             running = false
+            senderRunning = false
+            sendQueue.clear()
+            try { senderThread?.interrupt() } catch (_: Exception) {}
+            senderThread = null
             synchronized(stateLock) {
                 setupSent = false
                 setupComplete = false
@@ -247,16 +279,44 @@ class GeminiLiveClient(
             resumptionHandle = ev.resumptionHandle
             listener.onResumption(ev.resumptionHandle)
         }
+        if (ev.interrupted) {
+            // v1.8.5 B4: 끼어들기 — 대기 중인 이전 응답 오디오를 버리도록 세대를 올리고 리스너에 알린다
+            audioEpoch++
+            listener.onInterrupted()
+        }
+        // v1.8.5 B5: 입력 원문 전사(상대 외국어 · 내 말 한국어 원문)
+        if (ev.inputText.isNotBlank()) listener.onInput(ev.inputText)
         if (ev.text.isNotBlank() || ev.turnComplete) listener.onText(ev.text, ev.turnComplete)
         if (ev.hasAudio) {
             // v1.8.2 `LIVE-AUDIO-LOW-LATENCY-01`: 오디오 재생(write 블록)이 수신 스레드를 막아 자막이 늦어지지 않게 전용 스레드로 넘긴다
+            // v1.8.5 B3: 재생 백로그가 600ms 를 넘으면 가장 오래된 조각을 건너뛴다 — 음성이 자막 뒤로 밀리지 않게
             val audio = ev.audioBase64
             val mime = ev.audioMime
+            val chunkBytes = LiveAudioBacklogPolicy.base64DecodedSize(audio.length)
+            val epoch = audioEpoch
+            audioBacklogBytes.addAndGet(chunkBytes)
+            audioPendingChunks.incrementAndGet()
             try {
                 audioPlayback.execute {
-                    try { listener.onAudio(audio, mime) } catch (_: Exception) {}
+                    try {
+                        val newer = audioPendingChunks.decrementAndGet()
+                        val aheadMs = LiveAudioBacklogPolicy.msForBytes(audioBacklogBytes.get() - chunkBytes)
+                        if (epoch != audioEpoch) {
+                            // 끼어들기로 폐기된 응답의 오디오 — 재생하지 않는다
+                        } else if (LiveAudioBacklogPolicy.shouldDropBacklog(aheadMs, hasNewer = newer > 0)) {
+                            droppedAudioChunks++
+                            Log.w(TAG, "Live 오디오 백로그 ${aheadMs}ms 초과 — 오래된 조각 ${chunkBytes}B 건너뜀")
+                        } else {
+                            listener.onAudio(audio, mime)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        audioBacklogBytes.addAndGet(-chunkBytes)
+                    }
                 }
             } catch (_: Exception) {
+                audioPendingChunks.decrementAndGet()
+                audioBacklogBytes.addAndGet(-chunkBytes)
                 listener.onAudio(audio, mime)
             }
         }
@@ -285,7 +345,19 @@ class GeminiLiveClient(
 
     fun isRunning(): Boolean = running
 
-    private fun sendTextFrame(json: String) = sendFrame(WebSocketFrameCodec.OP_TEXT, json.toByteArray(Charsets.UTF_8))
+    private fun sendTextFrame(json: String) {
+        // v1.8.5 B6 `FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01`: 마이크 스레드는 **큐에 넣기만** 한다(소켓 write 블로킹 0).
+        //  가득 차면(8프레임=0.8초) 가장 오래된 프레임을 버린다 — 발화 앞부분이 아니라 지금 소리에 맞춘다
+        sendQueue.offer(json)
+    }
+
+    /** v1.8.5 B6: 전용 송신 스레드 — 큐에서 꺼내 소켓으로 쓴다 */
+    private fun sendLoop() {
+        while (senderRunning) {
+            val json = sendQueue.poll(250L) ?: continue
+            sendFrame(WebSocketFrameCodec.OP_TEXT, json.toByteArray(Charsets.UTF_8))
+        }
+    }
 
     private fun sendFrame(opcode: Int, payload: ByteArray) {
         val o = out ?: return

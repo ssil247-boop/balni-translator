@@ -122,9 +122,9 @@ class V184SharedFeatureTest {
     }
 
     @Test fun `v1_8_4 User-Agent 1_8_4`() {
-        assertEquals("BalniTranslator/1.8.4", LiveEndpointPolicy.USER_AGENT)
+        assertEquals("BalniTranslator/1.8.5", LiveEndpointPolicy.USER_AGENT)
         val req = LiveEndpointPolicy.buildUpgradeRequest("dummy-key", "dGhlIHNhbXBsZSBub25jZQ==")
-        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.4\r\n"))
+        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.5\r\n"))
     }
 
     // ── ② 안경 주기 갱신 정책 ─────────────────────────────────────
@@ -135,7 +135,7 @@ class V184SharedFeatureTest {
         assertEquals(1000L, HudPeriodicRedrawPolicy.MAX_INTERVAL_MS)
         assertEquals(HudPeriodicRedrawPolicy.INTERVAL_MS, HudPeriodicRedrawPolicy.nextDelayMs())
 
-        assertTrue(HudPeriodicRedrawPolicy.shouldRedraw(attached = true, allowed = true))
+        assertTrue(HudPeriodicRedrawPolicy.shouldRedraw(attached = true, allowed = true) == HudPeriodicRedrawPolicy.ENABLED)
         assertFalse("화면에 붙기 전", HudPeriodicRedrawPolicy.shouldRedraw(false, true))
         assertFalse("잠들었거나 화면이 가려짐", HudPeriodicRedrawPolicy.shouldRedraw(true, false))
         assertFalse(HudPeriodicRedrawPolicy.shouldRedraw(false, false))

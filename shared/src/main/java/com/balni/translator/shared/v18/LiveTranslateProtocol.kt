@@ -4,6 +4,7 @@ import com.balni.translator.shared.MiniJson
 import com.balni.translator.shared.asMap
 import com.balni.translator.shared.num
 import com.balni.translator.shared.str
+import com.balni.translator.shared.v185.LiveTurnPolicy
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
@@ -28,7 +29,7 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
-    const val USER_AGENT = "BalniTranslator/1.8.4"
+    const val USER_AGENT = "BalniTranslator/1.8.5"
 
     /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
     data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)
@@ -163,6 +164,8 @@ data class LiveServerEvent(
     val turnComplete: Boolean = false,
     val generationComplete: Boolean = false,
     val interrupted: Boolean = false,
+    /** v1.8.5 B5: `serverContent.inputTranscription.text` — 입력 원문(상대 외국어·내 말 한국어) */
+    val inputText: String = "",
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
     val errorCode: Int = 0,
@@ -182,12 +185,27 @@ object LiveProtocol {
      *  · `generationConfig` 안에 `responseModalities:["AUDIO"]` 와 `translationConfig:{targetLanguageCode, echoTargetLanguage:true}`
      *  · 에이전트용 `realtimeInputConfig.automaticActivityDetection` 은 넣지 않는다(연속 스트림 번역 모델 규격)
      */
-    fun buildSetupMessage(targetLang: String, sourceLang: String = "ko", systemText: String = ""): String {
+    fun buildSetupMessage(
+        targetLang: String,
+        sourceLang: String = "ko",
+        systemText: String = "",
+        echoTargetLanguage: Boolean = LiveTurnPolicy.ECHO_TARGET_LANGUAGE
+    ): String {
         val target = languageName(targetLang)
+        val source = languageName(sourceLang)
+        // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: 대상 언어가 ko 면 "외국어 → 한국어", 그 외는 "한국어 → 대상어" 방향을 지시문에 명시한다
         val instruction = systemText.ifBlank {
-            "You are a real-time interpreter translating spoken audio into $target. " +
-                "Speak the translation naturally and briefly in $target. " +
-                "Never add explanations or commentary."
+            if (targetLanguageCode(targetLang) == LiveTurnPolicy.KO) {
+                "You are a real-time interpreter. The speaker may speak any language (commonly $source). " +
+                    "Translate every utterance into Korean. " +
+                    "Speak the translation naturally and briefly in Korean. " +
+                    "Never add explanations or commentary."
+            } else {
+                "You are a real-time interpreter. The speaker speaks Korean. " +
+                    "Translate Korean speech into $target. " +
+                    "Speak the translation naturally and briefly in $target. " +
+                    "Never add explanations or commentary."
+            }
         }
         val sb = StringBuilder(512)
         sb.append("{\"setup\":{")
@@ -197,7 +215,8 @@ object LiveProtocol {
         sb.append("\"outputAudioTranscription\":{},")
         sb.append("\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],")
         sb.append("\"translationConfig\":{\"targetLanguageCode\":${MiniJson.quote(targetLanguageCode(targetLang))},")
-        sb.append("\"echoTargetLanguage\":true}}")
+        // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: `echoTargetLanguage` 는 기본 false — true 면 이미 대상 언어인 입력을 그대로 따라 말한다(일본어 → 일본어 패러팅)
+        sb.append("\"echoTargetLanguage\":").append(if (echoTargetLanguage) "true" else "false").append("}}")
         sb.append("}}")
         return sb.toString()
     }
@@ -280,6 +299,7 @@ object LiveProtocol {
             val outText = sc["outputTranscription"].asMap()?.str("text").orEmpty()
             val inText = sc["inputTranscription"].asMap()?.str("text").orEmpty()
             if (outText.isNotBlank()) text = outText
+            // v1.8.5 B5: 입력 원문 전사도 버리지 않고 이벤트에 싣는다(상대 원문·내 말 한국어 원문)
             var audio = ""
             var mime = ""
             val parts = sc["modelTurn"].asMap()?.get("parts")
@@ -304,7 +324,7 @@ object LiveProtocol {
                 turnComplete = sc["turnComplete"].let { it == true || it == "true" },
                 generationComplete = sc["generationComplete"].let { it == true || it == "true" },
                 interrupted = sc["interrupted"].let { it == true || it == "true" },
-                inputTokens = if (inText.isNotBlank()) 0 else 0
+                inputText = inText
             )
         }
         return LiveServerEvent()

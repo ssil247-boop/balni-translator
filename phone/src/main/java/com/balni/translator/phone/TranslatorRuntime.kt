@@ -94,6 +94,7 @@ import com.balni.translator.shared.v18.TtsSentencePolicy
 import com.balni.translator.shared.v18.TtsSentenceQueue
 import com.balni.translator.shared.v18.TurnOverrideGuardPolicy
 import com.balni.translator.shared.v183.LiveCloseReasonPolicy
+import com.balni.translator.shared.v185.LiveTurnPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -246,6 +247,15 @@ object TranslatorRuntime {
     @Volatile private var liveIdleClosed: Boolean = false
     /** v1.8.1: 마지막 Live 연결 종료 사유(재연결까지 실패했을 때 안내 줄에 짧게 표기) */
     @Volatile private var liveLastCloseReason: String = ""
+    /**
+     * v1.8.5 `v1.8.5-LIVE-TARGET-LANG-BY-TURN-01`: 지금 Live 세션이 `translationConfig.targetLanguageCode` 로 잡은 언어 —
+     * `ko` = 상대 차례(외국어 → 한국어) · 그 외(`ja` 등) = 내 차례(한국어 → 현지어). HUD 모드·배지·기록 방향도 이 값으로 정한다.
+     */
+    @Volatile private var liveSetupTarget: String = ""
+    /** v1.8.5 B2(같은 항목): Live 접속 세대 — 턴 전환으로 클라이언트를 갈아끼우면 이전 세션의 늦은 자막·오디오를 버린다 */
+    @Volatile private var liveGeneration: Int = 0
+    /** v1.8.5 B5: Live 입력 원문(`inputTranscription`) 누적 — 상대 외국어 원문 · 내 말 한국어 원문 */
+    private var liveInputAcc: StringBuilder? = null
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -3330,6 +3340,8 @@ object TranslatorRuntime {
         val msg = buildStatusMessage(text)
         lastStatus = msg
         glassesLink?.broadcast(TranslatorCodec.encodeStatus(msg))
+        // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: 턴이 바뀌었으면 Live 대상 언어를 맞춘다(다르면 새 setup 재연결, 같으면 0회)
+        syncLiveTargetWithTurn()
     }
 
     /** 안경 직접 녹음 경로일 때만 `mic_req` 를 켜고 끈다 (같은 값 반복 전송 방지) */
@@ -3455,9 +3467,15 @@ object TranslatorRuntime {
         }
     }
 
-    private val liveListener = object : GeminiLiveClient.Listener {
+    /**
+     * v1.8.5 B2 `v1.8.5-LIVE-TARGET-LANG-BY-TURN-01`: 세대(gen)별 Live 리스너.
+     * 턴이 바뀌어 새 `setup` 으로 재연결하면 세대가 올라가고, **이전 세대의 자막·오디오·오류·종료 콜백은 모두 무시**된다.
+     */
+    private fun liveListenerFor(gen: Int): GeminiLiveClient.Listener = object : GeminiLiveClient.Listener {
         override fun onSetupComplete() {
+            if (gen != liveGeneration) return
             main.post {
+                if (gen != liveGeneration) return@post
                 if (!liveActive) return@post
                 liveStatus = "실시간 동시통역 연결됨"
                 liveReconnectAttempts = 0
@@ -3468,31 +3486,94 @@ object TranslatorRuntime {
         }
 
         override fun onText(text: String, turnComplete: Boolean) {
-            main.post { onLiveText(text, turnComplete) }
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveText(text, turnComplete) }
+        }
+
+        override fun onInput(text: String) {
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveInputText(text) }
+        }
+
+        override fun onInterrupted() {
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveInterrupted() }
         }
 
         override fun onAudio(base64: String, mimeType: String) {
             // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·폴백·세션 종료 뒤 늦게 도착한 Live 오디오는 재생하지 않는다
             // v1.8.3: 텍스트 직접 입력 등 기존 방식 요청이 진행 중이면 Live 출력과 겹치지 않게 쉰다
+            if (gen != liveGeneration) return
             if (!liveActive || !sessionActive || pendingRequest) return
             liveAudioPlayer?.play(base64, mimeType)
         }
 
         override fun onGoAway(timeLeftMs: Long) {
-            main.post { onLiveGoAway(timeLeftMs) }
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveGoAway(timeLeftMs) }
         }
 
         override fun onResumption(handle: String) {
+            if (gen != liveGeneration) return
             liveResumptionHandle = handle
         }
 
         override fun onError(code: Int, message: String) {
-            main.post { onLiveError(code, message) }
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveError(code, message) }
         }
 
         override fun onClosed(reason: String) {
-            main.post { onLiveClosed(reason) }
+            if (gen != liveGeneration) return
+            main.post { if (gen == liveGeneration) onLiveClosed(reason) }
         }
+    }
+
+    /** v1.8.5: 세대를 올리고 새 Live 클라이언트를 만든다 — 이전 세대의 콜백은 전부 버려지게 된다 */
+    private fun newLiveClient(key: String, target: String, handle: String) {
+        val gen = ++liveGeneration
+        liveSetupTarget = target
+        val client = GeminiLiveClient(key, target, "ko", liveListenerFor(gen))
+        liveClient = client
+        client.connect(handle)
+    }
+
+    /**
+     * v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: 턴(`other` ↔ `me`)이 바뀌면 지금 Live 세션의 대상 언어가 맞는지 보고,
+     * 다르면 세대를 올려 이전 세션의 오디오·자막을 끊고 새 `setup` 으로 즉시 재연결한다.
+     * 모든 턴 전환(`chooseMe`/`chooseOther`/`toggleTurn` …)이 `sendStatus()` 를 부르고, 5초 `liveWatch` 틱도 안전망으로 부른다.
+     */
+    private fun syncLiveTargetWithTurn() {
+        if (!liveActive) return
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post { syncLiveTargetWithTurn() }
+            return
+        }
+        val desired = LiveTurnPolicy.targetForTurn(turnMachine.turn, activeTargetLang())
+        if (!LiveTurnPolicy.needsNewSession(liveSetupTarget, desired)) return
+        reconnectLiveForTurn(desired)
+    }
+
+    /** v1.8.5: 턴 전환 재연결 — 이전 세대 오디오·자막 폐기 → 재개 핸들 버리고 새 `setup` */
+    private fun reconnectLiveForTurn(desired: String) {
+        liveGeneration++
+        liveResumptionHandle = ""
+        liveTextAcc = null
+        liveInputAcc = null
+        streamingPreview = ""
+        streamingThrottle.reset()
+        livePartialFlush?.let { main.removeCallbacks(it) }
+        livePartialFlush = null
+        // v1.8.5 B4: 안경에 남아 있는 이전 언어 부분 자막도 지운다
+        pendingPages = emptyList()
+        pageIndex = 0
+        lastSubtitle = null
+        glassesLink?.broadcast(TranslatorCodec.encodeClear())
+        try { liveAudioPlayer?.flush() } catch (_: Exception) {}
+        liveSetupTarget = desired
+        reconnectLiveNow()
+        notice = LiveTurnPolicy.turnSwitchNotice(desired, UiPolicy.langLabel(liveSetupTarget))
+        sendStatus(); notifyListeners()
     }
 
     /** 세션 시작/토글 시 Live 연결 시작(실패 시 자동으로 기존 방식 폴백) */
@@ -3519,9 +3600,11 @@ object TranslatorRuntime {
         liveLastCloseReason = ""
         liveStatus = "연결 중…"
         if (liveAudioPlayer == null) liveAudioPlayer = LiveAudioPlayer()
-        val client = GeminiLiveClient(key, activeTargetLang(), "ko", liveListener)
-        liveClient = client
-        client.connect(liveResumptionHandle)
+        // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: v1.8.4 까지 `activeTargetLang()`(예 ja) 고정 → 턴에 맞춰 상대 차례는 ko
+        val desired = LiveTurnPolicy.targetForTurn(turnMachine.turn, activeTargetLang())
+        liveTextAcc = null
+        liveInputAcc = null
+        newLiveClient(key, desired, LiveTurnPolicy.resumptionHandleFor(liveSetupTarget, desired, liveResumptionHandle))
         startLiveWatch()
         notice = "실시간 동시통역(제미나이 라이브) 연결 중…"
         notifyListeners()
@@ -3530,6 +3613,9 @@ object TranslatorRuntime {
     /** 세션 종료·토글 OFF — Live 연결과 재생기를 정리한다 */
     fun stopLiveTranslator() {
         liveActive = false
+        liveGeneration++
+        liveSetupTarget = ""
+        liveInputAcc = null
         liveStatus = ""
         liveRenewAtMs = 0L
         liveTextAcc = null
@@ -3558,6 +3644,8 @@ object TranslatorRuntime {
     private val liveWatch = object : Runnable {
         override fun run() {
             if (!sessionActive || !liveActive) return
+            // v1.8.5: 5초마다 턴과 Live 대상 언어가 어긋나 있지 않은지 안전망 점검(누락된 턴 전환 보정)
+            syncLiveTargetWithTurn()
             val now = System.currentTimeMillis()
             when {
                 liveRenewAtMs > 0L && now >= liveRenewAtMs -> renewLiveConnection()
@@ -3607,6 +3695,34 @@ object TranslatorRuntime {
         }
     }
 
+    /** v1.8.5 B5 `FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01`: 서버가 보내 주는 입력 원문 전사(`inputTranscription`)를 모은다 */
+    private fun onLiveInputText(text: String) {
+        if (!sessionActive || !liveActive || pendingRequest) return
+        liveLastActivityAtMs = System.currentTimeMillis()
+        val acc = liveInputAcc ?: StringBuilder().also { liveInputAcc = it }
+        if (text.isNotBlank()) acc.append(text)
+    }
+
+    /**
+     * v1.8.5 B4: 서버 끼어들기(`interrupted`) — 이전 응답의 재생 버퍼·자막·입력을 즉시 버리고
+     * 안경에 남은 부분 자막도 지운다. 옛 문장이 이어 울리거나 새 문장 앞에 붙지 않게.
+     */
+    private fun onLiveInterrupted() {
+        if (!sessionActive || !liveActive) return
+        try { liveAudioPlayer?.flush() } catch (_: Exception) {}
+        liveTextAcc = null
+        liveInputAcc = null
+        streamingThrottle.reset()
+        livePartialFlush?.let { main.removeCallbacks(it) }
+        livePartialFlush = null
+        streamingPreview = ""
+        pendingPages = emptyList()
+        pageIndex = 0
+        lastSubtitle = null
+        glassesLink?.broadcast(TranslatorCodec.encodeClear())
+        notifyListeners()
+    }
+
     /** 실시간 자막 — 서버가 보내는 텍스트를 안경·폰에 나오는 대로 표시 (v1.8.2: 80ms 최소 간격 + 늦은 마지막 조각은 창 끝에 즉시) */
     private fun showLivePartial(text: String) {
         val clean = text.trim()
@@ -3624,25 +3740,28 @@ object TranslatorRuntime {
         notifyListeners()
     }
 
-    /** Live 자막 한 조각을 안경·폰 카드에 내보낸다 */
+    /** Live 자막 한 조각을 안경·폰 카드에 내보낸다 (v1.8.5 B7: 세션 대상 언어에 따라 상대 말/내 말 모드 분기) */
     private fun broadcastLivePartial(clean: String, now: Long) {
-        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        val lang = activeTargetLang()
+        val mine = LiveTurnPolicy.isMineSession(liveSetupTarget)
+        val badge = (if (mine) UiPolicy.myBadge(lang) else UiPolicy.otherBadge(lang)) + LiveTurnPolicy.liveBadgeSuffix()
         val sub = SubtitleMessage(
             id = "live-$now",
-            mode = HudMode.OTHER_KO,
+            mode = if (mine) HudMode.MY_PRON else HudMode.OTHER_KO,
             main = clean.take(300),
-            original = "",
+            original = if (mine) clean.take(300) else liveInputAcc?.toString().orEmpty().take(300),
             badge = badge,
             fontSize = prefs.fontSizeKey,
             maxLines = Prefs.linesForFontKey(prefs.fontSizeKey),
             durationMs = 9_000L,
             strip = stripText,
-            turn = "other",
+            turn = if (mine) LiveTurnPolicy.TURN_ME else LiveTurnPolicy.TURN_OTHER,
             mic = prefs.micPath.short,
             state = "실시간 번역 중",
             page = 1,
             pages = 1,
-            sentAtMillis = now
+            sentAtMillis = now,
+            koSource = if (mine) liveInputAcc?.toString().orEmpty().take(300) else ""
         )
         lastSubtitle = sub
         pendingPages = listOf(sub)
@@ -3673,15 +3792,33 @@ object TranslatorRuntime {
         main.postDelayed(r, delay)
     }
 
-    /** Live 한 문장 완료 — 문맥·말풍선·안경 자막·기록에 반영(로컬 TTS 없음 — 서버가 24kHz 음성을 보냄) */
+    /**
+     * Live 한 문장 완료 — 문맥·말풍선·안경 자막·기록에 반영(로컬 TTS 없음 — 서버가 24kHz 음성을 보냄).
+     * v1.8.5 B7: 지금 세션 대상(`liveSetupTarget`)에 따라 방향·모드·배지를 나눈다 —
+     *  · `ko` 세션(상대 차례): 외국어→한국어 · `OTHER_KO` · `[JA → KO] 상대 말 · 실시간` · original=입력 원문(일본어)
+     *  · 그 외 세션(내 차례): 한국어→현지어 · `MY_PRON` · `[KO → JA] 내 말 · 실시간` · translationKo=입력 원문(한국어)
+     */
     private fun finalizeLiveResult(text: String) {
         val now = System.currentTimeMillis()
         pickFeedbackGen++
-        val r = TranslationResult(
+        val lang = activeTargetLang()
+        val mine = LiveTurnPolicy.isMineSession(liveSetupTarget)
+        val inputText = liveInputAcc?.toString()?.trim().orEmpty()
+        liveInputAcc = null
+        liveTextAcc = null
+        val r = if (mine) TranslationResult(
+            requestId = "live-$now",
+            direction = Direction.KO_TO_TARGET,
+            translationKo = inputText,
+            targetText = text,
+            confidence = 1.0,
+            model = LiveEndpointPolicy.MODEL,
+            engine = "gemini-live"
+        ) else TranslationResult(
             requestId = "live-$now",
             direction = Direction.TARGET_TO_KO,
             translationKo = text,
-            targetText = "",
+            targetText = inputText,
             confidence = 1.0,
             model = LiveEndpointPolicy.MODEL,
             engine = "gemini-live"
@@ -3691,15 +3828,18 @@ object TranslatorRuntime {
         lastError = ""
         lastSpeechAtMs = now
         streamingPreview = ""
+        val speaker = if (mine) LiveTurnPolicy.TURN_ME else LiveTurnPolicy.TURN_OTHER
+        val koText = if (mine) inputText else text
+        val otherText = if (mine) text else inputText
         synchronized(recentTurns) {
-            recentTurns.addLast(ContextTurn("other", text.take(600)))
+            recentTurns.addLast(ContextTurn(speaker, koText.take(600)))
             while (recentTurns.size > GeminiProtocol.MAX_CONTEXT_TURNS) recentTurns.removeFirst()
         }
-        addBubble("other", text, "", now)
-        val extracted = KeyInfoExtractor.extract(text, "")
+        addBubble(speaker, koText, otherText, now)
+        val extracted = KeyInfoExtractor.extract(text, inputText)
         retainedStrip = KeyStripPolicy.retain(retainedStrip, extracted)
         stripText = retainedStrip.text
-        val badge = UiPolicy.otherBadge(activeTargetLang()) + " · 실시간"
+        val badge = (if (mine) UiPolicy.myBadge(lang) else UiPolicy.otherBadge(lang)) + LiveTurnPolicy.liveBadgeSuffix()
         val pages = buildPages(r, text, badge, "실시간 번역", false, now)
         pendingPages = pages
         pageIndex = 0
@@ -3707,7 +3847,7 @@ object TranslatorRuntime {
             lastSubtitle = it
             glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(it))
         }
-        appendSessionLog(r, isMine = false, lang = activeTargetLang(), now = now)
+        appendSessionLog(r, isMine = mine, lang = lang, now = now)
         saveRecentResult(r, badge, now)
         sendStatus()
         notifyListeners()
@@ -3778,9 +3918,11 @@ object TranslatorRuntime {
             return
         }
         stopLiveClientOnly()
-        val client = GeminiLiveClient(key, activeTargetLang(), "ko", liveListener)
-        liveClient = client
-        client.connect(liveResumptionHandle)
+        // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: 재연결도 지금 턴의 대상 언어로 — 턴이 바뀜 것이면 재개 핸들을 버리고 새 setup
+        val desired = LiveTurnPolicy.targetForTurn(turnMachine.turn, activeTargetLang())
+        val handle = LiveTurnPolicy.resumptionHandleFor(liveSetupTarget, desired, liveResumptionHandle)
+        liveResumptionHandle = handle
+        newLiveClient(key, desired, handle)
         liveStatus = "다시 연결 중…"
     }
 
@@ -3793,6 +3935,9 @@ object TranslatorRuntime {
     /** 무료 한도(429)·한도 초과·키 오류·연속 실패 → 기존 방식(방법 A 스트리밍)으로 즉시 폴백 + 안내 */
     private fun fallbackFromLive(message: String, blockMs: Long) {
         liveActive = false
+        liveGeneration++
+        liveSetupTarget = ""
+        liveInputAcc = null
         liveStatus = ""
         streamingPreview = ""
         streamingThrottle.reset()

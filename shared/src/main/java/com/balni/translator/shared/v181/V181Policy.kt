@@ -64,11 +64,13 @@ object GlassesNaviParityPolicy {
     const val NAVI_GLASSES_MINIFY = false
 
     /**
-     * 밝기 프리셋(절전 0.02 · 저전력 0.2 · 야외 1.0)을 지금 얹어야 하는가 —
-     * 야외·절전(잠듦)·저전력일 때만. 기본(옵션 OFF)에서는 내비처럼 시스템 기본 밝기 그대로.
+     * 밝기 프리셋(저전력 0.2 · 야외 1.0)을 지금 얹어야 하는가 —
+     * 저전력·야외일 때만. 기본에서는 내비처럼 시스템 기본 밝기 그대로.
+     * v1.8.5 `GLASSES-GREEN-NOISE-NEXT-CHECK-01` (H1): **수면(잠듦)은 프리셋에서 빠졌다** — 무음 9초 뒤 0.02 로 내려가던
+     * 유일한 밝기 격차를 제거(내비는 잠그지 않고 0.40 아래로 안 내려간다).
      */
     fun shouldApplyPresets(sleeping: Boolean, lowBattery: Boolean, outdoor: Boolean): Boolean =
-        sleeping || lowBattery || outdoor
+        lowBattery || outdoor
 
     /** HudView.onDraw 에서 super.onDraw 가 배경 drawRect 보다 먼저인가 */
     fun isSuperOnDrawFirst(superIndex: Int, drawRectIndex: Int): Boolean =

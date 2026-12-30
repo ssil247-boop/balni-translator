@@ -5,8 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
@@ -102,16 +100,13 @@ class HudView @JvmOverloads constructor(
     }
     /**
      * v1.8 #16: Balni 내비와 동일한 바탕 채우기 — FILL #000000 paint 로 drawRect(0,0,w,h).
-     * v1.8.2 `GLASSES-BG-HARD-BLACK-01`: 합성 레이어가 비칠 틈을 없애도록 **불투명 순검정(alpha=255)** 을 강제한다 —
-     *  · `xfermode = PorterDuff.Mode.SRC` — 이전 내용(super.onDraw 바탕·합성 잔상)을 alpha 째로 덮어 alpha=255 로 고정
-     *  · `isAntiAlias = false` · `isDither = false` — 가장자리·디더링으로 저휘도 녹색 픽셀이 번지지 않게
+     * v1.8.5 `GLASSES-GREEN-NOISE-NEXT-CHECK-01` (D3): v1.8.2 에서 얹은 `PorterDuff.Mode.SRC` · `isDither=false` · `isAntiAlias=false`
+     * 를 **원복**했다 — 내비는 평범한 `Paint().apply { color = BLACK; style = FILL }` 를 쓰고, SRC xfermode 는 글자 획(alpha<255)과 섞일 때
+     * 내비와 다른 불렌딩 경로를 탄다(옅은 녹색 지글지글 후보 H2).
      */
     private val bgPaint = Paint().apply {
         color = Color.BLACK
         style = Paint.Style.FILL
-        isAntiAlias = false
-        isDither = false
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
     }
     private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE

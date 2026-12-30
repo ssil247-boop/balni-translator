@@ -89,9 +89,14 @@ object HudPeriodicRedrawPolicy {
     const val INTERVAL_MS = 700L
     const val MIN_INTERVAL_MS = 500L
     const val MAX_INTERVAL_MS = 1000L
+    /**
+     * v1.8.5 `GLASSES-GREEN-NOISE-NEXT-CHECK-01` (D5): v1.8.4 에서 700ms 주기 `postInvalidate()` 를 켰으나
+     * 옅은 녹색 지글지글에 변화가 없었다. `Balni 내비` 는 주기 갱신을 하지 않으므로 내비와 1:1 로 **기본 끔**.
+     */
+    const val ENABLED = false
 
-    /** 화면에 붙어 있고(`attached`) 잠들지 않았을 때(`allowed`) 만 다시 그린다 */
-    fun shouldRedraw(attached: Boolean, allowed: Boolean): Boolean = attached && allowed
+    /** 화면에 붙어 있고(`attached`) 잠들지 않았고(`allowed`) 주기 갱신이 켜져 있을 때만 다시 그린다 */
+    fun shouldRedraw(attached: Boolean, allowed: Boolean): Boolean = ENABLED && attached && allowed
 
     fun nextDelayMs(): Long = INTERVAL_MS
 }

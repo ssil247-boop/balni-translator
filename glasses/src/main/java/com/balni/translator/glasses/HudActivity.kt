@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -169,9 +168,10 @@ class HudActivity : AppCompatActivity() {
         try {
             val eco = hudView.state.ecoModeForHud()
             val outdoorNow = hudView.state.outdoorModeForHud()
-            // v1.5-BRIGHT-OUTDOOR-01: 야외 프리셋(잠들면 최저) 폴백 — 시스템 밝기를 못 읽을 때만
-            val fallback = if (outdoorNow && !sleeping && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
-            else EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)
+            // v1.5-BRIGHT-OUTDOOR-01: 야외 프리셋 폴백 — 시스템 밝기를 못 읽을 때만
+            // v1.8.5 H1: 수면(잠듦)은 폴백 밝기도 더 낮추지 않는다(0.02 암흑 밝기 제거) — `sleeping = false` 로 계산
+            val fallback = if (outdoorNow && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
+            else EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = false, lowBattery = lowBatteryActive)
             val sysRaw = readSystemBrightness()
             val target = BrightnessSyncPolicy.target(
                 systemRaw = sysRaw,
@@ -255,10 +255,8 @@ class HudActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // v1.8.2 `GLASSES-BG-HARD-BLACK-01`: 창 표면을 **불투명(PixelFormat.OPAQUE)** 으로 고정한다 —
-        //  반투명(RGBA) 표면이면 합성기가 뒤 프레임과 alpha 블렌드를 해 옅은 녹색 잔광처럼 보일 수 있다.
-        //  setContentView 보다 먼저(window 가 아직 데이코레이션을 만들기 전) 호출해야 효과가 있다.
-        try { window.setFormat(PixelFormat.OPAQUE) } catch (_: Exception) {}
+        // v1.8.5 `GLASSES-GREEN-NOISE-NEXT-CHECK-01` (D4): 창 표면 포맷을 불투명(OPAQUE)으로 강제하던 호출을 제거 —
+        //  Balni 내비에는 없던 호출이었다. v1.8.2·v1.8.4 에서 잔광 변화가 없었고, 내비와 1:1 로 맞춘다.
         // v1.8 #16: Balni 내비와 1:1 동일 — 창·데코 뷰 배경을 따로 칠하지 않는다(테마 windowBackground #000000 + HudView bgPaint drawRect).
         setContentView(R.layout.activity_hud)
         goFullscreen()

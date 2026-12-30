@@ -1,5 +1,14 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.5 (2026-12-31) — versionCode 18 · Live 번역 대상을 턴에 맞게(상대=한국어·나=현지어) · 안경 밝기 0.02 제거 · 외국어 실시간 음성+한국어 자막
+
+### 실기기 확정 버그 1건(P0) + 안경 잔광 1순위 가설 1건(P1) + 실시간 음성·자막 최적화 1건(P1) + 회귀 방지 1건(P2)
+- **🎯 `v1.8.5-LIVE-TARGET-LANG-BY-TURN-01` (P0)**: 실기기 v1.8.4 제보 `"음성번역은 한국어로 해야지 일본어번역을 일본어로 안경에 띄우고 일본어로 말하면 어떻해?"` — `startLiveTranslator()`·`reconnectLiveNow()` 가 턴과 무관하게 `GeminiLiveClient(key, activeTargetLang(), "ko", …)`(예 `ja`) 로 고정 + `echoTargetLanguage:true` 라서 상대(일본어) 차례에도 일본어를 일본어로 출력했다. → `LiveTurnPolicy`(shared v185): `targetForTurn(turn, activeTargetLang)` — 상대 차례(`other`) → `ko`, 내 차례(`me`) → `activeTargetLang()` · `ECHO_TARGET_LANGUAGE=false` · `LiveProtocol.buildSetupMessage(targetLang, sourceLang, systemText, echoTargetLanguage=false)` (하드코딩 `true` 제거, 지시문에 방향 명시) · `liveSetupTarget` 상태 + `liveGeneration`/`liveListenerFor(gen)` 세대 가드(이전 세션의 늦은 자막·오디오·오류·종료 무시) · `sendStatus()`·`liveWatch` 에서 `syncLiveTargetWithTurn()` → 다르면 `reconnectLiveForTurn()`(재개 핸들·누적 자막 폐기 · 재생 flush · 안경 clear · 새 setup 재연결) · `broadcastLivePartial`/`finalizeLiveResult` 가 `liveSetupTarget` 으로 `OTHER_KO`/`MY_PRON` · 방향 · 배지 분기.
+- **👓 `v1.8.5-GLASSES-GREEN-NOISE-NEXT-CHECK-01` (P1)**: 사전 감사(APK 1:1 대조) 최유력 가설 H1 — 기본 `eco=true` 로 무음 9초 뒤 창 밝기 **0.02(2%)** 강하(내비는 잠금 없음·하한 0.40). → `BrightnessSyncPolicy.applyPresets` sleeping 강하 삭제 · `GlassesNaviParityPolicy.shouldApplyPresets` 수면 제외 · `HudActivity` 폴백도 `sleeping=false` · `GlassesSleepBrightnessPolicy`(하한 0.40). D3 `bgPaint` 원복(PorterDuff SRC·isDither·isAntiAlias 제거) · D4 `window.setFormat(PixelFormat.OPAQUE)` 제거 · D5 `HudPeriodicRedrawPolicy.ENABLED=false`(700ms 주기 갱신 기본 꺼짐). 실기기 육안 확인 전 — 잔광 소멸은 미확정.
+- **🔊 `v1.8.5-FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01` (P1, B2~B7)**: `interrupted` 수신 시 오디오 `flush()` + 누적 폐기 + 안경 clear + `audioEpoch` 로 대기 오디오 폐기 · `LiveAudioBacklogPolicy`(48B/ms · 600ms 상한 · 오래된 조각 건너뜀, 마지막 조각은 재생) · B6 `BoundedSendQueue`(8프레임=0.8초) + 전용 `gemini-live-send` 스레드로 마이크 스레드 비블로킹 · B5 `inputTranscription` → `LiveServerEvent.inputText` → `liveInputAcc` 로 원문 표시 · B7 HUD 모드 하드코딩 정리.
+- **🧪 `v1.8.5-TRANSLATION-DATA-REFINEMENT-01` (P2)**: 반복 오류 패턴(언어 혼선·무음·지연·정지 후 잔존·안경 미표시·겹침) 회귀 방지 테스트 22건(`V185SharedFeatureTest` 10 · `V185GlassesTest` 3 · `V185PhoneAuditTest` 9) · GitHub `translator-feedback` 404(0건) 재확인.
+- 검증: JVM **505건(debug)/505건(release)=1,010건 0 fail** (기준 483×2=966 + 신규 22×2). `HudOverlapChecker` 겹침 0 · `HudView.onDraw` 렌더 PNG 4장 `/workspace/downloads/balni_translator_v1_8_5/`(대기 순검정 97.66% · alpha<255 0 · `v1.8.5 · b18`). 서명 `e1044484…7a8462` 유지(versionCode 18 / versionName 1.8.5 · 폰 19,887,763B 4f5f9d0a…42a963b4 · 안경 6,800,844B dd31cf77…cd1a59f6). 실제 Google Live 턴별 대상 전환·interrupted·실기기 잔광 소멸은 미확인(adb 0대).
+
 ## v1.8.4 (2026-12-30) — versionCode 17 · Live setup 첫 프레임 보장(setup 1번) · 안경 주기 화면 갱신
 
 ### 실기기 100% 확정 1007 레이스 1건(P0) + 안경 배경 잔상 남은 실험 1건(P1)

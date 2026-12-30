@@ -50,8 +50,8 @@ class V18SharedFeatureTest {
         assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = false, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
         // v1.8.1 GLASSES-SIGNAL-NOISE-PARITY-01: 배터리 절약 모드만 켜져 있고 깨어 있으면(기본값) 내비처럼 시스템 밝기 그대로 — 0.5 상한 없음
         assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
-        // 절전(잠듦) — 0.02 최저
-        assertEquals(0.02f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = true, lowBattery = false, outdoor = false), 0.001f)
+        // v1.8.5 H1 계약 변경(의도적): 잠들어도 0.02 로 낙추지 않는다 — 시스템 밝기 그대로
+        assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = true, lowBattery = false, outdoor = false), 0.001f)
         // 저전력 — 0.2 상한
         assertEquals(0.2f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = true, outdoor = false), 0.001f)
         // 야외 — 1.0
@@ -228,7 +228,8 @@ class V18SharedFeatureTest {
         // v1.8.1 GEMINI-LIVE-SETUP-FIX-01: 공식 스키마 — 전사 설정은 setup 최상위, translationConfig 는 generationConfig 안, realtimeInputConfig 없음
         assertTrue(setup.contains("\"inputAudioTranscription\":{}"))
         assertTrue(setup.contains("\"outputAudioTranscription\":{}"))
-        assertTrue(setup.contains("\"translationConfig\":{\"targetLanguageCode\":\"en\",\"echoTargetLanguage\":true}"))
+        // v1.8.5 LIVE-TARGET-LANG-BY-TURN-01: echoTargetLanguage 기본 false(패러팅 차단)
+        assertTrue(setup.contains("\"translationConfig\":{\"targetLanguageCode\":\"en\",\"echoTargetLanguage\":false}"))
         assertFalse("에이전트용 automaticActivityDetection 제거", setup.contains("automaticActivityDetection"))
         assertFalse("realtimeInputConfig 제거", setup.contains("realtimeInputConfig"))
         val resume = LiveProtocol.buildResumeSetupMessage("en", "H-123", "ko")

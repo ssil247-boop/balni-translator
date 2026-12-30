@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 18개 언어(+지역 변이 3종) 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 17 / versionName 1.8.4)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 17 / versionName 1.8.4)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 18 / versionName 1.8.5)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 18 / versionName 1.8.5)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29`(안경·shared 28) · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.8.5 (versionCode 18)**: **Live 번역 대상 언어를 턴에 맞게**(`LiveTurnPolicy` — 상대 차례는 `ko`, 내 차례는 `activeTargetLang()` · `echoTargetLanguage` 기본 `false` · setup 지시문 방향 명시 · `liveGeneration` 세대 가드 · 턴 전환 즉시 새 setup 재연결 · HUD 모드/배지 `liveSetupTarget` 분기 — 실기기 v1.8.4 "일본어를 일본어로 번역" 수정) · **안경 밝기 0.02 제거**(H1: 수면(절전)이 창 밝기를 더 낮추지 않음 · `bgPaint` 원복 · `setFormat(OPAQUE)` 제거 · 700ms 주기 갱신 기본 꺼짐) · **외국어 실시간 번역 음성+한국어 자막**(`interrupted` flush · 오디오 백로그 600ms 상한 · 마이크 스레드 비블로킹 유한 송신 큐 · `inputTranscription` 원문 보존). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.4 (versionCode 17)**: **Live `setup` 첫 프레임 보장**(`setupSent`/`setupComplete` 초기화 · `setup` 프레임을 writeLock 안에서 소켓에 직접 쓴 뒤에야 `setupSent=true`·`out=o` · `sendAudio`는 `running && setupSent && setupComplete` 엄격 가드 · `setupComplete` 수신 시 `framer.clear()` 후 개방 — 실기기 100% 확정 `1007: First message in the stream must be a setup message` 레이스 수정) · **안경 주기 화면 갱신**(attach~detach 동안 700ms `postInvalidate()`, 잠듦·onStop·onDestroy 시 중지 — `Balni 내비` 와 남은 마지막 차이). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.3 (versionCode 16)**: **Live 종료 1007 상세 사유 표시**(CLOSE 프레임 UTF-8 사유 디코드·제어문자 정리·160자 · `REASON_MAX` 24→160 · `onError`에 상세 사유 · 폴백/재연결 안내 줄에 `종료 1007: <Google 필드 오류>` 그대로 · **`tvNotice`를 메인 화면 상단으로 이동**해 스크롤 없이 표시) · **공식 100ms 청크**(`FRAME_MS` 20→100 · 3,200바이트) · **Live 텍스트 입력 가드**(`buildTextMessage`·`sendText` 제거, 직접 입력은 기존 번역 경로). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.2 (versionCode 15)**: **Gemini Live `wss://` 주소 수정**(`java.net.URL` 이 `wss://` 에서 `MalformedURLException` → `java.net.URI` `LiveEndpointPolicy.parseEndpoint()` 로 호스트·포트·경로 파싱 · HTTPS 호스트 이름 검증·SNI · 업그레이드 101 판정 · `catch` 에서 `onError(0, 예외)` 반드시 전달 · 재연결·폴백 안내 줄에 사유 표시) · **실시간 저지연**(Live 출력 버퍼 200ms→83ms + `PERFORMANCE_MODE_LOW_LATENCY` · 오디오 전용 스레드로 수신 분리 · 부분 자막 스로틀 200ms→80ms · 마지막 조각 창 끝 즉시 전송) · **안경 바탕 순검정 강제**(`window.setFormat(PixelFormat.OPAQUE)` · `applyWakeFlags` · `bgPaint` PorterDuff `SRC`/비안티앨리어스/비디더 — 렌더 픽셀 alpha<255 0px). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
@@ -49,8 +50,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.8.4.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 17 · versionName 1.8.4 |
-| `BalniTranslator-Glasses-v1.8.4.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 17 · versionName 1.8.4 |
+| `BalniTranslator-Phone-v1.8.5.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 18 · versionName 1.8.5 |
+| `BalniTranslator-Glasses-v1.8.5.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 18 · versionName 1.8.5 |
 | `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 

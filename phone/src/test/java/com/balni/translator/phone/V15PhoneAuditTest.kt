@@ -56,11 +56,11 @@ class V15PhoneAuditTest {
 
     @Test fun `v1_5 완결성 - 버전 1_5 code 6 · 매니페스트 ACTION_SEND · 권한 추가 없음 · 키 하드코딩 0`() {
         val pg = projectFile("phone", "build.gradle.kts").readText()
-        assertTrue(pg.contains("versionCode = 17"))
-        assertTrue(pg.contains("versionName = \"1.8.4\""))
+        assertTrue(pg.contains("versionCode = 18"))
+        assertTrue(pg.contains("versionName = \"1.8.5\""))
         val gg = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gg.contains("versionCode = 17"))
-        assertTrue(gg.contains("versionName = \"1.8.4\""))
+        assertTrue(gg.contains("versionCode = 18"))
+        assertTrue(gg.contains("versionName = \"1.8.5\""))
 
         val manifest = resource("AndroidManifest.xml")
         assertTrue("SHARE-IN: ACTION_SEND 필터", manifest.contains("android.intent.action.SEND"))

@@ -87,7 +87,7 @@ class V15GlassesTest {
         val a = src("HudActivity.kt")
         assertTrue(a.contains("outdoor = state.outdoorModeForHud()"))
         assertTrue(a.contains("EcoModePolicy.BRIGHTNESS_OUTDOOR"))
-        assertTrue("기존 밝기 호출 유지", a.contains("EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping, lowBattery = lowBatteryActive)"))
+        assertTrue("기존 밝기 호출 유지", a.contains("EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = false, lowBattery = lowBatteryActive)"))
         assertTrue(a.contains("handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_OUTDOOR_MS)"))
         assertTrue("기존 슬립 예약 유지", a.contains("handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_MS)"))
         assertTrue(a.contains("status.outdoor || status.quiet"))

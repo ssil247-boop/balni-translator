@@ -16,7 +16,7 @@ import java.io.File
  * v1.8.4 (`versionCode 17`) 안경 계약 —
  *  · `v1.8.4-GLASSES-PERIODIC-REDRAW-01`: HudView 가 attach~detach 동안, 잠들지 않았을 때만
  *    700ms(500~1000ms) 간격으로 `postInvalidate()` · detach·잠듦·onStop·onDestroy 에서 콜백 제거
- *  · 대기 화면 버전 표기 `v1.8.4 · b17` · 배경 0xFF000000 · 겹침 0건
+ *  · 대기 화면 버전 표기 `v1.8.5 · b18` · 배경 0xFF000000 · 겹침 0건
  */
 class V184GlassesTest {
 
@@ -70,15 +70,17 @@ class V184GlassesTest {
         assertTrue("onDestroy 에서 중지", onDestroy.contains("hudView.periodicRedrawAllowed = false"))
     }
 
-    @Test fun `v1_8_4 ② 주기 정책 - 700ms 은 500~1000ms 범위 · 대기 화면 v1_8_4 b17 · 배경 0xFF000000 · 겹침 0건`() {
+    @Test fun `v1_8_4 ② 주기 정책 - 700ms 은 500~1000ms 범위(v1_8_5 기본 꺼짐) · 대기 화면 v1_8_5 b18 · 배경 0xFF000000 · 겹침 0건`() {
         assertTrue(HudPeriodicRedrawPolicy.INTERVAL_MS in 500L..1000L)
         assertEquals(700L, HudPeriodicRedrawPolicy.INTERVAL_MS)
-        assertTrue(HudPeriodicRedrawPolicy.shouldRedraw(true, true))
+        // v1.8.5 계약 변경(의도적): 잔광 증상 변화 0 → 내비와 1:1 로 주기 갱신 기본 끔(ENABLED=false)
+        assertFalse(HudPeriodicRedrawPolicy.ENABLED)
+        assertFalse(HudPeriodicRedrawPolicy.shouldRedraw(true, true))
         assertFalse(HudPeriodicRedrawPolicy.shouldRedraw(true, false))
         assertFalse(HudPeriodicRedrawPolicy.shouldRedraw(false, true))
 
-        val label = SubtitleWaitingPolicy.versionLabel("1.8.4", 17)
-        assertEquals("v1.8.4 · b17", label)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.5", 18)
+        assertEquals("v1.8.5 · b18", label)
         val waiting = HudLayoutEngine.build(
             null,
             StatusMessage(connected = true, batteryPercent = 72, turn = "other", sessionActive = true),
@@ -86,7 +88,7 @@ class V184GlassesTest {
             versionLabel = label
         )
         assertEquals(0xFF000000.toInt(), waiting.background)
-        assertNotNull("대기 화면 버전 표기 v1.8.4 · b17", waiting.texts.firstOrNull { it.text == "v1.8.4 · b17" })
+        assertNotNull("대기 화면 버전 표기 v1.8.5 · b18", waiting.texts.firstOrNull { it.text == "v1.8.5 · b18" })
         assertTrue("대기 화면 글자 모두 불투명", waiting.texts.all { (it.shade.argb ushr 24) == 0xFF })
         assertTrue("채움 박스 0건", waiting.boxes.none { it.filled })
         assertTrue("겹침 0건: ${HudOverlapChecker.check(waiting)}", HudOverlapChecker.check(waiting).isEmpty())
