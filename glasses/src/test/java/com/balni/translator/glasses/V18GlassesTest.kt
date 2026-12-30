@@ -70,15 +70,15 @@ class V18GlassesTest {
     }
 
     @Test fun `v1_8 완결성 - 대기 화면 v1_8 · b13 · 렌더 배경 0xFF000000 · 겹침 0건 · versionCode 13`() {
-        val label = SubtitleWaitingPolicy.versionLabel("1.8", 13)
-        assertEquals("v1.8 · b13", label)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.1", 14)
+        assertEquals("v1.8.1 · b14", label)
         val waiting = HudLayoutEngine.build(
             null,
             StatusMessage(connected = true, batteryPercent = 72, turn = "other", sessionActive = true),
             connected = true,
             versionLabel = label
         )
-        assertNotNull("대기 화면 버전 표기", waiting.texts.firstOrNull { it.text == "v1.8 · b13" })
+        assertNotNull("대기 화면 버전 표기", waiting.texts.firstOrNull { it.text == "v1.8.1 · b14" })
         assertEquals(0xFF000000.toInt(), waiting.background)
         assertTrue("겹침 0건: ${HudOverlapChecker.check(waiting)}", HudOverlapChecker.check(waiting).isEmpty())
         assertTrue("320×480 겹침 0", HudOverlapChecker.check(HudLayoutEngine.scaleFrame(waiting, 320, 480)).isEmpty())
@@ -92,9 +92,9 @@ class V18GlassesTest {
         assertTrue(HudOverlapChecker.check(sub).isEmpty())
 
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 13"))
-        assertTrue(gradle.contains("versionName = \"1.8\""))
-        assertTrue(gradle.contains("isMinifyEnabled = true"))
-        assertTrue(gradle.contains("isShrinkResources = true"))
+        assertTrue(gradle.contains("versionCode = 14"))
+        assertTrue(gradle.contains("versionName = \"1.8.1\""))
+        assertTrue(gradle.contains("isMinifyEnabled = false"))
+        assertTrue(gradle.contains("isShrinkResources = false"))
     }
 }

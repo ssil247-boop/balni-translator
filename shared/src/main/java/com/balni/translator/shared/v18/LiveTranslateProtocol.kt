@@ -44,7 +44,7 @@ object LiveEndpointPolicy {
         "Connection" to "Upgrade",
         "Sec-WebSocket-Version" to "13",
         API_KEY_HEADER to apiKey.trim(),
-        "User-Agent" to "BalniTranslator/1.8"
+        "User-Agent" to "BalniTranslator/1.8.1"
     )
 
     /** RFC 6455 HTTP Upgrade 요청 전문 — Sec-WebSocket-Key 는 클라이언트가 16바이트 난수로 만든 base64 */
@@ -141,24 +141,38 @@ data class LiveServerEvent(
 object LiveProtocol {
     const val MAX_INLINE_CHARS = 900_000
 
-    /** 세션 시작 `setup` 메시지 — 모델·응답 양식(AUDIO + 입력/출력 전사)·언어·시스템 지시 */
+    /**
+     * v1.8.1 `v1.8.1-GEMINI-LIVE-SETUP-FIX-01`: 공식 문서(`https://aistudio.google.com/docs/live-api/live-translate`)의
+     * `gemini-4-live-translate` setup 스키마 그대로 —
+     *  · `inputAudioTranscription` / `outputAudioTranscription` 은 `setup` 최상위
+     *  · `generationConfig` 안에 `responseModalities:["AUDIO"]` 와 `translationConfig:{targetLanguageCode, echoTargetLanguage:true}`
+     *  · 에이전트용 `realtimeInputConfig.automaticActivityDetection` 은 넣지 않는다(연속 스트림 번역 모델 규격)
+     */
     fun buildSetupMessage(targetLang: String, sourceLang: String = "ko", systemText: String = ""): String {
+        val target = languageName(targetLang)
         val instruction = systemText.ifBlank {
-            "You are a real-time two-way interpreter. " +
-                "Transcribe the spoken audio in ${languageName(sourceLang)} and translate it into ${languageName(targetLang)}. " +
-                "Speak the translation naturally and briefly in ${languageName(targetLang)}. " +
-                "If the speech is already in ${languageName(targetLang)}, translate it into ${languageName(sourceLang)}. " +
+            "You are a real-time interpreter translating spoken audio into $target. " +
+                "Speak the translation naturally and briefly in $target. " +
                 "Never add explanations or commentary."
         }
         val sb = StringBuilder(512)
         sb.append("{\"setup\":{")
         sb.append("\"model\":\"models/${LiveEndpointPolicy.MODEL}\",")
-        sb.append("\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],")
-        sb.append("\"inputAudioTranscription\":{},\"outputAudioTranscription\":{}},")
         sb.append("\"systemInstruction\":{\"parts\":[{\"text\":${MiniJson.quote(instruction)}}]},")
-        sb.append("\"realtimeInputConfig\":{\"automaticActivityDetection\":{\"disabled\":false}}")
+        sb.append("\"inputAudioTranscription\":{},")
+        sb.append("\"outputAudioTranscription\":{},")
+        sb.append("\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],")
+        sb.append("\"translationConfig\":{\"targetLanguageCode\":${MiniJson.quote(targetLanguageCode(targetLang))},")
+        sb.append("\"echoTargetLanguage\":true}}")
         sb.append("}}")
         return sb.toString()
+    }
+
+    /** BCP-47 대상 언어 코드 — `zh-tw`·`yue` 같은 코드는 그대로, 빈 값·auto 는 `en` */
+    fun targetLanguageCode(raw: String?): String {
+        val code = raw?.trim()?.lowercase(Locale.ROOT)?.replace('_', '-').orEmpty()
+        if (code.isEmpty() || code == "auto") return "en"
+        return code
     }
 
     fun languageName(code: String): String = when (com.balni.translator.shared.lang.LangRegistry.baseCode(code).lowercase(Locale.ROOT)) {
@@ -315,7 +329,26 @@ object LiveSessionPolicy {
         else -> code != 0
     }
 
-    fun fallbackNotice(code: Int): String = if (code == 429) RATE_LIMIT_FALLBACK_NOTICE else FALLBACK_NOTICE
+    /** v1.8.1: 폴백 안내에 실패 사유 코드를 짧게 붙인다 — HTTP 400/401/403/429 · WebSocket 종료 1008 등 */
+    fun failureCodeTag(code: Int): String = when {
+        code in 1000..4999 -> "종료 $code"
+        code > 0 -> "Live $code"
+        else -> ""
+    }
+
+    fun fallbackNotice(code: Int): String = when (code) {
+        429 -> RATE_LIMIT_FALLBACK_NOTICE
+        else -> {
+            val tag = failureCodeTag(code)
+            if (tag.isBlank()) FALLBACK_NOTICE else "$FALLBACK_NOTICE ($tag)"
+        }
+    }
+
+    /** 재연결까지 실패했을 때 — 마지막 연결 종료 사유를 짧게 표시 */
+    fun fallbackNoticeForReason(reason: String): String {
+        val r = reason.trim()
+        return if (r.isBlank()) FALLBACK_NOTICE else "$FALLBACK_NOTICE (${r.take(24)})"
+    }
 
     fun canReconnect(attempt: Int): Boolean = attempt < MAX_RECONNECT_ATTEMPTS
 

@@ -243,6 +243,8 @@ object TranslatorRuntime {
     @Volatile private var liveResumptionHandle: String = ""
     private var liveTextAcc: StringBuilder? = null
     @Volatile private var liveIdleClosed: Boolean = false
+    /** v1.8.1: 마지막 Live 연결 종료 사유(재연결까지 실패했을 때 안내 줄에 짧게 표기) */
+    @Volatile private var liveLastCloseReason: String = ""
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -985,6 +987,8 @@ object TranslatorRuntime {
         stopSessionTimers()
         // v1.8: 세션 종료 — Live 연결·재생기 정리
         stopLiveTranslator()
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지 즉시 대기 TTS 큐·지연 핸들러·오디오 버퍼를 비운다
+        TranslatorService.flushTts(appContext)
         cancelLockTimeout()
         cancelDisplayDone()
         cancelAutoContinue()
@@ -1114,6 +1118,7 @@ object TranslatorRuntime {
             cancelLockTimeout()
             cancelDisplayDone()
             TranslatorService.stopSession(appContext)
+            TranslatorService.flushTts(appContext)
             turnMachine.handle(TurnEvent.STOP)
             lastSubtitle = null
             pendingPages = emptyList()
@@ -1142,6 +1147,7 @@ object TranslatorRuntime {
             utteranceQueue.clear()
             streamingPreview = ""
             cancelLockTimeout(); cancelDisplayDone(); cancelAutoContinue(); cancelReplyHandoff(); cancelReplyCountdown(); cancelRestTimer()
+            TranslatorService.flushTts(appContext)
             main.removeCallbacks(callModeWatchRunnable)
             stopSessionTimers()
             turnMachine.handle(TurnEvent.STOP)
@@ -1197,6 +1203,7 @@ object TranslatorRuntime {
         pendingRequest = false
         utteranceQueue.clear()
         streamingPreview = ""
+        TranslatorService.flushTts(appContext)
         cancelLockTimeout(); cancelDisplayDone(); cancelAutoContinue(); cancelReplyHandoff(); cancelReplyCountdown(); cancelRestTimer()
         main.removeCallbacks(callModeWatchRunnable)
         stopSessionTimers()
@@ -1684,14 +1691,15 @@ object TranslatorRuntime {
                 if (ttsText.isNotBlank()) {
                     val (sentences, newCursor) = TtsSentencePolicy.takeCompleteSentences(ttsText, ttsReadCursor)
                     ttsReadCursor = newCursor
-                    ttsHoldQueue.addAll(sentences)
+                    ttsHoldQueue.addAll(sentences, now)
                     if (deferReply) {
                         // 상대가 아직 말 중 — 마이크를 유지하고 문장만 쏴 둔다
                     } else {
                         val tail = TtsSentencePolicy.finalRemainder(ttsText, ttsReadCursor)
-                        if (tail.isNotBlank()) ttsHoldQueue.addAll(listOf(tail))
+                        if (tail.isNotBlank()) ttsHoldQueue.addAll(listOf(tail), now)
                         ttsReadCursor = 0
-                        val toRead = ttsHoldQueue.drainAll()
+                        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 생성 시각 기준 TTL 을 넘긴(오래 밀린) 문장은 버리고 읽는다
+                        val toRead = ttsHoldQueue.drainAll(now)
                         var firstTts = true
                         for (sentence in toRead) {
                             TranslatorService.speak(
@@ -3415,6 +3423,8 @@ object TranslatorRuntime {
         }
 
         override fun onAudio(base64: String, mimeType: String) {
+            // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·폴백·세션 종료 뒤 늦게 도착한 Live 오디오는 재생하지 않는다
+            if (!liveActive || !sessionActive) return
             liveAudioPlayer?.play(base64, mimeType)
         }
 
@@ -3456,6 +3466,7 @@ object TranslatorRuntime {
         liveReconnectAttempts = 0
         liveTextAcc = null
         liveIdleClosed = false
+        liveLastCloseReason = ""
         liveStatus = "연결 중…"
         if (liveAudioPlayer == null) liveAudioPlayer = LiveAudioPlayer()
         val client = GeminiLiveClient(key, activeTargetLang(), "ko", liveListener)
@@ -3475,9 +3486,11 @@ object TranslatorRuntime {
         liveIdleClosed = false
         main.removeCallbacks(liveWatch)
         stopLiveClientOnly()
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 재생기의 오디오 버퍼까지 즉시 비우고 놓는다
         try { liveAudioPlayer?.release() } catch (_: Exception) {}
         liveAudioPlayer = null
         liveResumptionHandle = ""
+        liveLastCloseReason = ""
     }
 
     private fun stopLiveClientOnly() {
@@ -3628,6 +3641,8 @@ object TranslatorRuntime {
 
     private fun onLiveError(code: Int, message: String) {
         Log.w(TAG, "Live 오류 code=$code")
+        if (!liveActive) return
+        liveLastCloseReason = LiveSessionPolicy.failureCodeTag(code).ifBlank { "code=$code" }
         if (LiveSessionPolicy.shouldFallbackOnError(code)) {
             val blockMs = if (code == 429) 10 * 60_000L else 60_000L
             fallbackFromLive(LiveSessionPolicy.fallbackNotice(code), blockMs)
@@ -3640,13 +3655,15 @@ object TranslatorRuntime {
         if (!liveActive || !sessionActive) return
         if (liveClient == null) return // 의도적 종료·폴백·세션 종료
         if (liveClient?.isRunning() == true) return
+        if (reason.isNotBlank()) liveLastCloseReason = reason
         scheduleLiveReconnect()
     }
 
     private fun scheduleLiveReconnect() {
         if (!sessionActive || !liveActive) return
         if (!LiveSessionPolicy.canReconnect(liveReconnectAttempts)) {
-            fallbackFromLive(LiveSessionPolicy.FALLBACK_NOTICE, blockMs = 60_000L)
+            // v1.8.1: 재연결까지 실패한 뒤에는 마지막 종료 사유를 안내 줄에 짧게 표기한다
+            fallbackFromLive(LiveSessionPolicy.fallbackNoticeForReason(liveLastCloseReason), blockMs = 60_000L)
             return
         }
         val attempt = liveReconnectAttempts++
@@ -3685,6 +3702,7 @@ object TranslatorRuntime {
         liveIdleClosed = false
         main.removeCallbacks(liveWatch)
         stopLiveClientOnly()
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 폴백 시 재생 버퍼까지 즉시 비운다 — 뒤늦은 오디오 버스트 방지
         try { liveAudioPlayer?.release() } catch (_: Exception) {}
         liveAudioPlayer = null
         if (blockMs > 0L) prefs.liveRetryBlockedUntilMs = System.currentTimeMillis() + blockMs

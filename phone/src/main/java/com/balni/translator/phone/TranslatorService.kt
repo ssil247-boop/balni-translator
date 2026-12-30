@@ -45,6 +45,7 @@ import com.balni.translator.shared.v174.NoisyEnvPolicy
 import com.balni.translator.shared.v174.PrerollBuffer
 import com.balni.translator.shared.v174.SoftGainPolicy
 import com.balni.translator.shared.v18.TtsTimeoutPolicy
+import com.balni.translator.shared.v181.TtsQueueTtlPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -135,8 +136,18 @@ class TranslatorService : Service() {
             rt.sendStatus()
             rt.notifyListeners()
             svc.requestAudioFocus(true)
-            svc.mainHandler.post { svc.doTts(text, rate, lang, pitch, fallbackText, append) }
+            val epoch = svc.ttsEpoch
+            svc.mainHandler.post {
+                // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·세션 세대 변경(에포크) 뒤에는 늦게 온 요청을 재생하지 않는다
+                if (epoch != svc.ttsEpoch) return@post
+                svc.doTts(text, rate, lang, pitch, fallbackText, append, createdAtMs = now)
+            }
             return true
+        }
+
+        /** v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·세션 종료 — 대기 중인 TTS 큐·지연 콜백·오디오 버퍼를 즉시 비운다 */
+        fun flushTts(context: Context) {
+            try { instance?.flushTtsQueue() } catch (_: Exception) {}
         }
 
         /** v1.8 #4↔#10: TTS 큐가 완전히 비었는가 — 큐 소진 시에만 에코 게이트 해제 */
@@ -213,7 +224,9 @@ class TranslatorService : Service() {
     private var ttsReady = false
     private var pendingTts: PendingTts? = null
     private var ttsInitFailed = false
-    private data class PendingTts(val text: String, val rate: Float, val lang: String, val pitch: Float, val fallbackText: String, val append: Boolean)
+    private data class PendingTts(val text: String, val rate: Float, val lang: String, val pitch: Float, val fallbackText: String, val append: Boolean, val createdAtMs: Long = 0L)
+    /** v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 세션 세대(에포크) — 정지·세션 종료 때 올리고, 이전 에포크의 지연 TTS 요청·onDone 콜백을 모두 무시한다 */
+    @Volatile private var ttsEpoch = 0
     /** v1.8 #4↔#10: 아직 재생이 끝나지 않은 TTS 문장 수 — 0 이 되는 순간에만 에코 게이트 해제 */
     private var ttsPendingUtterances = 0
     private val ttsCounter = java.util.concurrent.atomic.AtomicInteger(0)
@@ -355,6 +368,8 @@ class TranslatorService : Service() {
     }
 
     private fun cleanupAudio() {
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 서비스 종료 시 대기 TTS·지연 핸들러·엔진 큐를 즉시 비운다
+        try { flushTtsQueue() } catch (_: Exception) {}
         stopPhoneMic()
         try { TranslatorRuntime.glassesLink?.broadcast(TranslatorCodec.encodeMicRequest(false)) } catch (_: Exception) {}
         TranslatorRuntime.glassesMicRequested = false
@@ -963,7 +978,10 @@ class TranslatorService : Service() {
                     // v1.8 S2-T03: TTS 초기화 전에 들어온 첫 번역 문장을 준비되자마자 읽는다
                     pendingTts?.let { p ->
                         pendingTts = null
-                        mainHandler.post { doTts(p.text, p.rate, p.lang, p.pitch, p.fallbackText, p.append) }
+                        val epoch = ttsEpoch
+                        mainHandler.post {
+                            if (epoch == ttsEpoch) doTts(p.text, p.rate, p.lang, p.pitch, p.fallbackText, p.append, createdAtMs = p.createdAtMs)
+                        }
                     }
                 } else {
                     pendingTts = null
@@ -978,18 +996,41 @@ class TranslatorService : Service() {
 
     /** v1.8 #4↔#10: 문장 하나가 끝났다 — 큐에 남은 문장이 0 일 때만 에코 게이트를 해제한다 */
     private fun onTtsUtteranceDone(utteranceId: String?) {
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·세션 세대 변경 뒤 늦게 오는 onDone 은 무시한다(재생 0건 유지)
+        if (utteranceId != null && !TtsQueueTtlPolicy.isCurrentEpoch(utteranceId, ttsEpoch)) return
         ttsPendingUtterances = (ttsPendingUtterances - 1).coerceAtLeast(0)
         if (TtsTimeoutPolicy.shouldEndGate(ttsPendingUtterances)) endTtsGate()
     }
 
-    private fun doTts(text: String, rate: Float = 1.0f, lang: String = "ko", pitch: Float = 1.0f, fallbackText: String = "", append: Boolean = false) {
+    /** v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 대기 TTS·지연 핸들러·엔진 큐를 지금 즉시 비운다 */
+    fun flushTtsQueue() {
+        ttsEpoch += 1
+        pendingTts = null
+        ttsPendingUtterances = 0
+        ttsTimeout?.let { mainHandler.removeCallbacks(it) }
+        ttsTimeout = null
+        try { tts?.stop() } catch (_: Exception) {}
+        releaseTtsAudioFocus()
+    }
+
+    private fun doTts(text: String, rate: Float = 1.0f, lang: String = "ko", pitch: Float = 1.0f, fallbackText: String = "", append: Boolean = false, createdAtMs: Long = 0L) {
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 생성 시각 기준 TTL 을 넘긴(오래 밀린) 문장은 재생하지 않고 버린다
+        if (TtsQueueTtlPolicy.isStale(createdAtMs, System.currentTimeMillis())) {
+            if (!append) {
+                ttsPendingUtterances = 0
+                endTtsGate()
+            }
+            return
+        }
         val engine = tts
         if (!ttsReady || engine == null) {
             // v1.8 S2-T03: 초기화가 끝나기 전(200~800ms)이면 버리지 않고 보관 — onInit 성공 콜백에서 1회 재생
             //  (2초 안에 준비되지 않으면 포기하고 게이트를 열어 무한 LOCKED 방지)
             if (!ttsInitFailed && tts != null && pendingTts == null) {
-                pendingTts = PendingTts(text, rate, lang, pitch, fallbackText, append)
+                pendingTts = PendingTts(text, rate, lang, pitch, fallbackText, append, createdAtMs)
+                val epoch = ttsEpoch
                 mainHandler.postDelayed({
+                    if (epoch != ttsEpoch) return@postDelayed
                     if (pendingTts != null) {
                         pendingTts = null
                         endTtsGate()
@@ -1017,14 +1058,16 @@ class TranslatorService : Service() {
                 }
             }
         } catch (_: Exception) {}
-        val id = "utt-${ttsCounter.incrementAndGet()}"
+        val id = TtsQueueTtlPolicy.utteranceId(ttsEpoch, ttsCounter.incrementAndGet())
         ttsPendingUtterances += 1
         if (!append) {
             // QUEUE_FLUSH 는 이전 문장을 버리므로 남은 문장 수를 이번 것 하나로 맞춘다
             ttsPendingUtterances = 1
             ttsTimeout?.let { mainHandler.removeCallbacks(it) }
             // v1.8 S2-T04: 155자+ 장문에서 타임아웃이 먼저 끝나 게이트가 열리던 25초 상한 → 60초
+            val epoch = ttsEpoch
             val timeout = Runnable {
+                if (epoch != ttsEpoch) return@Runnable
                 ttsPendingUtterances = 0
                 endTtsGate()
             }

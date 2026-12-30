@@ -160,10 +160,10 @@ class HudView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        // v1.8 #16 v1.7.5-GLASSES-BG-PARITY-WITH-NAVI-01: Balni 내비와 1:1 동일하게 FILL #000000 paint 로 화면 전체를 채운다
-        //  (v1.7.3~1.7.4 의 drawColor(Color.BLACK) + setBackgroundColor 대신 내비 구조 그대로).
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        // v1.8.1 `GLASSES-SIGNAL-NOISE-PARITY-01`: Balni 내비(rokid-maps) HudView 와 1:1 동일 순서 —
+        //  `super.onDraw(canvas)` 먼저 → FILL #000000 bgPaint 로 화면 전체 drawRect.
         super.onDraw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         val frame = buildFrame(width, height)
         val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
         val sy = if (frame.height > 0) height.toFloat() / frame.height else 1f

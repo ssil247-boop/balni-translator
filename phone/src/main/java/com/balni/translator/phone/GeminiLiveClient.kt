@@ -109,7 +109,15 @@ class GeminiLiveClient(
                 val frame = WebSocketFrameCodec.readServerFrame(input) ?: break
                 when (frame.opcode) {
                     WebSocketFrameCodec.OP_PING -> sendFrame(WebSocketFrameCodec.OP_PONG, frame.payload)
-                    WebSocketFrameCodec.OP_CLOSE -> { reason = "server_close"; break }
+                    WebSocketFrameCodec.OP_CLOSE -> {
+                        // v1.8.1: 종료 코드(1000 정상 · 1008 정책/120초 무입력 등)를 읽어 사유로 남긴다
+                        val closeCode = closeCodeOf(frame.payload)
+                        reason = if (closeCode > 0) "close:$closeCode" else "server_close"
+                        if (closeCode > 0 && closeCode != 1000) {
+                            listener.onError(closeCode, "Live WebSocket 종료 코드 $closeCode")
+                        }
+                        break
+                    }
                     WebSocketFrameCodec.OP_PONG -> {}
                     else -> {
                         val msg = assembler.accept(frame) ?: continue
@@ -132,6 +140,12 @@ class GeminiLiveClient(
             socket = null
             listener.onClosed(reason)
         }
+    }
+
+    /** RFC 6455 Close 페이로드 앞 2바이트(빅엔디언) = 종료 코드. 없으면 0 */
+    private fun closeCodeOf(payload: ByteArray): Int {
+        if (payload.size < 2) return 0
+        return ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
     }
 
     private fun readHttpHeaders(input: InputStream): String {
@@ -209,12 +223,17 @@ class LiveAudioPlayer {
     private var track: AudioTrack? = null
     private var sampleRate: Int = LiveAudioPolicy.OUTPUT_SAMPLE_RATE
 
+    /** v1.8.1 `STOP-FLUSH-TTS-QUEUE-01`: 정지·세션 종료 뒤에는 늦게 온 오디오 콜백도 재생하지 않는다 */
+    @Volatile private var released = false
+
     fun play(base64Pcm: String, mimeType: String) {
+        if (released) return
         val bytes = try { Base64.decode(base64Pcm, Base64.DEFAULT) } catch (_: Exception) { return }
         if (bytes.isEmpty()) return
         val rate = Regex("rate=(\\d+)").find(mimeType)?.groupValues?.get(1)?.toIntOrNull() ?: LiveAudioPolicy.OUTPUT_SAMPLE_RATE
         ensureTrack(rate)
         val t = track ?: return
+        if (released) return
         try {
             t.write(bytes, 0, bytes.size)
             if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
@@ -225,7 +244,7 @@ class LiveAudioPlayer {
 
     private fun ensureTrack(rate: Int) {
         if (track != null && sampleRate == rate) return
-        release()
+        releaseTrack()
         sampleRate = rate
         track = try {
             val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -249,7 +268,20 @@ class LiveAudioPlayer {
         } catch (_: Exception) { null }
     }
 
+    /** v1.8.1: 즉시 재생 중지 + 버퍼 비우기 — 정지·폴백·세션 종료 시 뒤늦은 오디오 버스트를 막는다 */
+    fun flush() {
+        try { track?.pause() } catch (_: Exception) {}
+        try { track?.flush() } catch (_: Exception) {}
+        try { track?.stop() } catch (_: Exception) {}
+    }
+
     fun release() {
+        released = true
+        flush()
+        releaseTrack()
+    }
+
+    private fun releaseTrack() {
         try { track?.stop() } catch (_: Exception) {}
         try { track?.release() } catch (_: Exception) {}
         track = null

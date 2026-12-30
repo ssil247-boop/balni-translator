@@ -25,14 +25,14 @@ class V18PhoneAuditTest {
     @Test fun `v1_8 완결성 - 버전 1_8 code 13 · 폰·안경 동일 · R8 축소·같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 13"))
-        assertTrue(p.contains("versionName = \"1.8\""))
-        assertTrue(g.contains("versionCode = 13"))
-        assertTrue(g.contains("versionName = \"1.8\""))
+        assertTrue(p.contains("versionCode = 14"))
+        assertTrue(p.contains("versionName = \"1.8.1\""))
+        assertTrue(g.contains("versionCode = 14"))
+        assertTrue(g.contains("versionName = \"1.8.1\""))
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
-        assertTrue(g.contains("isMinifyEnabled = true"))
-        assertTrue(g.contains("isShrinkResources = true"))
+        assertTrue(g.contains("isMinifyEnabled = false"))
+        assertTrue(g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(g.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
     }
@@ -137,8 +137,9 @@ class V18PhoneAuditTest {
         assertTrue(settings.contains("TranslatorRuntime.onListeningRangeChanged()"))
         // S2-T03
         assertTrue(svc.contains("private var pendingTts: PendingTts? = null"))
-        assertTrue(svc.contains("pendingTts = PendingTts(text, rate, lang, pitch, fallbackText, append)"))
-        assertTrue(svc.contains("mainHandler.post { doTts(p.text, p.rate, p.lang, p.pitch, p.fallbackText, p.append) }"))
+        assertTrue(svc.contains("pendingTts = PendingTts(text, rate, lang, pitch, fallbackText, append, createdAtMs)"))
+        // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 에포크 검사 뒤 createdAtMs 를 넘겨 재생한다(의도적 계약 변경)
+        assertTrue(svc.contains("if (epoch == ttsEpoch) doTts(p.text, p.rate, p.lang, p.pitch, p.fallbackText, p.append, createdAtMs = p.createdAtMs)"))
         // S2-T04
         assertTrue(svc.contains("mainHandler.postDelayed(timeout, TtsTimeoutPolicy.timeoutMs(say.length, rate))"))
         // S2-T05

@@ -48,15 +48,15 @@ class V18SharedFeatureTest {
         assertEquals(-1, BrightnessSyncPolicy.levelFromSystem(-1))
         // 시스템 밝기 200(0.784) — 프리셋 없음이면 그대로 연동
         assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = false, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
-        // 배터리 절약 모드 — 0.5 상한(MicroLED 잔광 억제)
-        assertEquals(0.5f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
+        // v1.8.1 GLASSES-SIGNAL-NOISE-PARITY-01: 배터리 절약 모드만 켜져 있고 깨어 있으면(기본값) 내비처럼 시스템 밝기 그대로 — 0.5 상한 없음
+        assertEquals(200f / 255f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
         // 절전(잠듦) — 0.02 최저
         assertEquals(0.02f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = true, lowBattery = false, outdoor = false), 0.001f)
         // 저전력 — 0.2 상한
         assertEquals(0.2f, BrightnessSyncPolicy.target(200, -1f, ecoOn = true, sleeping = false, lowBattery = true, outdoor = false), 0.001f)
         // 야외 — 1.0
         assertEquals(1.0f, BrightnessSyncPolicy.target(100, -1f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = true), 0.001f)
-        // 시스템 밝기 없음 → 종전 폴백(EcoModePolicy 0.5)
+        // 시스템 밝기 없음 → 종전 폴백(깨워 있을 때 기본은 폴백 그대로 0.5)
         assertEquals(0.5f, BrightnessSyncPolicy.target(-1, 0.5f, ecoOn = true, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
         assertEquals(-1f, BrightnessSyncPolicy.target(-1, -1f, ecoOn = false, sleeping = false, lowBattery = false, outdoor = false), 0.001f)
         // needsApply
@@ -225,9 +225,12 @@ class V18SharedFeatureTest {
         val setup = LiveProtocol.buildSetupMessage("en", "ko")
         assertTrue(setup.contains("\"model\":\"models/gemini-4-live-translate\""))
         assertTrue(setup.contains("\"responseModalities\":[\"AUDIO\"]"))
+        // v1.8.1 GEMINI-LIVE-SETUP-FIX-01: 공식 스키마 — 전사 설정은 setup 최상위, translationConfig 는 generationConfig 안, realtimeInputConfig 없음
         assertTrue(setup.contains("\"inputAudioTranscription\":{}"))
         assertTrue(setup.contains("\"outputAudioTranscription\":{}"))
-        assertTrue(setup.contains("\"automaticActivityDetection\":{\"disabled\":false}"))
+        assertTrue(setup.contains("\"translationConfig\":{\"targetLanguageCode\":\"en\",\"echoTargetLanguage\":true}"))
+        assertFalse("에이전트용 automaticActivityDetection 제거", setup.contains("automaticActivityDetection"))
+        assertFalse("realtimeInputConfig 제거", setup.contains("realtimeInputConfig"))
         val resume = LiveProtocol.buildResumeSetupMessage("en", "H-123", "ko")
         assertTrue(resume.contains("\"sessionResumption\":{\"handle\":\"H-123\"}"))
 

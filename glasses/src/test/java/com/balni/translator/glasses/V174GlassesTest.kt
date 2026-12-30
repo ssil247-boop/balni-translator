@@ -36,10 +36,10 @@ class V174GlassesTest {
         assertTrue(hs.contains("val appVersionLabel: String = \"\""))
         assertTrue(hs.contains("val subtitleShownAtElapsed: Long = 0L"))
         assertTrue(hs.contains("fun sessionActiveForHud(): Boolean = status?.sessionActive ?: true"))
-        val expected = SubtitleWaitingPolicy.versionLabel("1.8", 13)
-        assertEquals("v1.8 · b13", expected)
+        val expected = SubtitleWaitingPolicy.versionLabel("1.8.1", 14)
+        assertEquals("v1.8.1 · b14", expected)
 
-        val label = SubtitleWaitingPolicy.versionLabel("1.8", 13)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.1", 14)
         var state = HudState(
             status = StatusMessage(connected = true, batteryPercent = 72, turn = "other", sessionActive = true),
             btConnected = true,
@@ -63,7 +63,7 @@ class V174GlassesTest {
             countdownSec = state.countdownForHud(),
             versionLabel = state.appVersionLabel
         )
-        assertTrue("대기 화면 버전 표기", frame.texts.any { it.text == "v1.8 · b13" && it.sizePx == 13f })
+        assertTrue("대기 화면 버전 표기", frame.texts.any { it.text == "v1.8.1 · b14" && it.sizePx == 13f })
         assertTrue("겹침 0건: ${HudOverlapChecker.check(frame)}", HudOverlapChecker.check(frame).isEmpty())
         assertEquals("배경 0xFF000000", 0xFF000000.toInt(), frame.background)
         assertTrue("채움 박스 0", frame.boxes.none { it.filled })
@@ -77,7 +77,7 @@ class V174GlassesTest {
             nowElapsed = 5_000L
         )
         assertEquals("자막 받은 시각 기록", 5_000L, state.subtitleShownAtElapsed)
-        assertTrue("appVersionLabel 은 copy 에서도 유지", state.appVersionLabel == "v1.8 · b13")
+        assertTrue("appVersionLabel 은 copy 에서도 유지", state.appVersionLabel == "v1.8.1 · b14")
         val subFrame = HudLayoutEngine.build(
             subtitle = state.subtitle,
             status = state.effectiveStatus(),
@@ -87,7 +87,7 @@ class V174GlassesTest {
             stripText = state.stripForHud(),
             versionLabel = state.appVersionLabel
         )
-        assertTrue(subFrame.texts.none { it.text == "v1.8 · b13" })
+        assertTrue(subFrame.texts.none { it.text == "v1.8.1 · b14" })
         assertTrue("자막 프레임 겹침 0건: ${HudOverlapChecker.check(subFrame)}", HudOverlapChecker.check(subFrame).isEmpty())
         assertEquals(0xFF000000.toInt(), subFrame.background)
     }
@@ -118,7 +118,7 @@ class V174GlassesTest {
 
     @Test fun `v1_7_4 P0 HUD 순수 검정 렌더 - 프레임 배경 0xFF000000 · 대기·자막·긴급 조합 겹침 0건`() {
         val cases = listOf(
-            HudLayoutEngine.build(null, StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true, versionLabel = "v1.8 · b13"),
+            HudLayoutEngine.build(null, StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true, versionLabel = "v1.8.1 · b14"),
             HudLayoutEngine.build(
                 SubtitleMessage(mode = HudMode.OTHER_KO, main = "예약하셨나요? 창가 자리로 부탁드려요", badge = "[EN → KO] 상대 말", turn = "other"),
                 StatusMessage(connected = true, batteryPercent = 72, turn = "other"), connected = true
@@ -137,7 +137,7 @@ class V174GlassesTest {
             assertTrue("겹침 0건: ${HudOverlapChecker.check(f)}", HudOverlapChecker.check(f).isEmpty())
         }
         val waiting = cases[0]
-        assertNotNull(waiting.texts.firstOrNull { it.text == "v1.8 · b13" })
+        assertNotNull(waiting.texts.firstOrNull { it.text == "v1.8.1 · b14" })
         assertNull("자막 없음", waiting.texts.firstOrNull { it.text == "예약하셨나요? 창가 자리로 부탁드려요" })
         // 320×480 비례 화면에서도 겹침 0
         val scaled = HudLayoutEngine.scaleFrame(waiting, 320, 480)
@@ -146,10 +146,10 @@ class V174GlassesTest {
 
     @Test fun `v1_7_4 완결성 - 안경 versionCode 12 · versionName 1_7_4 · R8 축소 유지`() {
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 13"))
-        assertTrue(gradle.contains("versionName = \"1.8\""))
-        assertTrue(gradle.contains("isMinifyEnabled = true"))
-        assertTrue(gradle.contains("isShrinkResources = true"))
+        assertTrue(gradle.contains("versionCode = 14"))
+        assertTrue(gradle.contains("versionName = \"1.8.1\""))
+        assertTrue(gradle.contains("isMinifyEnabled = false"))
+        assertTrue(gradle.contains("isShrinkResources = false"))
         val rules = projectFile("glasses", "proguard-rules.pro").readText()
         assertTrue(rules.contains("-keep class com.balni.translator.glasses.HudActivity"))
         assertTrue(rules.contains("-keep class com.balni.translator.glasses.HudView"))

@@ -1,5 +1,13 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.1 (2026-12-30) — versionCode 14 · Gemini Live setup 수정 · 안경 내비 1:1 · 정지 TTS 즉시 폐기
+
+### 실기기 확정 버그 2건 + 안경 화면 제보 1건
+- **⚡ `v1.8.1-GEMINI-LIVE-SETUP-FIX-01` (P0)**: `gemini-4-live-translate` 공식 `setup` 스키마 — `inputAudioTranscription`/`outputAudioTranscription` 을 `setup` 최상위로 이동 · `generationConfig.translationConfig:{targetLanguageCode, echoTargetLanguage:true}` 추가(BCP-47 정규화) · 에이전트용 `realtimeInputConfig.automaticActivityDetection` 제거. 폴백 안내에 실패 코드 표시(`Live 400/401/403`, `종료 1008/1011`, `close:<코드>` 등), WebSocket CLOSE 코드 파싱, `x-goog-api-key` 헤더 유지.
+- **👓 `v1.8.1-GLASSES-SIGNAL-NOISE-PARITY-01` (P1)**: 내비와 남은 4가지 코드 차이 통일 — 기본 밝기는 시스템 기본 밝기 그대로(프리셋은 야외/절전/저전력일 때만 · eco 0.5 상한 제거) · `HudView.onDraw` `super.onDraw` 먼저 → `drawRect` · glasses·shared `minSdk 28` · 안경 release 비축소 빌드(R8 off, 같은 debug 서명 키 유지 · 안경 APK 6.46MB).
+- **🛑 `v1.8.1-STOP-FLUSH-TTS-QUEUE-01` (P1)**: `TranslatorService.ttsEpoch` 세대 가드 — 정지/비정상 종료/서비스 정리 시 `flushTtsQueue()` 로 `tts.stop()`·`pendingTts`·타임아웃 핸들러·`ttsPendingUtterances` 즉시 비움, 발화 ID `utt-<epoch>-<seq>` 로 늦은 `onDone` 무시. 대기 문장 **TTL 10초** 초과 폐기(`TtsSentenceQueue.drainAll(now)`·`doTts`). `LiveAudioPlayer` `released` 가드·`flush()` + `onAudio` `liveActive && sessionActive` 확인 — 정지·폴백 뒤 늦은 Live 오디오 재생 0건.
+- 검증: JVM **446건(debug)/446건(release)=892건 0 fail** — 신규 `V181SharedFeatureTest`(4)·`V181GlassesTest`(4)·`V181PhoneAuditTest`(5). HUD 겹침 0. 렌더 PNG 4장 배경 `#000000`·`v1.8.1 · b14`. 서명 `e1044484…7a8462` 유지(versionCode 14 / versionName 1.8.1). 실제 Live 키 연결·실기기 잔광·정지 음성 0건은 미확인(adb 0대).
+
 ## v1.8 (2026-12-30) — versionCode 13 · Wave 2 16건 + Gemini Live 동시통역
 
 ### ⚡ Gemini Live 실시간 동시통역 (`v1.8-GEMINI-LIVE-TRANSLATE-WS-01`, 기본 ON)

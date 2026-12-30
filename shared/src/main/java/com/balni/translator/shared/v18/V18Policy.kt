@@ -119,8 +119,12 @@ object TtsSentencePolicy {
     }
 }
 
-class TtsSentenceQueue(private val maxSentences: Int = 8) {
-    private val queue = ArrayDeque<String>()
+class TtsSentenceQueue(
+    private val maxSentences: Int = 8,
+    private val ttlMs: Long = com.balni.translator.shared.v181.TtsQueueTtlPolicy.TTL_MS
+) {
+    private data class Item(val text: String, val createdAtMs: Long)
+    private val queue = ArrayDeque<Item>()
     private var lastAdded: String = ""
     /** 큐가 비워지기 전까지 같은 문장을 다시 넣지 않는다(SSE 누적·재전송 중복 0건) */
     private val seen = HashSet<String>()
@@ -128,28 +132,54 @@ class TtsSentenceQueue(private val maxSentences: Int = 8) {
     val size: Int get() = queue.size
     val isEmpty: Boolean get() = queue.isEmpty()
 
-    /** 새 문장들을 큐에 넣는다 — 이미 큐에 들어가 있던 문장과 같으면(중복) 건너뛴다 */
-    fun addAll(sentences: List<String>) {
+    /**
+     * 새 문장들을 큐에 넣는다 — 이미 큐에 들어가 있던 문장과 같으면(중복) 건너뛴다.
+     * v1.8.1 `STOP-FLUSH-TTS-QUEUE-01`: `nowMs`(생성 시각)를 함께 보관해 오래 밀린 문장을 TTL 로 폐기한다.
+     */
+    fun addAll(sentences: List<String>, nowMs: Long = 0L) {
         for (raw in sentences) {
             val s = raw.trim()
             if (s.isEmpty()) continue
             if (s == lastAdded) continue
             if (!seen.add(s)) continue
-            queue.addLast(s)
+            queue.addLast(Item(s, nowMs))
             lastAdded = s
             while (queue.size > maxSentences.coerceAtLeast(1)) {
                 val removed = queue.removeFirst()
-                seen.remove(removed)
+                seen.remove(removed.text)
             }
         }
     }
 
-    fun drainAll(): List<String> {
-        val out = queue.toList()
-        queue.clear()
-        seen.clear()
-        lastAdded = ""
+    /**
+     * 지금 재생할 문장 목록. v1.8.1: `nowMs` 가 주어지면 생성 시각 기준 TTL 을 넘긴 문장은 버리고 돌려준다
+     * (뒤늦은 버스트 재생 방지). `nowMs = 0` 이면 TTL 검사 없이 전부 돌려준다(기존 호출 호환).
+     */
+    fun drainAll(nowMs: Long = 0L): List<String> {
+        val out = ArrayList<String>(queue.size)
+        for (item in queue) {
+            if (nowMs > 0L && item.createdAtMs > 0L && nowMs - item.createdAtMs > ttlMs) continue
+            out.add(item.text)
+        }
+        clear()
         return out
+    }
+
+    /** TTL 을 넘긴 문장만 지금 비운다 — 남은 개수를 돌려준다 */
+    fun discardStale(nowMs: Long): Int {
+        if (nowMs <= 0L) return 0
+        var dropped = 0
+        val it = queue.iterator()
+        while (it.hasNext()) {
+            val item = it.next()
+            if (item.createdAtMs > 0L && nowMs - item.createdAtMs > ttlMs) {
+                it.remove()
+                seen.remove(item.text)
+                dropped++
+            }
+        }
+        if (queue.isEmpty()) lastAdded = ""
+        return dropped
     }
 
     fun clear() {

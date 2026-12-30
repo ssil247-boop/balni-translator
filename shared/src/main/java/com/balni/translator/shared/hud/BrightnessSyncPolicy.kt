@@ -93,7 +93,13 @@ object BrightnessSyncPolicy {
         }
     }
 
-    /** 밝기 계산 한 번에 — 시스템 원값·폴백·프리셋 상태를 받아 최종 창 밝기(-1 = 변경 없음) */
+    /**
+     * 밝기 계산 한 번에 — 시스템 원값·폴백·프리셋 상태를 받아 최종 창 밝기(-1 = 변경 없음).
+     *
+     * v1.8.1 `GLASSES-SIGNAL-NOISE-PARITY-01`: 기본(야외·절전 옵션 OFF)에서는 `Balni 내비` 와 1:1 로
+     * **`resolve` 값(시스템 기본 밝기 그대로)을 덮어쓰지 않는다**. 프리셋(절전 0.02 · 저전력 0.2 · 야외 1.0)은
+     * 야외·절전(잠듦)·저전력일 때만 얹는다 — 배터리 절약 모드(eco)만 켜져 있고 깨어 있을 때는 0.5 상한을 걸지 않는다.
+     */
     fun target(
         systemRaw: Int,
         fallback: Float,
@@ -105,6 +111,10 @@ object BrightnessSyncPolicy {
     ): Float {
         val base = resolve(systemRaw, fallback, max)
         if (base < 0f) return -1f
-        return applyPresets(base, ecoOn, sleeping, lowBattery, outdoor)
+        if (!com.balni.translator.shared.v181.GlassesNaviParityPolicy.shouldApplyPresets(sleeping, lowBattery, outdoor)) {
+            return base
+        }
+        // 야외·절전·저전력일 때만 프리셋 — eco 0.5 상한은 쓰지 않는다(기본 밝기 유지)
+        return applyPresets(base, ecoOn = false, sleeping = sleeping, lowBattery = lowBattery, outdoor = outdoor)
     }
 }
