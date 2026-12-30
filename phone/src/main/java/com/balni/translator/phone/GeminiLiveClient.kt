@@ -14,6 +14,7 @@ import com.balni.translator.shared.v18.LiveSessionPolicy
 import com.balni.translator.shared.v18.WebSocketFrameCodec
 import com.balni.translator.shared.v182.LiveLowLatencyPolicy
 import com.balni.translator.shared.v183.LiveCloseReasonPolicy
+import com.balni.translator.shared.v184.LiveSetupOrderPolicy
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -55,9 +56,11 @@ class GeminiLiveClient(
     }
 
     @Volatile private var running = false
+    @Volatile private var setupSent = false
     private var socket: SSLSocket? = null
     @Volatile private var out: OutputStream? = null
     private val writeLock = Any()
+    private val stateLock = Any()
     private val framer = LiveAudioFramer()
     /**
      * v1.8.2 `LIVE-AUDIO-LOW-LATENCY-01`: 출력 버퍼가 ~83ms 로 작아지면 AudioTrack.write 가 자주 블록된다 —
@@ -77,6 +80,12 @@ class GeminiLiveClient(
             listener.onError(400, "허용되지 않은 Live 엔드포인트입니다")
             return
         }
+        // v1.8.4 `LIVE-SETUP-FIRST-GATE-01`: 새 연결은 항상 setup 이전 상태에서 시작한다
+        synchronized(stateLock) {
+            setupSent = false
+            setupComplete = false
+            framer.clear()
+        }
         running = true
         Thread({ runLoop(handle) }, "gemini-live-ws").apply { isDaemon = true }.start()
     }
@@ -84,6 +93,12 @@ class GeminiLiveClient(
     private fun runLoop(handle: String) {
         var reason = ""
         try {
+            // v1.8.4 `LIVE-SETUP-FIRST-GATE-01`: 실행 시작 시 setup 게이트를 반드시 닫아 둔다
+            synchronized(stateLock) {
+                setupSent = false
+                setupComplete = false
+                framer.clear()
+            }
             // v1.8.2 `GEMINI-LIVE-WSS-URL-FIX-01`: java.net.URL 은 `wss://` 프로토콜을 모른다(MalformedURLException: unknown protocol: wss).
             //  java.net.URI 기반 [LiveEndpointPolicy.parseEndpoint] 로 호스트·포트·경로를 나누어 읽는다.
             val endpoint = LiveEndpointPolicy.parseEndpoint()
@@ -109,7 +124,7 @@ class GeminiLiveClient(
                 o.write(request.toByteArray(Charsets.US_ASCII))
                 o.flush()
             }
-            out = o
+            // v1.8.4 `LIVE-SETUP-FIRST-GATE-01`: out 은 setup 을 실제로 쓴 뒤에만 연다 — 그 전에는 마이크 스레드가 아무것도 못 보낸다
             val input = BufferedInputStream(raw.inputStream, 32 * 1024)
             val headers = readHttpHeaders(input)
             val firstLine = headers.lineSequence().firstOrNull().orEmpty()
@@ -124,7 +139,23 @@ class GeminiLiveClient(
             Log.i(TAG, "Live 업그레이드 성공: HTTP $code · ${endpoint.host}:${endpoint.port}${endpoint.path.take(40)}")
             val setup = if (handle.isBlank()) LiveProtocol.buildSetupMessage(targetLang, sourceLang)
             else LiveProtocol.buildResumeSetupMessage(targetLang, handle, sourceLang)
-            sendTextFrame(setup)
+            // v1.8.4 `LIVE-SETUP-FIRST-GATE-01` (실기기 100% 확정 `1007: First message in the stream must be a setup message`):
+            //  · setup 프레임을 writeLock 안에서 소켓 o 에 **직접** 기록(FIN|OP_TEXT 0x81 · 마스킹)
+            //  · 다 쓴 뒤에야 setupSent 를 true 로, out 도 그때 연다 — 그 전에는 feedAudio 가 0건을 보낸다
+            //  · setupComplete 를 받은 뒤에야 오디오 전송을 연다(handleServerMessage)
+            val setupMask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+            val setupFrame = WebSocketFrameCodec.encodeClientFrame(
+                WebSocketFrameCodec.OP_TEXT, setup.toByteArray(Charsets.UTF_8), setupMask
+            )
+            synchronized(writeLock) {
+                o.write(setupFrame)
+                o.flush()
+                synchronized(stateLock) {
+                    setupSent = true
+                    out = o
+                }
+            }
+            Log.i(TAG, "Live setup 전송: ${setupFrame.size}B · setupComplete 대기")
             val assembler = WebSocketFrameCodec.MessageAssembler()
             while (running) {
                 val frame = WebSocketFrameCodec.readServerFrame(input) ?: break
@@ -162,6 +193,11 @@ class GeminiLiveClient(
             } catch (_: Exception) {}
         } finally {
             running = false
+            synchronized(stateLock) {
+                setupSent = false
+                setupComplete = false
+                framer.clear()
+            }
             out = null
             try { audioPlayback.shutdownNow() } catch (_: Exception) {}
             try { socket?.close() } catch (_: Exception) {}
@@ -198,7 +234,11 @@ class GeminiLiveClient(
     private fun handleServerMessage(json: String) {
         val ev: LiveServerEvent = LiveProtocol.parseServerMessage(json)
         if (ev.setupComplete) {
-            setupComplete = true
+            // v1.8.4 `LIVE-SETUP-FIRST-GATE-01`: setupComplete 직후 깨끗한 첫 100ms 오디오 프레임부터 연다
+            synchronized(stateLock) {
+                framer.clear()
+                setupComplete = true
+            }
             listener.onSetupComplete()
         }
         if (ev.isError) listener.onError(ev.errorCode, ev.errorMessage)
@@ -224,8 +264,12 @@ class GeminiLiveClient(
 
     /** 폰 마이크 PCM(16kHz)을 100ms(3,200바이트) 프레임으로 잘라 전송한다 */
     fun sendAudio(pcm: ByteArray, offset: Int = 0, length: Int = pcm.size - offset) {
-        if (!running || out == null) return
-        val frames = framer.push(pcm, offset, length)
+        // v1.8.4 `LIVE-SETUP-FIRST-GATE-01`: setup 을 쓰기 전(setupSent=false)·setupComplete 전에는 오디오 프레임을 0건 보낸다
+        val frames = synchronized(stateLock) {
+            if (out == null) return
+            if (!LiveSetupOrderPolicy.canSendAudio(running, setupSent, setupComplete)) return
+            framer.push(pcm, offset, length)
+        }
         for (f in frames) {
             sendTextFrame(LiveProtocol.buildAudioMessage(Base64.encodeToString(f, Base64.NO_WRAP)))
         }

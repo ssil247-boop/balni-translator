@@ -17,6 +17,7 @@ import com.balni.translator.shared.hud.HudAlign
 import com.balni.translator.shared.hud.HudFrame
 import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.hud.HudShade
+import com.balni.translator.shared.v184.HudPeriodicRedrawPolicy
 
 /**
  * 로키드 안경 HUD — **순수 검정(#000000) 바탕** 에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM) 글자·아이콘·테두리만.
@@ -47,6 +48,45 @@ class HudView @JvmOverloads constructor(
     // v1.7.2-STREAM-PARTIAL-THROTTLE-OPT-01: onDraw 프레임 캐시 — 상태·크기가 같으면 레이아웃을 다시 계산하지 않는다
     private var frameCache: HudFrame? = null
     private var frameCacheKey: Triple<Int, Int, HudState>? = null
+
+    /**
+     * v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 안경 배경 지글지글 잔상 대비 — Balni 내비와 남은 마지막 동작 차이인
+     * 주기적 화면 갱신. 화면에 붙어 있고(`attachedToWindow`) 잠들지 않았을 때(`periodicRedrawAllowed`)만
+     * [HudPeriodicRedrawPolicy.INTERVAL_MS](700ms) 마다 `postInvalidate()` 한다.
+     */
+    @Volatile var periodicRedrawAllowed: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) schedulePeriodicRedraw() else removeCallbacks(periodicRedraw)
+        }
+    @Volatile private var attachedToWindow = false
+    private val periodicRedraw = object : Runnable {
+        override fun run() {
+            if (!HudPeriodicRedrawPolicy.shouldRedraw(attachedToWindow, periodicRedrawAllowed)) return
+            postInvalidate()
+            postDelayed(this, HudPeriodicRedrawPolicy.nextDelayMs())
+        }
+    }
+
+    private fun schedulePeriodicRedraw() {
+        removeCallbacks(periodicRedraw)
+        if (HudPeriodicRedrawPolicy.shouldRedraw(attachedToWindow, periodicRedrawAllowed)) {
+            postDelayed(periodicRedraw, HudPeriodicRedrawPolicy.nextDelayMs())
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        attachedToWindow = true
+        schedulePeriodicRedraw()
+    }
+
+    override fun onDetachedFromWindow() {
+        attachedToWindow = false
+        removeCallbacks(periodicRedraw)
+        super.onDetachedFromWindow()
+    }
 
     /** v1.6: 1탭 — 좌표를 넘긴다(답장 스피커 버튼 히트 테스트용) */
     var onSingleTap: ((Float, Float) -> Unit)? = null

@@ -93,7 +93,7 @@ class V181SharedFeatureTest {
         // x-goog-api-key 업그레이드 인증 헤더 고정
         val headers = LiveEndpointPolicy.upgradeHeaders("secret-key")
         assertTrue(headers.any { it.first == "x-goog-api-key" && it.second == "secret-key" })
-        assertEquals("BalniTranslator/1.8.3", headers.first { it.first == "User-Agent" }.second)
+        assertEquals("BalniTranslator/1.8.4", headers.first { it.first == "User-Agent" }.second)
         val req = LiveEndpointPolicy.buildUpgradeRequest("secret-key", "dGhlIHNhbXBsZSBub25jZQ==")
         assertTrue(req.contains("x-goog-api-key: secret-key\r\n"))
         assertFalse("URL 에 키 없음", req.lineSequence().first().contains("secret-key"))

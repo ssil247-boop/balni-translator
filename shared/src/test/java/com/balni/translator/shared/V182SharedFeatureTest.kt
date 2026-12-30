@@ -63,7 +63,7 @@ class V182SharedFeatureTest {
         assertTrue(req.contains("Sec-WebSocket-Version: 13\r\n"))
         assertTrue(req.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"))
         assertTrue(req.contains("x-goog-api-key: secret-key\r\n"))
-        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.3\r\n"))
+        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.4\r\n"))
         assertFalse("Origin 헤더는 필요 없다", req.contains("Origin:"))
         // 키가 든 헤더는 정확히 한 줄뿐
         assertEquals(1, req.split("\r\n").count { it.startsWith("x-goog-api-key:") })

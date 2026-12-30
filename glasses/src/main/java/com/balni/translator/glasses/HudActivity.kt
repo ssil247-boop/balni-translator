@@ -90,6 +90,8 @@ class HudActivity : AppCompatActivity() {
         )
         if (can && !sleeping) {
             sleeping = true
+            // v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 잠들면 주기 갱신을 멈춘다
+            hudView.periodicRedrawAllowed = false
             applyBrightness()
         }
     }
@@ -199,6 +201,8 @@ class HudActivity : AppCompatActivity() {
         lastHudActivityAt = SystemClock.elapsedRealtime()
         if (sleeping) {
             sleeping = false
+            // v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 깨면 주기 갱신 재개
+            hudView.periodicRedrawAllowed = true
             applyBrightness()
         }
         scheduleSleep()
@@ -548,6 +552,8 @@ class HudActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 화면이 보일 때만 주기 갱신(잠들었으면 쉼)
+        hudView.periodicRedrawAllowed = !sleeping
         exitRunnable?.let { handler.removeCallbacks(it) }
         exitRunnable = null
         launchingExternal = false
@@ -555,6 +561,8 @@ class HudActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 화면이 가려지면 주기 갱신 중지
+        hudView.periodicRedrawAllowed = false
         if (launchingExternal || isFinishing) return
         val runnable = Runnable { shutdown(showMessage = false) }
         exitRunnable = runnable
@@ -581,6 +589,8 @@ class HudActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // v1.8.4 `GLASSES-PERIODIC-REDRAW-01`: 주기 갱신 콜백을 깔끔하게 제거
+        try { hudView.periodicRedrawAllowed = false } catch (_: Exception) {}
         try { stopBaseBrightnessSync() } catch (_: Exception) {}
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}

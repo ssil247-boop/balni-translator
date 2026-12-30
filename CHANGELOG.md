@@ -1,5 +1,12 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.4 (2026-12-30) — versionCode 17 · Live setup 첫 프레임 보장(setup 1번) · 안경 주기 화면 갱신
+
+### 실기기 100% 확정 1007 레이스 1건(P0) + 안경 배경 잔상 남은 실험 1건(P1)
+- **⚡ `v1.8.4-LIVE-SETUP-FIRST-GATE-01` (P0)**: 실기기 v1.8.3 스크린샷 `실시간(Live) 연결이 안 되어 기존 번역 방식으로 자동 전환했어요 (종료 1007: First message in the stream must be a setup message)` — `out = o` 가 `sendTextFrame(setup)` 보다 먼저 대입돼, 돌고 있던 마이크 스레드가 setup 보다 먼저 realtimeInput.audio 를 보내 Google 이 즉시 1007 로 종료했다. → `GeminiLiveClient`: `@Volatile setupSent`·`setupComplete` 를 `connect()`/`runLoop()` 시작·`finally` 에서 false 초기화 + `framer.clear()`, 업그레이드 뒤 setup 프레임(FIN|OP_TEXT `0x81`·마스킹)을 `writeLock` 안에서 소켓 `o` 에 직접 기록·flush 한 뒤에야 `setupSent = true` → `out = o`, `sendAudio` 는 `LiveSetupOrderPolicy.canSendAudio(running, setupSent, setupComplete)` 엄격 가드(아니면 오디오 0건·framer.push 도 안 함), `setupComplete` 수신 시 `framer.clear()` 후 `setupComplete = true` 로 깨끗한 첫 100ms 프레임부터 전송. `LiveSetupOrderPolicy`(v184): `canSendAudio` · `inspectClientFrame`(첫 바이트 `0x81`·마스킹 비트 `0x80`·언마스크 JSON 최상위 키가 정확히 `setup`) · `isValidSetupFirstFrame`.
+- **👓 `v1.8.4-GLASSES-PERIODIC-REDRAW-01` (P1)**: 내비와 남은 마지막 동작 차이 — `HudView` 가 `onAttachedToWindow`~`onDetachedFromWindow` 동안 `HudPeriodicRedrawPolicy.INTERVAL_MS`(700ms · 500~1000ms 범위) 마다 `postInvalidate()`(`attachedToWindow && periodicRedrawAllowed` 일 때만), `HudActivity` 가 슬립 시 false·깨면 true·`onStart` 는 `!sleeping`·`onStop`/`onDestroy` 는 false, `onDetachedFromWindow` 에서 `removeCallbacks(periodicRedraw)`.
+- 검증: JVM **483건(debug)/483건(release)=966건 0 fail** — 신규 `V184SharedFeatureTest`(6)·`V184GlassesTest`(3)·`V184PhoneAuditTest`(4). `HudOverlapChecker` 겹침 0 · `HudView.onDraw` 렌더 PNG 4장 `/workspace/downloads/balni_translator_v1_8_4/`(대기 순검정 97.67% · alpha<255 0 · `v1.8.4 · b17`). 서명 `e1044484…7a8462` 유지(versionCode 17 / versionName 1.8.4). 실제 Google Live setupComplete·⚡ 연결과 안경 실기기 잔상 소멸은 미확인(adb 0대).
+
 ## v1.8.3 (2026-12-30) — versionCode 16 · Live 1007 종료 사유 표시 · 100ms 청크 · Live 텍스트 입력 가드
 
 ### 실기기 `종료 1007` 사유 표시 1건(P0) + 공식 100ms 청크(P1) + 오디오 전용 가드(P2)

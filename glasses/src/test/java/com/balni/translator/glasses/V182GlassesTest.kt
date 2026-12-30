@@ -61,8 +61,8 @@ class V182GlassesTest {
     }
 
     @Test fun `v1_8_2 ② 픽셀 계약 - 바탕 0xFF000000 · 반투명_채움 박스 0건 · 모든 색 alpha 255 · v1_8_2 b15`() {
-        val label = SubtitleWaitingPolicy.versionLabel("1.8.3", 16)
-        assertEquals("v1.8.3 · b16", label)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.4", 17)
+        assertEquals("v1.8.4 · b17", label)
 
         val waiting = HudLayoutEngine.build(
             null,
@@ -71,7 +71,7 @@ class V182GlassesTest {
             versionLabel = label
         )
         assertEquals(0xFF000000.toInt(), waiting.background)
-        assertNotNull("대기 화면 버전 표기 v1.8.3 · b16", waiting.texts.firstOrNull { it.text == "v1.8.3 · b16" })
+        assertNotNull("대기 화면 버전 표기 v1.8.3 · b16", waiting.texts.firstOrNull { it.text == "v1.8.4 · b17" })
         assertTrue("대기 화면 글자 모두 불투명", waiting.texts.all { (it.shade.argb ushr 24) == 0xFF })
         assertTrue("채움 박스 0건", waiting.boxes.none { it.filled })
         assertTrue("박스·선·말풍선 모두 불투명", (waiting.boxes.map { it.shade } + waiting.rules.map { it.shade } + waiting.bubbles.map { it.shade }).all { (it.argb ushr 24) == 0xFF })

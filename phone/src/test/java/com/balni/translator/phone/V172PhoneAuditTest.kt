@@ -24,10 +24,10 @@ class V172PhoneAuditTest {
     @Test fun `v1_7_2 완결성 - 버전 1_7_2 code 10 · 폰·안경 동일 · R8 축소 · 같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 16"))
-        assertTrue(p.contains("versionName = \"1.8.3\""))
-        assertTrue(g.contains("versionCode = 16"))
-        assertTrue(g.contains("versionName = \"1.8.3\""))
+        assertTrue(p.contains("versionCode = 17"))
+        assertTrue(p.contains("versionName = \"1.8.4\""))
+        assertTrue(g.contains("versionCode = 17"))
+        assertTrue(g.contains("versionName = \"1.8.4\""))
         // v1.7.2-RELEASE-R8-SHRINK-OPT-01
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
