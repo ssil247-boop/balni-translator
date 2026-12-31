@@ -68,7 +68,7 @@ VERSION_NAME=1.8.7
   - `hud_v1_8_7_mine_ja_3line.png` — 일본어(한자 원문) 3줄, 발음 줄 한자·가나·라틴 **0자**.
 - **APK**: 폰 19,939,199B `2c5c4194…f3c2a926` (R8 축소) · 안경 6,861,072B `f97c7540…0211b00` (비축소) — `aapt2 badging` 둘 다 `versionCode 20` / `versionName 1.8.7`(안경 minSdk 28, 폰 29), apksigner 인증서 SHA-256 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462` 동일 · Verify OK(v2) · dex 에 `LiveAutoLangV187`·`PronHangulV187`·`HudDiagV187`·`LiveInterpreterToneV187`·`LiveOutputBufferV187`·`LiveSubtitleThrottleV187`·`BalniTranslator/1.8.7` 포함(1.8.6 문자열 0).
 - **원격**: GitHub Release `v1.8.7`(Latest) + `apk-latest` 자산 교체 — 4직링크(`v1.8.7`·`apk-latest` × 폰·안경) HTTP 200 · SHA-256 · `cmp` 4/4 일치.
-- **동료 검토 이슈**: https://github.com/ssil247-boop/balni-translator/issues/1 (v1.8.7 체크리스트 댓글)
+- **동료 검토 이슈**: https://github.com/ssil247-boop/balni-translator/issues/1#issuecomment-8240477126 (v1.8.7 체크리스트)
 
 ## 실기기 미확인 (adb 연결 0대 · 이 환경에 Live API 키 없음)
 - 자동인식 모드에서 실제 독일어·스페인어 발화 → `de/es` 감지 → `me` 턴에서 해당 언어로 번역되는지(실제 `inputTranscription` 형태·타이밍 포함).
