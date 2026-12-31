@@ -53,7 +53,7 @@ VERSION_NAME=1.8.8
 - **HUD 겹침**: `HudOverlapChecker` 겹침 **0건** · 실제 `HudView.onDraw` 렌더 PNG `/workspace/downloads/balni_translator_v1_8_8/hud_v1_8_8_waiting_version.png` — 대기 순검정 300,006/307,200(97.66%) · `v1.8.8 · b21` 표기 · alpha<255 0 · 콘텐츠 바깥 비검정 0 · `badBackgroundPixels=0`.
 - **APK**: 폰 19,955,583B `2f664683…36b25c63` (R8 축소) · 안경 6,864,200B `d3c6bbcf…56f08a10` (비축소) — `aapt2 badging` 둘 다 `versionCode 21` / `versionName 1.8.8`(안경 minSdk 28, 폰 29), apksigner 인증서 SHA-256 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462` 동일 · Verify OK(v2) · dex 에 `AutoDetectRestartV188`·`LiveAutoRefineV188`·`SpeechRateHintV188`·`BalniTranslator/1.8.8` 포함(1.8.7 문자열 0).
 - **원격**: GitHub Release `v1.8.8`(Latest) + `apk-latest` 자산 교체 — 4직링크(`v1.8.8`·`apk-latest` × 폰·안경) HTTP 200 · SHA-256 · `cmp` 4/4 일치.
-- **동료 검토 이슈**: https://github.com/ssil247-boop/balni-translator/issues/1 (v1.8.8 체크리스트 코멘트)
+- **동료 검토 이슈**: https://github.com/ssil247-boop/balni-translator/issues/1#issuecomment-8241324367 (v1.8.8 체크리스트)
 
 ## 실기기 미확인 (adb 연결 0대 · 이 환경에 Live API 키 없음)
 - 스페인어 등 상대 언어 감지 → 통역 정지 → 재시작 → 내 말(`me`) 턴에서 감지 언어(`es`) 그대로 유지되는지.
