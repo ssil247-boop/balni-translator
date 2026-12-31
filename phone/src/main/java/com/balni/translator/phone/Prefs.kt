@@ -363,9 +363,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("live_low_backlog_on", true)
         set(value) { sp.edit().putBoolean("live_low_backlog_on", value).apply() }
 
-    /** v1.8.6 ③: 50ms 초저지연 오디오 청크 실험 토글(기본 OFF — 공식 100ms 유지) */
+    /** v1.8.6 ③ + v1.8.7: 50ms 초저지연 오디오 청크 — v1.8.7 부터 기본 ON(끄면 공식 100ms 로 복귀) */
     var liveFastChunk50On: Boolean
-        get() = sp.getBoolean("live_fast_chunk_50_on", false)
+        get() = sp.getBoolean("live_fast_chunk_50_on", com.balni.translator.shared.v187.LiveFastChunkV187.DEFAULT_ON)
         set(value) { sp.edit().putBoolean("live_fast_chunk_50_on", value).apply() }
 
     /** v1.8.6 ⑤: 번역 음성 배속 — 1.0 / 1.15(기본 권장) / 1.25 / 1.35× */
@@ -377,6 +377,11 @@ class Prefs(context: Context) {
     var mineTurnAudioMode: String
         get() = com.balni.translator.shared.v186.MineTurnAudioPolicy.normalize(sp.getString("mine_turn_audio_mode", com.balni.translator.shared.v186.MineTurnAudioPolicy.DEFAULT_MODE))
         set(value) { sp.edit().putString("mine_turn_audio_mode", com.balni.translator.shared.v186.MineTurnAudioPolicy.normalize(value)).apply() }
+
+    /** v1.8.7 ④: 안경 녹색 사각형 원인 비교용 진단 모드 — off(기본) / info / bitmap / dense */
+    var hudDiagMode: String
+        get() = com.balni.translator.shared.v187.HudDiagV187.normalize(sp.getString("hud_diag_mode", com.balni.translator.shared.v187.HudDiagV187.DEFAULT_MODE))
+        set(value) { sp.edit().putString("hud_diag_mode", com.balni.translator.shared.v187.HudDiagV187.normalize(value)).apply() }
 
     /** v1.8.6 ⑦: 재기동 시 직전 크래시 기록 안내를 이미 보여 준 건수 */
     var lastCrashNoticeCount: Int

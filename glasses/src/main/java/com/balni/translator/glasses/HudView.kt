@@ -1,6 +1,7 @@
 package com.balni.translator.glasses
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -16,6 +17,7 @@ import com.balni.translator.shared.hud.HudFrame
 import com.balni.translator.shared.hud.HudLayoutEngine
 import com.balni.translator.shared.hud.HudShade
 import com.balni.translator.shared.v184.HudPeriodicRedrawPolicy
+import com.balni.translator.shared.v187.HudDiagV187
 
 /**
  * 로키드 안경 HUD — **순수 검정(#000000) 바탕** 에 **#00FF66 단색 녹색** 계열 3단계(BRIGHT/NORMAL/DIM) 글자·아이콘·테두리만.
@@ -108,6 +110,10 @@ class HudView @JvmOverloads constructor(
         color = Color.BLACK
         style = Paint.Style.FILL
     }
+    /** v1.8.7 ④: 안경 진단 모드 — 진단 줄 텍스트(HudActivity 가 실제 창·뷰 런타임 값으로 채운다) */
+    @Volatile var diagLine: String = ""
+    private var blackBitmap: Bitmap? = null
+    private val diagDst = RectF()
     private val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
@@ -209,6 +215,10 @@ class HudView @JvmOverloads constructor(
         //  `super.onDraw(canvas)` 먼저 → FILL #000000 bgPaint 로 화면 전체 drawRect.
         super.onDraw(canvas)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        // v1.8.7 ④ GLASSES-GREEN-RECT-DEEP-DIFF-01: 원인 비교용 진단 모드(기본 off — 평소 동작 0 변경)
+        val diag = HudDiagV187.normalize(state.diagModeForHud())
+        if (HudDiagV187.useBlackBitmap(diag)) drawBlackBitmapOverlay(canvas)
+        if (HudDiagV187.useDensePattern(diag)) drawDensePatternOverlay(canvas)
         val frame = buildFrame(width, height)
         val sx = if (frame.width > 0) width.toFloat() / frame.width else 1f
         val sy = if (frame.height > 0) height.toFloat() / frame.height else 1f
@@ -284,7 +294,44 @@ class HudView @JvmOverloads constructor(
             avatarRect.set(cx + btn.w * 0.20f, cy - btn.h * 0.30f, cx + btn.w * 0.62f, cy + btn.h * 0.30f)
             canvas.drawArc(avatarRect, -55f, 110f, false, bubblePaint)
         }
+        // v1.8.7 ④: 진단 줄 — 실제 창 밝기·flags·layerType·format·HW 값을 화면 위에 작게
+        if (HudDiagV187.showInfo(diag) && diagLine.isNotBlank()) {
+            val dp = paintFor(HudShade.DIM, false)
+            dp.textSize = 11f
+            dp.textAlign = Paint.Align.LEFT
+            canvas.drawText(fitDiagLine(diagLine), 6f, 12f, dp)
+        }
         canvas.restore()
+    }
+
+    /** v1.8.7 ④ D14 A/B: Balni 내비의 타일 drawBitmap 경로처럼 검정 1×1 비트맵을 화면 전체에 먼저 그린다 */
+    private fun drawBlackBitmapOverlay(canvas: Canvas) {
+        try {
+            val bmp = blackBitmap ?: Bitmap.createBitmap(intArrayOf(Color.BLACK), 1, 1, Bitmap.Config.ARGB_8888)
+                .also { blackBitmap = it }
+            diagDst.set(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.drawBitmap(bmp, null, diagDst, null)
+        } catch (_: Throwable) {}
+    }
+
+    /** v1.8.7 ④ D16 A/B: 화면 45% 를 밝은 녹색 바로 채우는 콘텐츠 밀도 패턴 */
+    private fun drawDensePatternOverlay(canvas: Canvas) {
+        try {
+            boxFillPaint.color = HudShade.NORMAL.argb
+            val w = width.toFloat()
+            val h = height.toFloat()
+            var y = h * 0.50f
+            var i = 0
+            while (y + 28f <= h - 12f && i < 12) {
+                canvas.drawRect(14f, y, w - 14f, y + 28f, boxFillPaint)
+                y += 36f; i++
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun fitDiagLine(text: String): String {
+        if (text.length <= 58) return text
+        return text.substring(0, 57) + "…"
     }
 
     init {

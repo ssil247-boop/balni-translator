@@ -25,10 +25,10 @@ class V182PhoneAuditTest {
     @Test fun `v1_8_2 완결성 - 버전 1_8_2 code 15 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 19"))
-        assertTrue(p.contains("versionName = \"1.8.6\""))
-        assertTrue(g.contains("versionCode = 19"))
-        assertTrue(g.contains("versionName = \"1.8.6\""))
+        assertTrue(p.contains("versionCode = 20"))
+        assertTrue(p.contains("versionName = \"1.8.7\""))
+        assertTrue(g.contains("versionCode = 20"))
+        assertTrue(g.contains("versionName = \"1.8.7\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
@@ -72,7 +72,7 @@ class V182PhoneAuditTest {
     @Test fun `v1_8_2 ② 저지연 - 버퍼 축소 · 오디오 전용 스레드 · v1_8_1 폐기 가드 유지`() {
         val client = phoneSrc("GeminiLiveClient.kt")
         assertFalse("옛 400ms 버퍼 공식 제거", client.contains("rate * 2 / 5"))
-        assertTrue("버퍼 정책 사용", client.contains(".setBufferSizeInBytes(LiveLowLatencyPolicy.outputBufferBytes(rate, minBuf))"))
+        assertTrue("버퍼 정책 사용", client.contains(".setBufferSizeInBytes(LiveOutputBufferV187.outputBufferBytes(rate, minBuf))"))
         assertTrue("저지연 성능 모드", client.contains(".setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)"))
         assertTrue("오디오 전용 단일 스레드", client.contains("Executors.newSingleThreadExecutor"))
         assertTrue("수신 스레드에서 오디오 재생 분리", client.contains("audioPlayback.execute {"))
@@ -93,7 +93,7 @@ class V182PhoneAuditTest {
     @Test fun `v1_8_2 ② TranslatorRuntime - 스로틀 80ms · 폰은 도착 즉시 · 마지막 조각 flush · 전송 예외 이유 표시`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertFalse("200ms 스로틀 제거", rt.contains("HudSendThrottle(200L)"))
-        assertTrue("v1.8.6 35ms 스로틀 사용(80ms → 35ms)", rt.contains("LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS"))
+        assertTrue("v1.8.7 16ms 스로틀 사용(35ms → 16ms)", rt.contains("LiveSubtitleThrottleV187.SUBTITLE_THROTTLE_MS"))
 
         // Live 자막: 폰 화면은 스로틀 검사보다 먼저 갱신, 걸린 조각은 창 끝에 보낸다
         val livePartial = rt.substringAfter("private fun showLivePartial(text: String)").substringBefore("private fun broadcastLivePartial")

@@ -1075,7 +1075,8 @@ class TranslatorService : Service() {
             mainHandler.postDelayed(timeout, TtsTimeoutPolicy.timeoutMs(say.length, rate))
         }
         try {
-            engine.setSpeechRate(rate.coerceIn(0.5f, 1.5f))
+            // v1.8.7: 배속 1.65× 까지 TTS 에 전달(0.5~2.0 클램프)
+            engine.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
             engine.setPitch(pitch.coerceIn(0.5f, 1.6f))
             engine.speak(say, if (append) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id)
         } catch (_: Exception) {

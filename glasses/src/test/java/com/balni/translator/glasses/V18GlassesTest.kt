@@ -92,8 +92,8 @@ class V18GlassesTest {
         assertTrue(HudOverlapChecker.check(sub).isEmpty())
 
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 19"))
-        assertTrue(gradle.contains("versionName = \"1.8.6\""))
+        assertTrue(gradle.contains("versionCode = 20"))
+        assertTrue(gradle.contains("versionName = \"1.8.7\""))
         assertTrue(gradle.contains("isMinifyEnabled = false"))
         assertTrue(gradle.contains("isShrinkResources = false"))
     }

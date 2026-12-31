@@ -4,10 +4,11 @@
 
 폰(안드로이드)과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 영어/일본어/중국어(간체·번체)/태국어/베트남어 등 18개 언어(+지역 변이 3종) 양방향 통역**을 하고, 안경 480×640 화면에 **#00FF66 단색 녹색 HUD** 로 결과를 띄우는 **2-APK 앱**입니다.
 
-- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 19 / versionName 1.8.6)
-- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 19 / versionName 1.8.6)
+- 폰 앱: **Balni 양방향 통역** (`com.balni.translator.phone`, versionCode 20 / versionName 1.8.7)
+- 안경 앱: **Balni 통역 HUD** (`com.balni.translator.glasses`, versionCode 20 / versionName 1.8.7)
 - 릴리스: GitHub `apk-latest` 태그 (폰·안경 APK · `sha256.txt` · `release-notes.md`)
 - 빌드: `targetSdk 36` · `minSdk 29`(안경·shared 28) · Kotlin · Android Gradle Plugin 8.7.3 · Gradle 8.11.1
+- **v1.8.7 (versionCode 20)**: **자동인식 언어 고정(ja) 수정**(`LiveAutoLangV187`: Live inputTranscription·확정 원문에서 스크립트+라틴 철자/어휘+경량 보강으로 `de/es/en/it/fr/pt/vi/id/nl/ms/ja/zh/ru/ar/th/hi` 즉시 판별 · ko 오갱신 차단 · `me` 턴 전환 시 해당 언어로 재연결) · **전 언어 순수 한글 발음 3줄**(`PronHangulV187`: 한자·가나·라틴 0자 필터 + 전 언어 경량 보강 프롬프트 · 짧은 문장 1줄 자동 축소(하한 20px) / 긴 문장 어절 기준 균형 2줄) · **배속 1.0~1.65×(기본 1.35×)** · **50ms 청크 기본 ON** · **자막 16ms** · **재생 시작 버퍼 ~42ms** · 즉각 동시통역 지시문 · **안경 녹색 사각형 심층 대조 + 진단 모드**(진단 줄/검정 비트맵/밝은 패턴 — 설정, 기본 끄기). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.6 (versionCode 19)**: **턴 전환 프리웜**(이중 Live 세션 옵션 · 기본 OFF · 동시 세션 거부 시 단일 세션 폴백) · **부분 자막 35ms** · **오디오 백로그 300ms(토글) + 50ms 청크 실험 토글** · **지연 계측**(첫 글자·첫 음성·백로그 ms) · **번역 음성 배속 1.0/1.15(기본)/1.25/1.35× + TTS 연동 + 간결 구어체 지시문** · **다운(턴 전환) 수정**(송신 스레드 인터럽트 크래시 · AudioTrack 락 · 재기동 크래시 안내) · **내 말 턴 안경 스피커 차단(3택)** · **내 말 한글 발음 3줄**(가나→한글 즉시 변환 + 한자 독음 경량 보강) · **안경 녹색 사각형 3개 A/B**(debug APK · 첫 프레임 뒤 지연 초기화 · 밝기 폴백 내비 곡선 1.0/0.40). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.5 (versionCode 18)**: **Live 번역 대상 언어를 턴에 맞게**(`LiveTurnPolicy` — 상대 차례는 `ko`, 내 차례는 `activeTargetLang()` · `echoTargetLanguage` 기본 `false` · setup 지시문 방향 명시 · `liveGeneration` 세대 가드 · 턴 전환 즉시 새 setup 재연결 · HUD 모드/배지 `liveSetupTarget` 분기 — 실기기 v1.8.4 "일본어를 일본어로 번역" 수정) · **안경 밝기 0.02 제거**(H1: 수면(절전)이 창 밝기를 더 낮추지 않음 · `bgPaint` 원복 · `setFormat(OPAQUE)` 제거 · 700ms 주기 갱신 기본 꺼짐) · **외국어 실시간 번역 음성+한국어 자막**(`interrupted` flush · 오디오 백로그 600ms 상한 · 마이크 스레드 비블로킹 유한 송신 큐 · `inputTranscription` 원문 보존). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
 - **v1.8.4 (versionCode 17)**: **Live `setup` 첫 프레임 보장**(`setupSent`/`setupComplete` 초기화 · `setup` 프레임을 writeLock 안에서 소켓에 직접 쓴 뒤에야 `setupSent=true`·`out=o` · `sendAudio`는 `running && setupSent && setupComplete` 엄격 가드 · `setupComplete` 수신 시 `framer.clear()` 후 개방 — 실기기 100% 확정 `1007: First message in the stream must be a setup message` 레이스 수정) · **안경 주기 화면 갱신**(attach~detach 동안 700ms `postInvalidate()`, 잠듦·onStop·onDestroy 시 중지 — `Balni 내비` 와 남은 마지막 차이). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md).
@@ -51,10 +52,9 @@
 
 | 파일 | 설명 |
 |---|---|
-| `BalniTranslator-Phone-v1.8.6.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 19 · versionName 1.8.6 |
-| `BalniTranslator-Glasses-v1.8.6.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 19 · versionName 1.8.6 |
-| `BalniTranslator-Glasses-v1.8.6-debug.apk` | 안경 A/B 전용 debug 변형(같은 서명 · `application-debuggable`) |
-| `sha256.txt` | 세 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
+| `BalniTranslator-Phone-v1.8.7.apk` | 폰 앱 — `com.balni.translator.phone` · versionCode 20 · versionName 1.8.7 |
+| `BalniTranslator-Glasses-v1.8.7.apk` | 로키드 안경 앱 — `com.balni.translator.glasses` · versionCode 20 · versionName 1.8.7 |
+| `sha256.txt` | 두 APK 의 SHA-256 (앱은 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 | `release-notes.md` | 릴리스 노트 |
 
 릴리스 페이지: `https://github.com/ssil247-boop/balni-translator/releases/tag/apk-latest`
@@ -131,7 +131,7 @@ balni-translator/
 │               TranslatorService(FGS microphone), GlassesLink/GlassesLinkService, GeminiClient,
 │               MlKitTranslator, OfflineSpeechRecognizer, SecureKeyStore, Prefs, UpdateManager …
 ├── glasses/    Balni 통역 HUD — HudActivity, HudView, BluetoothClient, GlassesMicRecorder, HudState
-├── docs/       architecture.md, release-notes-v1.0.md, release-body-apk-latest.md, github-workflow-build.yml
+├── docs/       architecture.md, release-notes-v1.0.md, translator-v1-8-7-green-rect-diff.md, release-body-apk-latest.md, github-workflow-build.yml
 ├── tools/      build.sh, render_preview.py
 └── downloads preview (저장소 밖: downloads/balni_translator_v1_0/)
 ```

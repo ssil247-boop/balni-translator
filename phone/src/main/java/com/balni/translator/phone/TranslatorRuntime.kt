@@ -102,6 +102,9 @@ import com.balni.translator.shared.v186.LiveLatencyTracker
 import com.balni.translator.shared.v186.LiveSpeechRatePolicy
 import com.balni.translator.shared.v186.LiveSubtitleThrottleV186
 import com.balni.translator.shared.v186.MineTurnAudioPolicy
+import com.balni.translator.shared.v187.LiveAutoLangV187
+import com.balni.translator.shared.v187.LiveSubtitleThrottleV187
+import com.balni.translator.shared.v187.PronHangulV187
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -276,6 +279,8 @@ object TranslatorRuntime {
     private val liveLatency = LiveLatencyTracker()
     /** v1.8.6 ⑨: 한자 독음 경량 보강 세대 — 늦은 응답이 새 자막을 덮지 않게 */
     private var liveReadingSeq: Int = 0
+    /** v1.8.7 ①: Live 자동 언어 감지 경량 보강 세대 — 늦은 판별 결과가 새 발화를 덮지 않게 */
+    private var liveLangRefineSeq: Int = 0
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -287,8 +292,9 @@ object TranslatorRuntime {
         private set
     /** v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 스트리밍 부분 자막 최소 간격 200ms → 80ms(SPP 폭주 방지 최소 상한) */
     /** v1.8.6 ② `LIVE-SUBTITLE-THROTTLE-30MS-01`: 80ms → 35ms (최신값 병합·세대 가드 유지) */
+    /** v1.8.7 `LIVE-FASTEST-SPEECH-AND-TEXT-01`: 35ms(LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS) → 16ms */
     private val streamingThrottle = com.balni.translator.shared.turn.HudSendThrottle(
-        LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS
+        LiveSubtitleThrottleV187.SUBTITLE_THROTTLE_MS
     )
     /** v1.8.2: 스로틀에 걸려 못 보낸 마지막 부분 자막을 창 끝에 보내기 위한 예약 */
     private var livePartialFlush: Runnable? = null
@@ -3353,7 +3359,9 @@ object TranslatorRuntime {
             bubble = true,
             quiet = prefs.quietMode,
             // v1.7.4-GLASSES-SUBTITLE-WAIT-FIX-01: 안경이 세션 중 조기 clear 레이스를 판단할 수 있게 세션 상태를 알린다
-            sessionActive = sessionActive
+            sessionActive = sessionActive,
+            // v1.8.7 ④: 안경 녹색 사각형 원인 비교용 진단 모드(끄기/진단 줄/검정 비트맵/밝은 패턴)
+            diagMode = prefs.hudDiagMode
         )
     }
 
@@ -3849,7 +3857,64 @@ object TranslatorRuntime {
         if (!sessionActive || !liveActive || pendingRequest) return
         liveLastActivityAtMs = System.currentTimeMillis()
         val acc = liveInputAcc ?: StringBuilder().also { liveInputAcc = it }
-        if (text.isNotBlank()) acc.append(text)
+        if (text.isNotBlank()) {
+            acc.append(text)
+            // v1.8.7 ① `LIVE-AUTO-DETECT-STUCK-JA-01`: 상대 발화 원문에서 실제 언어를 즉시 판별해 autoDetectedLang 갱신
+            maybeAutoDetectLiveLang(acc.toString(), final = false)
+        }
+    }
+
+    /**
+     * v1.8.7 ① `v1.8.7-LIVE-AUTO-DETECT-STUCK-JA-01`: Live 입력 원문/확정 원문에서 상대 언어를 판별해
+     * `autoDetectedLang` 을 즉시 갱신한다. `prefs.autoLangMode` 일 때만 · 상대(`ko`) 세션의 입력 원문만 본다.
+     * 한국어가 섞이면 [LiveAutoLangV187.detect] 가 `ko` 를 돌려주므로 절대 외국어로 덮지 않는다.
+     */
+    private fun maybeAutoDetectLiveLang(text: String, final: Boolean) {
+        if (!prefs.autoLangMode) return
+        if (liveSetupTarget != LiveTurnPolicy.KO) return
+        val clean = text.trim()
+        if (clean.length < 2) return
+        val det = LiveAutoLangV187.detect(clean)
+        if (det.applicable) {
+            liveLangRefineSeq++
+            if (autoDetectedLang != det.code) {
+                autoDetectedLang = det.code
+                notice = "상대 언어 자동 감지: ${LiveAutoLangV187.displayName(det.code)}"
+                sendStatus()
+                notifyListeners()
+            }
+            return
+        }
+        if (det.needsRefine && final) requestLiveLangRefine(clean)
+    }
+
+    /** v1.8.7 ①: 라틴 문자 점수가 낮거나 팽팽할 때 경량 Gemini 판별 1회(4초 타임아웃 · 세대 가드) */
+    private fun requestLiveLangRefine(text: String) {
+        val key = prefs.geminiApiKey
+        if (key.isBlank()) return
+        val seq = ++liveLangRefineSeq
+        val gen = liveGeneration
+        val model = currentModel()
+        Thread({
+            try {
+                val client = GeminiClient(key, model, idempotency)
+                val res = client.callRaw(LiveAutoLangV187.buildRefineRequestJson(text), readTimeoutMs = 4_000)
+                if (!res.ok) return@Thread
+                val code = LiveAutoLangV187.parseRefineCode(res.text)
+                if (code.isBlank() || code == "ko") return@Thread
+                main.post {
+                    if (seq == liveLangRefineSeq && gen == liveGeneration && prefs.autoLangMode) {
+                        if (autoDetectedLang != code) {
+                            autoDetectedLang = code
+                            notice = "상대 언어 자동 감지: ${LiveAutoLangV187.displayName(code)}"
+                            sendStatus()
+                            notifyListeners()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "balni-lang-refine").apply { isDaemon = true }.start()
     }
 
     /**
@@ -3953,11 +4018,14 @@ object TranslatorRuntime {
     private fun finalizeLiveResult(text: String) {
         val now = System.currentTimeMillis()
         pickFeedbackGen++
-        val lang = activeTargetLang()
         val mine = LiveTurnPolicy.isMineSession(liveSetupTarget)
         val inputText = liveInputAcc?.toString()?.trim().orEmpty()
         liveInputAcc = null
         liveTextAcc = null
+        // v1.8.7 ①: 상대 말(ko 세션)의 확정 원문에서 실제 언어를 판별해 autoDetectedLang 을 즉시 갱신
+        //  — 이후 `me` 턴으로 전환하면 activeTargetLang() 이 그 언어로 잡혀 새 setup 으로 재연결된다
+        if (!mine && prefs.autoLangMode) maybeAutoDetectLiveLang(inputText.ifBlank { text }, final = true)
+        val lang = activeTargetLang()
         // v1.8.6 ⑨ `LIVE-MINE-HANGUL-PRONUNCIATION-01`: 내 말 Live 결과에는 한글 발음이 없으므로(서버 필드 없음)
         //  가나 → 한글 즉시 변환으로 채우고, 한자가 남으면 경량 보강 호출로 이어서 채운다
         val pronHangul = if (mine) liveHangulReading(text) else ""
@@ -4017,14 +4085,16 @@ object TranslatorRuntime {
 
     /** v1.8.6 ⑨: 가나 → 한글 독음 즉시 변환 — 한글 음절이 나올 때만 쓴다(아니면 빈 문자열) */
     private fun liveHangulReading(text: String): String {
-        val converted = KanaHangulV186.transcribe(text)
-        if (!KanaHangulV186.hasHangulReading(converted)) return ""
-        return HangulPronunciation.normalize(converted)
+        // v1.8.7 ② `LIVE-HANGUL-PRON-NO-KANJI-AND-FIT-01`: 전 언어 공통 — 일본어 가나는 즉시 변환(한자 있으면 보강 전까지 숨김),
+        //  그 외 언어는 경량 보강 호출 결과만 순수 한글로 표시한다(원문·한자·가나·라틴이 발음 줄에 새지 않게).
+        val converted = PronHangulV187.instantReading(text, activeTargetLang())
+        if (converted.isBlank()) return ""
+        return PronHangulV187.pureHangul(converted)
     }
 
-    /** v1.8.6 ⑨: 한자 독음 경량 보강 — 한자 포함 일본어 결과일 때만 1회(6초 타임아웃, 실패는 조용히 넘어감) */
+    /** v1.8.7 ②: 전 언어 한글 발음 경량 보강 — 보강이 필요한 언어일 때만 1회(6초 타임아웃, 실패는 조용히 넘어감) */
     private fun requestKanjiReadingIfNeeded(japaneseText: String, lang: String) {
-        if (!KanaHangulV186.needsReadingHint(japaneseText, lang)) return
+        if (!PronHangulV187.needsHint(japaneseText, lang)) return
         val key = prefs.geminiApiKey
         if (key.isBlank()) return
         val seq = ++liveReadingSeq
@@ -4033,9 +4103,9 @@ object TranslatorRuntime {
         Thread({
             try {
                 val client = GeminiClient(key, model, idempotency)
-                val res = client.callRaw(KanaHangulV186.buildReadingRequestJson(japaneseText), readTimeoutMs = 6_000)
+                val res = client.callRaw(PronHangulV187.buildPronRequestJson(japaneseText, lang), readTimeoutMs = 6_000)
                 if (!res.ok) return@Thread
-                val reading = KanaHangulV186.parseReadingText(res.text)
+                val reading = PronHangulV187.parsePronResponse(res.text)
                 if (reading.isBlank()) return@Thread
                 main.post { if (seq == liveReadingSeq && gen == liveGeneration) applyLiveReadingHint(japaneseText, reading) }
             } catch (_: Throwable) {
@@ -4043,15 +4113,17 @@ object TranslatorRuntime {
         }, "balni-reading-hint").apply { isDaemon = true }.start()
     }
 
-    /** v1.8.6 ⑨: 한자 독음 보강 결과를 지금 내 말 자막(안경·폰)에 덧입힌다 — 문장이 바뀌었으면 버린다 */
+    /** v1.8.7 ②: 한글 발음 보강 결과를 지금 내 말 자막(안경·폰)에 덧입힌다 — 문장이 바뀌었으면 버린다 */
     private fun applyLiveReadingHint(japaneseText: String, reading: String) {
         val r = lastResult ?: return
         if (r.engine != "gemini-live" || r.direction != Direction.KO_TO_TARGET) return
         if (r.targetText.trim() != japaneseText.trim()) return
-        val updated = r.copy(pronunciationHangul = reading)
+        val pure = PronHangulV187.pureHangul(reading)
+        if (pure.isBlank()) return
+        val updated = r.copy(pronunciationHangul = pure)
         lastResult = updated
         val badge = UiPolicy.myBadge(activeTargetLang()) + LiveTurnPolicy.liveBadgeSuffix()
-        val pages = buildPages(updated, HangulPronunciation.forHud(updated.targetText, reading), badge, "실시간 번역", false, System.currentTimeMillis())
+        val pages = buildPages(updated, HangulPronunciation.forHud(updated.targetText, pure), badge, "실시간 번역", false, System.currentTimeMillis())
         pendingPages = pages
         pageIndex = 0
         pages.firstOrNull()?.let {

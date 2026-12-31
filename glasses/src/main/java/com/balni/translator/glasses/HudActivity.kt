@@ -32,6 +32,7 @@ import com.balni.translator.shared.hud.EcoModePolicy
 import com.balni.translator.shared.update.ApkTransfer
 import com.balni.translator.shared.v174.SubtitleWaitingPolicy
 import com.balni.translator.shared.v186.GlassesBrightnessCurveV186
+import com.balni.translator.shared.v187.HudDiagV187
 import java.io.File
 
 /**
@@ -125,6 +126,8 @@ class HudActivity : AppCompatActivity() {
     /** 안경 시스템 기본 밝기 원값 — v1.8 #16: Balni 내비의 BrightnessSyncPolicy 와 동일하게 시스템 밝기를 읽어 창 밝기를 연동한다 */
     private var lastSystemBrightnessRaw: Int = -1
     private var baseBrightnessObserver: ContentObserver? = null
+    /** v1.8.7 ④: 마지막으로 계산한 목표 밝기 — 진단 줄에 표시 */
+    @Volatile private var lastTargetBrightness: Float = -1f
 
     private fun readSystemBrightness(): Int {
         return try {
@@ -197,11 +200,36 @@ class HudActivity : AppCompatActivity() {
                 return
             }
             lastSystemBrightnessRaw = sysRaw
+            lastTargetBrightness = target
             val lp = window.attributes
             if (BrightnessSyncPolicy.needsApply(lp.screenBrightness, target)) {
                 lp.screenBrightness = target
                 window.attributes = lp
             }
+            updateDiagLine()
+        } catch (_: Exception) {}
+    }
+
+    /** v1.8.7 ④ `GLASSES-GREEN-RECT-DEEP-DIFF-01`: 진단 모드가 `info` 일 때 실제 창·뷰 런타임 값 한 줄을 HudView 에 넘긴다 */
+    private fun updateDiagLine() {
+        try {
+            if (!HudDiagV187.showInfo(hudView.state.diagModeForHud())) {
+                if (hudView.diagLine.isNotEmpty()) hudView.diagLine = ""
+                return
+            }
+            val lp = window.attributes
+            hudView.diagLine = HudDiagV187.formatLine(
+                screenBrightness = lp.screenBrightness,
+                targetBrightness = lastTargetBrightness,
+                windowFlags = lp.flags,
+                viewLayerType = hudView.layerType,
+                decorFormat = lp.format,
+                hardwareAccelerated = hudView.isHardwareAccelerated,
+                litRatioPct = -1,
+                screenWidth = hudView.width,
+                screenHeight = hudView.height
+            )
+            hudView.invalidate()
         } catch (_: Exception) {}
     }
 
@@ -463,6 +491,9 @@ class HudActivity : AppCompatActivity() {
         }
         // v1.4 #22: 배터리 절약 모드가 켜지거나 꺼지면 밝기를 바로 맞춘다
         applyBrightness()
+        // v1.8.7 ④: 진단 모드(진단 줄/검정 비트맵/밝은 패턴) 변경을 즉시 반영
+        updateDiagLine()
+        hudView.invalidate()
         // v1.4 #22: 20분 휴식 배지 — 2.5초만 보여 주고 스스로 사라진다
         if (status.rest) {
             hudView.state = hudView.state.withNotice(EcoModePolicy.REST_BADGE_LINE)
@@ -577,6 +608,12 @@ class HudActivity : AppCompatActivity() {
         exitRunnable?.let { handler.removeCallbacks(it) }
         exitRunnable = null
         launchingExternal = false
+    }
+
+    /** v1.8.7 ④: 돌아올 때 실제 창 상태로 진단 줄을 다시 채운다 */
+    override fun onResume() {
+        super.onResume()
+        updateDiagLine()
     }
 
     override fun onStop() {

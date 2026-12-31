@@ -1,5 +1,15 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.7 (2026-12-31) — versionCode 20 · 자동인식 언어 고정(ja) 수정 · 전 언어 순수 한글 발음 1줄/균형 2줄 · 배속 1.35× 기본·50ms 청크 기본 ON·16ms 자막 · 안경 녹색 사각형 심층 대조+진단 모드
+
+### 실기기 v1.8.6 제보 4건(자동인식 ja 고정 P0 · 한자 발음 P1 · 속도 P1 · 녹색 사각형 P0)
+- **🌐 `v1.8.7-LIVE-AUTO-DETECT-STUCK-JA-01` (P0)**: Live `inputTranscription`·확정 원문에서 `LiveAutoLangV187.detect`(스크립트 + 라틴 움라우트/악센트 + 고빈도 어휘 + 경량 Gemini 보강 판별, `ko` 오갱신 차단) → `autoDetectedLang` 즉시 갱신 · `autoLangMode` 일 때만 · 상대(`ko`) 세션 입력만 · `me` 턴 전환 시 `syncLiveTargetWithTurn` 이 새 target 으로 재연결.
+- **🈶 `v1.8.7-LIVE-HANGUL-PRON-NO-KANJI-AND-FIT-01` (P1)**: `PronHangulV187` — 전 언어 순수 한글 발음 필터(한자·가나·라틴·숫자 0자) + 전 언어 경량 보강 요청 프롬프트(한글만 출력 명시) + `layout`(짧은 문장 1줄 자동 축소 하한 20px / 긴 문장 어절 기준 균형 2줄) · `BubblePagePolicy` 페이지도 20px·2줄 기준.
+- **⚡ `v1.8.7-LIVE-FASTEST-SPEECH-AND-TEXT-01` (P1)**: `LiveSpeechRatePolicy` 1.0/1.15/1.25/1.35(기본)/1.5/1.65× · `liveFastChunk50On` 기본 ON(`LiveFastChunkV187`) · 자막 스로틀 16ms(`LiveSubtitleThrottleV187`) · `AudioTrack` 시작 버퍼 ~42ms(`LiveOutputBufferV187`) · `LiveInterpreterToneV187` 즉각 동시통역 지시문 · TTS 클램프 2.0.
+- **🟩 `v1.8.7-GLASSES-GREEN-RECT-DEEP-DIFF-01` (P0)**: 내비 v0.91 과 컴파일 매니페스트·테마 리소스·레이아웃·HudActivity/HudView 1:1 대조(`docs/translator-v1-8-7-green-rect-diff.md`). 남은 차이는 D14 `drawBitmap` 경로 유/무 · D16 콘텐츠 밀도 2가지 — 설정 `🟩 안경 녹색 사각형 원인 비교용 진단` 4택(끄기/진단 줄/검정 비트맵/밝은 패턴, 상태 메시지 `diag` 키) 추가. 실기기 육안 확인 전.
+- 검증: JVM **543건(debug)/543건(release)=1,086건 0 fail** (기준 528×2=1,056 + 신규 15×2: `V187SharedFeatureTest` 6 · `V187PhoneAuditTest` 5 · `V187GlassesTest` 4). `HudOverlapChecker` 겹침 0 · `HudView.onDraw` 렌더 PNG 5장 `/workspace/downloads/balni_translator_v1_8_7/`(대기 순검정 97.66% · `v1.8.7 · b20` · es 1줄 21px / es 긴 2줄 21px / de 2줄 / ja 순수 한글 0자 · alpha<255 0 · stray 0). 서명 `e1044484…7a8462` 유지(versionCode 20 / versionName 1.8.7 · 폰 19,939,199B `2c5c4194…f3c2a926` · 안경 6,861,072B `f97c7540…0211b00`). 실제 Live 자동 언어 전환·전 언어 발음 보강 품질·배속/청크 체감·녹색 사각형 진단 모드는 미확인(adb 0대).
+
+
 ## v1.8.6 (2026-12-31) — versionCode 19 · 턴 전환 프리웜 · 자막 35ms · 배속 1.15× · 내 말 한글 발음 · 다운(턴 전환) 수정 · 안경 녹색 사각형 3개 A/B
 
 ### 실기기 제보 5건(다운 P0 · 녹색 사각형 P0 · 배속 · 내 말 소리 · 한글 발음) + 속도 4건 + 프리웜 1건 = 9건

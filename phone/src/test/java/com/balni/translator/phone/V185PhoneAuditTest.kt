@@ -29,17 +29,17 @@ class V185PhoneAuditTest {
     @Test fun `v1_8_5 완결성 - 버전 1_8_5 code 18 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명 · User-Agent 1_8_5`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 19"))
-        assertTrue(p.contains("versionName = \"1.8.6\""))
-        assertTrue(g.contains("versionCode = 19"))
-        assertTrue(g.contains("versionName = \"1.8.6\""))
+        assertTrue(p.contains("versionCode = 20"))
+        assertTrue(p.contains("versionName = \"1.8.7\""))
+        assertTrue(g.contains("versionCode = 20"))
+        assertTrue(g.contains("versionName = \"1.8.7\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(g.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue("안경 minSdk 28", g.contains("minSdk = 28"))
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")
-        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.6\""))
+        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.7\""))
         assertTrue("새 정책 파일 v185", projectFile("shared/src/main/java/com/balni/translator/shared/v185/V185Policy.kt").exists())
     }
 

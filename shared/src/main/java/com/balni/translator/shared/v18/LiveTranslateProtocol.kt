@@ -30,7 +30,7 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
-    const val USER_AGENT = "BalniTranslator/1.8.6"
+    const val USER_AGENT = "BalniTranslator/1.8.7"
 
     /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
     data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)
@@ -195,20 +195,13 @@ object LiveProtocol {
         val target = languageName(targetLang)
         val source = languageName(sourceLang)
         // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: 대상 언어가 ko 면 "외국어 → 한국어", 그 외는 "한국어 → 대상어" 방향을 지시문에 명시한다
+        // v1.8.7: 더 짧고 즉각적인 동시통역 톤(단어 단위 즉시 출력·군말/설명 0) — 방향별 지시문에 [LiveInterpreterToneV187] 문구를 붙인다
         val instruction = systemText.ifBlank {
-            if (targetLanguageCode(targetLang) == LiveTurnPolicy.KO) {
-                "You are a real-time interpreter. The speaker may speak any language (commonly $source). " +
-                    "Translate every utterance into Korean. " +
-                    "Speak the translation naturally and briefly in Korean. " +
-                    "Never add explanations or commentary. " +
-                    LiveSpeechRatePolicy.conciseStyleClause()
-            } else {
-                "You are a real-time interpreter. The speaker speaks Korean. " +
-                    "Translate Korean speech into $target. " +
-                    "Speak the translation naturally and briefly in $target. " +
-                    "Never add explanations or commentary. " +
-                    LiveSpeechRatePolicy.conciseStyleClause()
-            }
+            com.balni.translator.shared.v187.LiveInterpreterToneV187.instruction(
+                targetIsKorean = targetLanguageCode(targetLang) == LiveTurnPolicy.KO,
+                targetName = target,
+                sourceName = source
+            )
         }
         val sb = StringBuilder(512)
         sb.append("{\"setup\":{")

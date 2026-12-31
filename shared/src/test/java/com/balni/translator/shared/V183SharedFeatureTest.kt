@@ -152,6 +152,6 @@ class V183SharedFeatureTest {
         assertFalse("buildTextMessage 제거", lp.contains("fun buildTextMessage"))
         assertFalse("realtimeInput.text 메시지 없음", lp.contains("\\\"realtimeInput\\\":{\\\"text\\\":"))
         assertTrue("오디오 메시지는 유지", lp.contains("fun buildAudioMessage("))
-        assertTrue("User-Agent 1.8.3", LiveEndpointPolicy.USER_AGENT == "BalniTranslator/1.8.6")
+        assertTrue("User-Agent 1.8.3", LiveEndpointPolicy.USER_AGENT == "BalniTranslator/1.8.7")
     }
 }

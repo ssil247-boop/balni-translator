@@ -10,6 +10,7 @@ import com.balni.translator.shared.text.PronunciationGuide
 import com.balni.translator.shared.text.TextCut
 import com.balni.translator.shared.text.TextMetrics
 import com.balni.translator.shared.text.WrapResult
+import com.balni.translator.shared.v187.PronHangulV187
 
 /**
  * 로키드 안경 HUD 레이아웃 엔진 — **480×640 세로**, 검정 바탕에 **#00FF66 단색 녹색** 계열 3단계.
@@ -906,6 +907,7 @@ object HudLayoutEngine {
             var b2Lines: List<String> = emptyList()
             var cLines: List<String> = emptyList()
             val pronFont = BUBBLE_FONT_PRON * scale
+            var pronFontUsed = pronFont
             var rtlKo = false
             var rtlOrig = false
             var koTagW = 0f
@@ -936,11 +938,13 @@ object HudLayoutEngine {
                     pronNoSp.startsWith(mainNoSp) -> true
                     else -> false
                 }
-                val pronRaw = when {
+                val pronRaw0 = when {
                     mainIsPronFragment -> subtitle.main.trim()   // 페이지 줄바꿈(\n) 보존 — 다시 줄바꿈하지 않는다
                     pronField.isNotBlank() && pronField != foreign -> pronField
                     else -> ""
                 }
+                // v1.8.7 ② `LIVE-HANGUL-PRON-NO-KANJI-AND-FIT-01`: 발음 줄은 표시 전 항상 순수 한글 필터(한자·가나·라틴·원문 0자)
+                val pronRaw = PronHangulV187.pureHangul(pronRaw0)
                 val tagSize = 12f * scale
                 koTagW = estimateWidth("내 말 · KO", tagSize) + 8f * scale
                 origTagW = estimateWidth(origTagText, tagSize) + 8f * scale
@@ -948,6 +952,10 @@ object HudLayoutEngine {
                 koMaxW = (innerW - koTagW).coerceAtLeast(60f)
                 origMaxW = (innerW - origTagW).coerceAtLeast(60f)
                 pronMaxW = (innerW - pronTagW).coerceAtLeast(60f)
+                // v1.8.7 ②: 짧은 문장은 자동 글자 축소(하한 BUBBLE_FONT_PRON_MIN)로 1줄, 긴 문장은 어절 기준 균형 2줄
+                val pronBaseLayout = PronHangulV187.layout(pronRaw, pronMaxW, pronFont, BUBBLE_FONT_PRON_MIN * scale)
+                pronFontUsed = pronBaseLayout.fontPx
+                val pronLayoutLines = pronBaseLayout.lines
                 rtlKo = rtlPolicy.alignRight(koRaw, null)
                 rtlOrig = rtlPolicy.alignRight(foreign, null)
                 // v1.7-HUD-MINE-CARD-FIT-01: 잘린 줄은 마지막 줄 끝에 `…` 를 붙인다(원문이 잘린 채 조용히 사라지지 않게)
@@ -962,7 +970,10 @@ object HudLayoutEngine {
                     val aW = pageWrap(koSourceRaw, koMaxW, aFont, maxKo)
                     val a = cutLines(aW, koMaxW, aFont)
                     val b = if (origRawText.isBlank() || maxOrig <= 0) emptyList() else cutLines(pageWrap(origRawText, origMaxW, BUBBLE_FONT_MID * scale, maxOrig), origMaxW, BUBBLE_FONT_MID * scale)
-                    val c = if (pronRaw.isBlank() || maxPron <= 0) emptyList() else cutLines(pageWrap(pronRaw, pronMaxW, pronFont, maxPron), pronMaxW, pronFont)
+                    val c = if (pronRaw.isBlank() || maxPron <= 0 || pronLayoutLines.isEmpty()) emptyList()
+                    else pronLayoutLines.take(minOf(maxPron, 2)).map { ln ->
+                        if (estimateWidth(ln, pronFontUsed) <= pronMaxW) ln else fitTextToWidth(ln, pronMaxW, pronFontUsed)
+                    }
                     return Triple(a, b, c)
                 }
                 koLF = lineFactor(koSourceRaw)
@@ -970,7 +981,7 @@ object HudLayoutEngine {
                 fun stepsHeight(koFont: Float, nA: Int, nB: Int, nC: Int): Float {
                     var h = bpad + nA * koFont * koLF
                     if (nB > 0) h += 4f * scale + nB * BUBBLE_FONT_MID * scale * origLF
-                    if (nC > 0) h += BUBBLE_DIVIDER_H * scale + nC * pronFont * 1.22f
+                    if (nC > 0) h += BUBBLE_DIVIDER_H * scale + nC * pronFontUsed * 1.22f
                     return h + bpad
                 }
                 var maxKo = if (subtitle.fontSize == "small") 4 else if (subtitle.fontSize == "large") 2 else 3
@@ -1010,7 +1021,7 @@ object HudLayoutEngine {
                     val mainFlat = subtitle.main.replace("\n", " ").trim()
                     val pron = subtitle.pronunciation.trim().let {
                         if (it.isNotBlank() && it != foreign) it else if (mainFlat.isNotBlank() && mainFlat != foreign) mainFlat else ""
-                    }
+                    }.let { PronHangulV187.pureHangul(it) }
                     bigRaw = foreign
                     // v1.7-HUD-MINE-CARD-FIT-01: 레거시 분기 발음 중복 제거 — 큰 줄과 같은 발음은 다시 그리지 않는다
                     midRaw = if (pron.isNotBlank() && pron != foreign) pron else ""
@@ -1132,13 +1143,13 @@ object HudLayoutEngine {
                     rules.add(HudRule(bubbleLeft + bpad, divY, bubbleRight - bpad, divY, HudShade.DIM, 1f))
                     y += BUBBLE_DIVIDER_H * scale
                     for ((idx, line) in cLines.withIndex()) {
-                        val base = y + pronFont * 0.82f
+                        val base = y + pronFontUsed * 0.82f
                         addMain(
-                            fitTextToWidth(line, pronMaxW, pronFont), base, pronFont, bold = true, shade = HudShade.BRIGHT,
+                            fitTextToWidth(line, pronMaxW, pronFontUsed), base, pronFontUsed, bold = true, shade = HudShade.BRIGHT,
                             x = bubbleLeft + bpad, maxWidth = pronMaxW
                         )
-                        if (idx == 0) addMain("한글 발음", base - (pronFont - tagSize) * 0.55f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = pronTagW)
-                        y += pronFont * 1.22f
+                        if (idx == 0) addMain("한글 발음", base - (pronFontUsed - tagSize) * 0.55f, tagSize, false, HudShade.DIM, align = HudAlign.RIGHT, x = bubbleRight - bpad, maxWidth = pronTagW)
+                        y += pronFontUsed * 1.22f
                     }
                 }
             } else {

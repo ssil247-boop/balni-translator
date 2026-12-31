@@ -20,6 +20,7 @@ import com.balni.translator.shared.v185.LiveAudioBacklogPolicy
 import com.balni.translator.shared.v185.LiveSendQueuePolicy
 import com.balni.translator.shared.v186.LiveAudioTuningV186
 import com.balni.translator.shared.v186.LiveSpeechRatePolicy
+import com.balni.translator.shared.v187.LiveOutputBufferV187
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -471,7 +472,8 @@ class LiveAudioPlayer(private val context: Context? = null) {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(LiveLowLatencyPolicy.outputBufferBytes(rate, minBuf))
+                // v1.8.7 ③: 재생 시작 버퍼 최소화 — v1.8.2 83ms(rate/12) → 약 42ms(rate/24), 기기 minBuf 하한 유지
+                .setBufferSizeInBytes(LiveOutputBufferV187.outputBufferBytes(rate, minBuf))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()

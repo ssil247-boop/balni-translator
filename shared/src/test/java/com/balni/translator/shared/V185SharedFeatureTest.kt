@@ -159,9 +159,9 @@ class V185SharedFeatureTest {
     }
 
     @Test fun `v1_8_5 User-Agent 1_8_5`() {
-        assertEquals("BalniTranslator/1.8.6", LiveEndpointPolicy.USER_AGENT)
+        assertEquals("BalniTranslator/1.8.7", LiveEndpointPolicy.USER_AGENT)
         val req = LiveEndpointPolicy.buildUpgradeRequest("dummy-key", "dGhlIHNhbXBsZSBub25jZQ==")
-        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.6\r\n"))
+        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.7\r\n"))
     }
 
     // ── ③ 안경 밝기(수면 0.02 제거) · 주기 갱신 끔 ──────────────────

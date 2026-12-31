@@ -160,17 +160,22 @@ class LiveLatencyTracker {
     }
 }
 
-/** ⑤ `v1.8.6-LIVE-SPEECH-PACE-SPEEDUP-01` — 번역 음성 배속 + 간결 구어체 지시문 */
+/**
+ * ⑤ `v1.8.6-LIVE-SPEECH-PACE-SPEEDUP-01` + v1.8.7 `LIVE-FASTEST-SPEECH-AND-TEXT-01` 확장 —
+ * 번역 음성 배속(1.0 / 1.15 / 1.25 / **1.35(기본)** / 1.5 / 1.65×) + 간결 구어체 지시문.
+ */
 object LiveSpeechRatePolicy {
     const val RATE_1_0 = "1.0"
     const val RATE_1_15 = "1.15"
     const val RATE_1_25 = "1.25"
     const val RATE_1_35 = "1.35"
-    val RATES = listOf(RATE_1_0, RATE_1_15, RATE_1_25, RATE_1_35)
-    /** 기본 권장 1.15× — 실기기 "책을 조금 느리게 읽는 듯함" 반영 */
-    const val DEFAULT_RATE_KEY = RATE_1_15
+    const val RATE_1_5 = "1.5"
+    const val RATE_1_65 = "1.65"
+    val RATES = listOf(RATE_1_0, RATE_1_15, RATE_1_25, RATE_1_35, RATE_1_5, RATE_1_65)
+    /** v1.8.7: 기본 1.35× 승격 — 실기기 "아직도 조금 느려" → 50ms+1.35× "괜찮은데" 반영 */
+    const val DEFAULT_RATE_KEY = RATE_1_35
     const val MIN_RATE = 1.0f
-    const val MAX_RATE = 1.35f
+    const val MAX_RATE = 1.65f
     const val FALLBACK_RATE = 1.0f
 
     fun normalize(key: String?): String {
@@ -189,17 +194,20 @@ object LiveSpeechRatePolicy {
     fun safeRate(requested: Float, supported: Boolean): Float =
         if (!supported || !requested.isFinite()) FALLBACK_RATE else requested.coerceIn(MIN_RATE, MAX_RATE)
 
-    /** 비-Live TextToSpeech.setSpeechRate 에 쓸 배속 — 기존 TTS 속도 설정 × Live 배속(0.5~1.5 범위로 클램프) */
+    /** 비-Live TextToSpeech.setSpeechRate 에 쓸 배속 — 기존 TTS 속도 설정 × Live 배속(0.5~2.0 범위로 클램프) */
     fun combinedTtsRate(ttsSpeedRate: Float, liveRateKey: String?): Float {
         val base = if (ttsSpeedRate.isFinite() && ttsSpeedRate > 0f) ttsSpeedRate else 1.0f
-        return (base * rate(liveRateKey)).coerceIn(0.5f, 1.5f)
+        return (base * rate(liveRateKey)).coerceIn(0.5f, 2.0f)
     }
 
-    /** Live systemInstruction 에 붙이는 간결 구어체 지시문 */
+    /** Live systemInstruction 에 붙이는 간결 구어체 지시문(v1.8.7 부터 즉시 동시통역 톤 문구를 함께 붙인다) */
     const val CONCISE_STYLE_CLAUSE =
         "Use natural, concise spoken wording like a quick interpreter — short conversational sentences, no filler words, no explanations or commentary."
 
-    fun conciseStyleClause(): String = CONCISE_STYLE_CLAUSE
+    /** v1.8.7: setup 지시문에 붙일 최종 스타일 절 — 기존 간결 구어체 + 더 짧고 즉각적인 동시통역 톤 */
+    fun styleClause(): String = CONCISE_STYLE_CLAUSE + " " + com.balni.translator.shared.v187.LiveInterpreterToneV187.CLAUSE
+
+    fun conciseStyleClause(): String = styleClause()
 }
 
 /**

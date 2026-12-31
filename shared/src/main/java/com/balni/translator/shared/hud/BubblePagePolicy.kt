@@ -33,7 +33,9 @@ object BubblePagePolicy {
     const val MINE_ORIG_FONT = HudLayoutEngine.BUBBLE_FONT_MID // 18
     const val MINE_ORIG_LINES = 2
     const val MINE_PRON_FONT = HudLayoutEngine.BUBBLE_FONT_PRON // 24
-    const val MINE_PRON_LINES = 4
+    /** v1.8.7 ②: 한글 발음은 가독 하한 20px · 최대 2줄(균형 분할) — 페이지도 하한 폭·2줄 기준으로 나눈다 */
+    const val MINE_PRON_FONT_MIN = HudLayoutEngine.BUBBLE_FONT_PRON_MIN // 20
+    const val MINE_PRON_LINES = 2
 
     const val OTHER_FONT = HudLayoutEngine.BUBBLE_FONT_BIG // 28
     const val OTHER_LINES_NO_REPLIES = HudLayoutEngine.BUBBLE_MAX_BIG_LINES // 5
@@ -68,10 +70,10 @@ object BubblePagePolicy {
         val koFont = HudLayoutEngine.bubbleFontFor(fontSizeKey)
         val koLines = when (fontSizeKey) { "small" -> 4; "large" -> 2; else -> MINE_KO_LINES }
         val origLines = if (fontSizeKey == "small") 3 else MINE_ORIG_LINES
-        val pronLines = when (fontSizeKey) { "small" -> 5; "large" -> 3; else -> MINE_PRON_LINES }
+        val pronLines = MINE_PRON_LINES
         val koPages = if (ko.isBlank()) emptyList() else TextCut.paginate(ko, koWidth(), koFont, koLines, "th")
         val origPages = if (foreign.isBlank()) emptyList() else TextCut.paginate(foreign, origWidth(origLang), MINE_ORIG_FONT, origLines, "th")
-        val pronPages = if (pron.isBlank()) emptyList() else TextCut.paginate(pron, pronWidth(), MINE_PRON_FONT, pronLines, "th")
+        val pronPages = if (pron.isBlank()) emptyList() else TextCut.paginate(pron, pronWidth(), MINE_PRON_FONT_MIN, pronLines, "th")
         return MinePages(koPages, origPages, pronPages)
     }
 

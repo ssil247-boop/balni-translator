@@ -57,7 +57,8 @@ class V171SharedFeatureTest {
     private fun renderedBubbleBody(frame: com.balni.translator.shared.hud.HudFrame): String {
         val body = frame.texts.filter { t ->
             t.region == HudRegion.MAIN && t.text != "--%" && t.text != "나 · 실시간" && t.text != "듣는 중" && !t.text.startsWith("[") &&
-                ((t.bold && t.sizePx >= 22f) || (!t.bold && t.sizePx >= 17.5f))
+                // v1.8.7 ②: 한글 발음은 자동 축소로 가독 하한 20px 까지 내려간다(BUBBLE_FONT_PRON_MIN)
+                ((t.bold && t.sizePx >= 19.5f) || (!t.bold && t.sizePx >= 17.5f))
         }
         return body.joinToString("") { it.text }.replace(" ", "")
     }

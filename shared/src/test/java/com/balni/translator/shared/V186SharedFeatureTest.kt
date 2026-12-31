@@ -116,15 +116,18 @@ class V186SharedFeatureTest {
 
     // ── ⑤ 음성 배속 + 간결 구어체 지시문 ──────────────────────────
 
-    @Test fun `v1_8_6 ⑤ LiveSpeechRatePolicy - 1_0_1_15_1_25_1_35 · 기본 1_15 · 미지원 1_0 폴백 · TTS 연동`() {
-        assertEquals(listOf("1.0", "1.15", "1.25", "1.35"), LiveSpeechRatePolicy.RATES)
-        assertEquals("1.15", LiveSpeechRatePolicy.DEFAULT_RATE_KEY)
-        assertEquals("1.15", LiveSpeechRatePolicy.normalize(null))
-        assertEquals("1.15", LiveSpeechRatePolicy.normalize("9.9"))
+    @Test fun `v1_8_6 ⑤ LiveSpeechRatePolicy - v1_8_7 확장 1_0~1_65 · 기본 1_35 · 미지원 1_0 폴백 · TTS 연동`() {
+        assertEquals(listOf("1.0", "1.15", "1.25", "1.35", "1.5", "1.65"), LiveSpeechRatePolicy.RATES)
+        assertEquals("1.35", LiveSpeechRatePolicy.DEFAULT_RATE_KEY)
+        assertEquals("1.35", LiveSpeechRatePolicy.normalize(null))
+        assertEquals("1.35", LiveSpeechRatePolicy.normalize("9.9"))
         assertEquals("1.35", LiveSpeechRatePolicy.normalize("1.35"))
+        assertEquals("1.5", LiveSpeechRatePolicy.normalize("1.5"))
+        assertEquals("1.65", LiveSpeechRatePolicy.normalize("1.65"))
         assertEquals(1.15f, LiveSpeechRatePolicy.rate("1.15"), 0.0001f)
         assertEquals(1.0f, LiveSpeechRatePolicy.rate("1.0"), 0.0001f)
-        assertEquals("1.15× (권장)", LiveSpeechRatePolicy.label("1.15"))
+        assertEquals(1.65f, LiveSpeechRatePolicy.rate("1.65"), 0.0001f)
+        assertEquals("1.35× (권장)", LiveSpeechRatePolicy.label("1.35"))
         assertEquals("1.25×", LiveSpeechRatePolicy.label("1.25"))
         // 미지원·비정상 값은 1.0× 안전 폴백
         assertEquals(1.0f, LiveSpeechRatePolicy.safeRate(1.35f, supported = false), 0.0001f)
@@ -133,7 +136,8 @@ class V186SharedFeatureTest {
         // 비-Live TextToSpeech.setSpeechRate = 기존 TTS 속도 × Live 배속
         assertEquals(1.15f, LiveSpeechRatePolicy.combinedTtsRate(1.0f, "1.15"), 0.0001f)
         assertEquals(1.25f, LiveSpeechRatePolicy.combinedTtsRate(1.0f, "1.25"), 0.0001f)
-        assertEquals(1.5f, LiveSpeechRatePolicy.combinedTtsRate(1.25f, "1.35"), 0.0001f)
+        assertEquals(1.6875f, LiveSpeechRatePolicy.combinedTtsRate(1.25f, "1.35"), 0.0001f)
+        assertEquals(1.65f, LiveSpeechRatePolicy.combinedTtsRate(1.0f, "1.65"), 0.0001f)
         // 간결 구어체 지시문이 setup systemInstruction 에 들어간다(ko·ja 두 방향 모두)
         assertTrue(LiveSpeechRatePolicy.conciseStyleClause().contains("conversational"))
         assertTrue(LiveSpeechRatePolicy.CONCISE_STYLE_CLAUSE.contains("concise"))

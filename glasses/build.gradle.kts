@@ -11,8 +11,8 @@ android {
         applicationId = "com.balni.translator.glasses"
         minSdk = 28
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.8.6"
+        versionCode = 20
+        versionName = "1.8.7"
     }
 
     buildFeatures {

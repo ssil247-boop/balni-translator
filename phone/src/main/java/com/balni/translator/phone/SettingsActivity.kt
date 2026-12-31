@@ -133,6 +133,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var swFastChunk50: Switch
     private val liveSpeechRateButtons = LinkedHashMap<String, Button>()
     private val mineTurnAudioButtons = LinkedHashMap<String, Button>()
+    /** v1.8.7 ④: 안경 녹색 사각형 진단 모드(끄기/진단 줄/검정 비트맵/밝은 패턴) */
+    private val hudDiagButtons = LinkedHashMap<String, Button>()
     private lateinit var swCallTranslation: Switch
     private lateinit var swDataSaver: Switch
     private lateinit var swArchive: Switch
@@ -558,9 +560,9 @@ class SettingsActivity : AppCompatActivity() {
         liveCard.addView(switchRow(textView("🔊 오디오 백로그 300ms (끄면 600ms)", 15f, R.color.text), swLowBacklog))
         liveCard.addView(note("재생 대기 음성이 300ms 를 넘으면 오래된 조각을 건너뛰어 최신 음성에 맞춥니다(기본 켜짐)."))
         swFastChunk50 = newSwitch(android.view.View.generateViewId())
-        liveCard.addView(switchRow(textView("🧪 초저지연 50ms 오디오 청크 (실험 · 기본 OFF)", 15f, R.color.text), swFastChunk50))
-        liveCard.addView(note("기본은 공식 100ms(3,200바이트) 청크입니다. 켜면 50ms(1,600바이트)로 보내 첫 응답을 조금 앞당기는 비교용 실험입니다 — 다음 실시간 연결부터 적용됩니다."))
-        // v1.8.6 ⑤: 번역 음성 배속
+        liveCard.addView(switchRow(textView("⚡ 초저지연 50ms 오디오 청크 (기본 ON · 끄면 100ms)", 15f, R.color.text), swFastChunk50))
+        liveCard.addView(note("v1.8.7 부터 기본 50ms(1,600바이트) 청크로 보내 첫 응답을 앞당깁니다. 끄면 공식 100ms(3,200바이트)로 돌아갑니다 — 다음 실시간 연결부터 적용됩니다."))
+        // v1.8.6 ⑤ + v1.8.7: 번역 음성 배속(1.0/1.15/1.25/1.35 기본/1.5/1.65×)
         liveCard.addView(label("번역 음성 배속 (Live · 비-Live TTS 공통)"))
         for (r in com.balni.translator.shared.v186.LiveSpeechRatePolicy.RATES) {
             val b = makeChip(com.balni.translator.shared.v186.LiveSpeechRatePolicy.label(r))
@@ -568,7 +570,7 @@ class SettingsActivity : AppCompatActivity() {
             liveSpeechRateButtons[r] = b
         }
         liveCard.addView(chipRow(liveSpeechRateButtons.values.toList()))
-        liveCard.addView(note("기본 1.15× — 차분하고 느린 번역 낭독을 자연스러운 대화 속도로 올립니다. 기기가 배속 재생을 지원하지 않으면 자동으로 1.0× 로 재생합니다."))
+        liveCard.addView(note("기본 1.35× — 실기기에서 가장 빠르고 자연스러운 배속입니다. 기기가 배속 재생을 지원하지 않으면 자동으로 1.0× 로 재생합니다."))
         // v1.8.6 ⑧: 내 말(me) 턴 번역 음성 출력
         liveCard.addView(label("내 말(한국어 → 현지어) 번역 음성 — 누구에게 들려줄까요?"))
         for (m in com.balni.translator.shared.v186.MineTurnAudioPolicy.MODES) {
@@ -578,6 +580,15 @@ class SettingsActivity : AppCompatActivity() {
         }
         liveCard.addView(chipRow(mineTurnAudioButtons.values.toList()))
         liveCard.addView(note("상대 말(외국어 → 한국어) 번역 음성은 설정과 상관없이 기존처럼 안경 스피커로 들려줍니다."))
+        // v1.8.7 ④ GLASSES-GREEN-RECT-DEEP-DIFF-01: 안경 녹색 사각형 원인 비교용 진단 모드
+        liveCard.addView(label("🟩 안경 녹색 사각형 원인 비교용 진단 (기본 끄기)"))
+        for (dm in com.balni.translator.shared.v187.HudDiagV187.MODES) {
+            val b = makeChip(com.balni.translator.shared.v187.HudDiagV187.label(dm))
+            b.id = android.view.View.generateViewId()
+            hudDiagButtons[dm] = b
+        }
+        liveCard.addView(chipRow(hudDiagButtons.values.toList()))
+        liveCard.addView(note(com.balni.translator.shared.v187.HudDiagV187.note()))
         content.addView(liveCard)
         val listenCard = newCard()
         listenCard.addView(sectionTitle("듣기 범위 · 무음 대기"))
@@ -1102,6 +1113,15 @@ class SettingsActivity : AppCompatActivity() {
             styleChip(b, m == prefs.mineTurnAudioMode)
             b.setOnClickListener {
                 TranslatorRuntime.prefs.mineTurnAudioMode = m
+                refreshV15Status()
+            }
+        }
+        // v1.8.7 ④: 안경 진단 모드 — 바꾸면 즉시 안경으로 상태를 다시 보낸다
+        for ((dm, b) in hudDiagButtons) {
+            styleChip(b, dm == prefs.hudDiagMode)
+            b.setOnClickListener {
+                TranslatorRuntime.prefs.hudDiagMode = dm
+                TranslatorRuntime.sendStatus()
                 refreshV15Status()
             }
         }

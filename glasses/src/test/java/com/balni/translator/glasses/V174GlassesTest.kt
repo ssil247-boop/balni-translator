@@ -146,8 +146,8 @@ class V174GlassesTest {
 
     @Test fun `v1_7_4 완결성 - 안경 versionCode 12 · versionName 1_7_4 · R8 축소 유지`() {
         val gradle = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 19"))
-        assertTrue(gradle.contains("versionName = \"1.8.6\""))
+        assertTrue(gradle.contains("versionCode = 20"))
+        assertTrue(gradle.contains("versionName = \"1.8.7\""))
         assertTrue(gradle.contains("isMinifyEnabled = false"))
         assertTrue(gradle.contains("isShrinkResources = false"))
         val rules = projectFile("glasses", "proguard-rules.pro").readText()

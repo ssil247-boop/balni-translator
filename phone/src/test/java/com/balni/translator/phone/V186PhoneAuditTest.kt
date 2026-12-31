@@ -27,28 +27,28 @@ class V186PhoneAuditTest {
     @Test fun `v1_8_6 완결성 - 버전 1_8_6 code 19 · 폰 R8 · 안경 비축소 · 같은 debug 서명 · User-Agent 1_8_6 · v186 정책 파일`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 19"))
-        assertTrue(p.contains("versionName = \"1.8.6\""))
-        assertTrue(g.contains("versionCode = 19"))
-        assertTrue(g.contains("versionName = \"1.8.6\""))
+        assertTrue(p.contains("versionCode = 20"))
+        assertTrue(p.contains("versionName = \"1.8.7\""))
+        assertTrue(g.contains("versionCode = 20"))
+        assertTrue(g.contains("versionName = \"1.8.7\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(g.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue("안경 minSdk 28", g.contains("minSdk = 28"))
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")
-        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.6\""))
+        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.7\""))
         assertTrue("새 정책 파일 v186", projectFile("shared/src/main/java/com/balni/translator/shared/v186/V186Policy.kt").exists())
         // D8 A/B debug 변형 — debug 빌드타입은 debuggable 기본 true(축소 없음), release 와 같은 debug 서명 키
         assertFalse("안경 debug 를 debuggable=false 로 막지 않는다", g.contains("isDebuggable = false"))
     }
 
-    @Test fun `v1_8_6 ② 스로틀 35ms - streamingThrottle 이 LiveSubtitleThrottleV186 를 쓴다`() {
+    @Test fun `v1_8_6 ② 스로틀 35ms → v1_8_7 16ms - streamingThrottle 이 LiveSubtitleThrottleV187 를 쓴다`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
-        assertTrue(rt.contains("import com.balni.translator.shared.v186.LiveSubtitleThrottleV186"))
+        assertTrue(rt.contains("import com.balni.translator.shared.v187.LiveSubtitleThrottleV187"))
         val block = rt.substringAfter("private val streamingThrottle = com.balni.translator.shared.turn.HudSendThrottle(")
             .substringBefore(")")
-        assertTrue("35ms 정책 사용: $block", block.contains("LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS"))
+        assertTrue("16ms 정책 사용: $block", block.contains("LiveSubtitleThrottleV187.SUBTITLE_THROTTLE_MS"))
         // 최신값 병합·세대 가드 유지
         assertTrue(rt.contains("scheduleLivePartialFlush()"))
         assertTrue(rt.contains("scheduleStreamPartialFlush()"))
@@ -94,7 +94,7 @@ class V186PhoneAuditTest {
         val prefs = phoneSrc("Prefs.kt")
         assertTrue(prefs.contains("liveLowBacklogOn"))
         assertTrue(prefs.contains("liveFastChunk50On"))
-        assertTrue("50ms 토글 기본 OFF", prefs.contains("\"live_fast_chunk_50_on\", false"))
+        assertTrue("v1.8.7 부터 50ms 청크 기본 ON", prefs.contains("LiveFastChunkV187.DEFAULT_ON"))
         assertTrue("백로그 토글 기본 ON", prefs.contains("\"live_low_backlog_on\", true"))
     }
 
@@ -125,10 +125,10 @@ class V186PhoneAuditTest {
         assertTrue("TTS 호출부가 ttsRate() 를 쓴다", rt.contains("rate = ttsRate(),"))
         assertFalse("옛 TtsVoice.speedRate 직접 호출 제거", rt.contains("rate = TtsVoice.speedRate(prefs.ttsSpeed),"))
         val svc = phoneSrc("TranslatorService.kt")
-        assertTrue("TextToSpeech.setSpeechRate 로 전달", svc.contains("engine.setSpeechRate(rate.coerceIn(0.5f, 1.5f))"))
+        assertTrue("TextToSpeech.setSpeechRate 로 전달", svc.contains("engine.setSpeechRate(rate.coerceIn(0.5f, 2.0f))"))
         assertTrue(phoneSrc("Prefs.kt").contains("liveSpeechRate"))
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")
-        assertTrue("setup 지시문에 간결 구어체", lp.contains("LiveSpeechRatePolicy.conciseStyleClause()"))
+        assertTrue("setup 지시문에 간결 구어체", lp.contains("LiveInterpreterToneV187.instruction("))
     }
 
     @Test fun `v1_8_6 ⑦ 크래시 가드 - poll 인터럽트 · sendLoop 보호 · AudioTrack 락 · flush pause+flush · 재기동 안내`() {
@@ -187,9 +187,9 @@ class V186PhoneAuditTest {
         assertTrue(rt.contains("private fun liveHangulReading(text: String): String"))
         assertTrue(rt.contains("private fun requestKanjiReadingIfNeeded(japaneseText: String, lang: String)"))
         assertTrue(rt.contains("private fun applyLiveReadingHint(japaneseText: String, reading: String)"))
-        assertTrue(rt.contains("KanaHangulV186.needsReadingHint(japaneseText, lang)"))
-        assertTrue(rt.contains("KanaHangulV186.buildReadingRequestJson(japaneseText)"))
-        assertTrue(rt.contains("KanaHangulV186.parseReadingText(res.text)"))
+        assertTrue(rt.contains("PronHangulV187.needsHint(japaneseText, lang)"))
+        assertTrue(rt.contains("PronHangulV187.buildPronRequestJson(japaneseText, lang)"))
+        assertTrue(rt.contains("PronHangulV187.parsePronResponse(res.text)"))
         // 늦은 보강 응답이 새 자막을 덮지 않는다(세대 가드)
         assertTrue(rt.contains("seq == liveReadingSeq && gen == liveGeneration"))
         // 안경 3줄은 HudLayoutEngine mineSteps(koSource·original·pronunciation) 가 이미 그린다

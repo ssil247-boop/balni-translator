@@ -121,6 +121,9 @@ data class HudState(
     /** v1.7.4: 폰이 통역 세션 진행 중이라고 보고했는가(구버전 폰 메시지에는 없음 → true) */
     fun sessionActiveForHud(): Boolean = status?.sessionActive ?: true
 
+    /** v1.8.7 ④: 안경 녹색 사각형 원인 비교용 진단 모드 — off(기본) / info / bitmap / dense */
+    fun diagModeForHud(): String = status?.diagMode ?: "off"
+
     /** v1.6-AUTO-TURN-HANDOFF-10S-01: 답장 대기 남은 시간(초, 10→0). 0이면 표시하지 않는다 */
     fun countdownForHud(): Int = (status?.count ?: 0).coerceIn(0, 10)
 
