@@ -570,7 +570,8 @@ class SettingsActivity : AppCompatActivity() {
             liveSpeechRateButtons[r] = b
         }
         liveCard.addView(chipRow(liveSpeechRateButtons.values.toList()))
-        liveCard.addView(note("기본 1.35× — 실기기에서 가장 빠르고 자연스러운 배속입니다. 기기가 배속 재생을 지원하지 않으면 자동으로 1.0× 로 재생합니다."))
+        // v1.8.8 `v1.8.8-SPEECH-RATE-DEFAULT-135-01`: 기본 1.35× 고정 · 1.5×/1.65× (씹힘 주의)
+        liveCard.addView(note(com.balni.translator.shared.v188.SpeechRateHintV188.NOTE))
         // v1.8.6 ⑧: 내 말(me) 턴 번역 음성 출력
         liveCard.addView(label("내 말(한국어 → 현지어) 번역 음성 — 누구에게 들려줄까요?"))
         for (m in com.balni.translator.shared.v186.MineTurnAudioPolicy.MODES) {

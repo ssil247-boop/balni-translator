@@ -30,7 +30,7 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
-    const val USER_AGENT = "BalniTranslator/1.8.7"
+    const val USER_AGENT = "BalniTranslator/1.8.8"
 
     /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
     data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)

@@ -187,8 +187,16 @@ object LiveSpeechRatePolicy {
 
     fun label(key: String?): String {
         val k = normalize(key)
-        return if (k == DEFAULT_RATE_KEY) "${k}× (권장)" else "${k}×"
+        // v1.8.8 `v1.8.8-SPEECH-RATE-DEFAULT-135-01`: 1.5×·1.65× 는 실기기에서 말이 씹혀 `(씹힘 주의)` 표시(값은 유지)
+        return when {
+            k == DEFAULT_RATE_KEY -> "${k}× (권장)"
+            k == RATE_1_5 || k == RATE_1_65 -> "${k}×${com.balni.translator.shared.v188.SpeechRateHintV188.CAUTION_SUFFIX}"
+            else -> "${k}×"
+        }
     }
+
+    /** v1.8.8: 말이 씹힐 수 있는 주의 배속인가(1.5× / 1.65×) */
+    fun isCautionRate(key: String?): Boolean = normalize(key) == RATE_1_5 || normalize(key) == RATE_1_65
 
     /** 기기가 배속을 지원하지 않거나 예외가 나면 1.0× 안전 폴백 */
     fun safeRate(requested: Float, supported: Boolean): Float =

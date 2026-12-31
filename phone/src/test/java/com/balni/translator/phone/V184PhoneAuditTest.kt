@@ -27,17 +27,17 @@ class V184PhoneAuditTest {
     @Test fun `v1_8_4 완결성 - 버전 1_8_4 code 17 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명 · User-Agent 1_8_4`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 20"))
-        assertTrue(p.contains("versionName = \"1.8.7\""))
-        assertTrue(g.contains("versionCode = 20"))
-        assertTrue(g.contains("versionName = \"1.8.7\""))
+        assertTrue(p.contains("versionCode = 21"))
+        assertTrue(p.contains("versionName = \"1.8.8\""))
+        assertTrue(g.contains("versionCode = 21"))
+        assertTrue(g.contains("versionName = \"1.8.8\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(g.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue("안경 minSdk 28", g.contains("minSdk = 28"))
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")
-        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.7\""))
+        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.8\""))
     }
 
     @Test fun `v1_8_4 ① GeminiLiveClient - setupSent 초기화 · writeLock 안 setup 직접 기록 후 setupSent_out 순서`() {

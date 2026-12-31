@@ -105,6 +105,8 @@ import com.balni.translator.shared.v186.MineTurnAudioPolicy
 import com.balni.translator.shared.v187.LiveAutoLangV187
 import com.balni.translator.shared.v187.LiveSubtitleThrottleV187
 import com.balni.translator.shared.v187.PronHangulV187
+import com.balni.translator.shared.v188.AutoDetectRestartV188
+import com.balni.translator.shared.v188.LiveAutoRefineV188
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -281,6 +283,9 @@ object TranslatorRuntime {
     private var liveReadingSeq: Int = 0
     /** v1.8.7 ①: Live 자동 언어 감지 경량 보강 세대 — 늦은 판별 결과가 새 발화를 덮지 않게 */
     private var liveLangRefineSeq: Int = 0
+    /** v1.8.8: 듣는 중 보조 판별 중복 방지 — 마지막 보조 호출 글자 수·시각 */
+    private var liveLangRefineLen: Int = 0
+    private var liveLangRefineAtMs: Long = 0L
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -986,7 +991,11 @@ object TranslatorRuntime {
         rescueVisible = false
         quickGist = null
         followUps = emptyList()
-        autoDetectedLang = ""
+        // v1.8.8 `v1.8.8-KEEP-AUTODETECT-ACROSS-RESTART-01`: 자동 감지 모드에서는 정지→재시작(startSession)해도 방금 감지한 언어(예 es)를 유지한다.
+        //  지우면 내 말이 기본값(ja)으로 되돌아간다 — 리셋은 사용자가 대상 언어를 직접 바꾸거나(onTargetLangChanged) 자동 감지 모드를 끌 때만.
+        autoDetectedLang = AutoDetectRestartV188.carried(prefs.autoLangMode, autoDetectedLang)
+        liveLangRefineLen = 0
+        liveLangRefineAtMs = 0L
         historyBubbles = emptyList()
         idlePaused = false
         lastActivityAtMs = System.currentTimeMillis()
@@ -3885,7 +3894,13 @@ object TranslatorRuntime {
             }
             return
         }
-        if (det.needsRefine && final) requestLiveLangRefine(clean)
+        // v1.8.8: 듣는 중(final = false)에도 판별이 애매하면(needsRefine) 길이가 충분할 때 경량 판별을 1회 보조 호출한다(성장량·쿨다운 중복 방지).
+        val now = System.currentTimeMillis()
+        if (LiveAutoRefineV188.shouldRefine(final, det.needsRefine, clean.length, liveLangRefineLen, now - liveLangRefineAtMs)) {
+            liveLangRefineLen = clean.length
+            liveLangRefineAtMs = now
+            requestLiveLangRefine(clean)
+        }
     }
 
     /** v1.8.7 ①: 라틴 문자 점수가 낮거나 팽팽할 때 경량 Gemini 판별 1회(4초 타임아웃 · 세대 가드) */
@@ -3895,6 +3910,7 @@ object TranslatorRuntime {
         val seq = ++liveLangRefineSeq
         val gen = liveGeneration
         val model = currentModel()
+        liveLangRefineAtMs = System.currentTimeMillis()
         Thread({
             try {
                 val client = GeminiClient(key, model, idempotency)

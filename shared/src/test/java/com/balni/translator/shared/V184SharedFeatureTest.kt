@@ -122,9 +122,9 @@ class V184SharedFeatureTest {
     }
 
     @Test fun `v1_8_4 User-Agent 1_8_4`() {
-        assertEquals("BalniTranslator/1.8.7", LiveEndpointPolicy.USER_AGENT)
+        assertEquals("BalniTranslator/1.8.8", LiveEndpointPolicy.USER_AGENT)
         val req = LiveEndpointPolicy.buildUpgradeRequest("dummy-key", "dGhlIHNhbXBsZSBub25jZQ==")
-        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.7\r\n"))
+        assertTrue(req.contains("User-Agent: BalniTranslator/1.8.8\r\n"))
     }
 
     // ── ② 안경 주기 갱신 정책 ─────────────────────────────────────

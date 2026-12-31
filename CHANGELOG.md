@@ -1,5 +1,14 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.8 (2026-12-31) — versionCode 21 · 정지→재시작 시 자동 감지 언어 유지 · 배속 1.35× 고정(1.5/1.65× 씹힘 주의) · 안경 녹색 사각형 실측 기록
+
+### 실기기 v1.8.7 확인 3건(자동 감지 언어 소실 P0 · 배속 기본값 P1 · 안경 녹색 사각형 P0)
+- **🔁 `v1.8.8-KEEP-AUTODETECT-ACROSS-RESTART-01` (P0)**: `startSession()` 의 `autoDetectedLang = ""` 무조건 리셋 제거 → `AutoDetectRestartV188.carried(prefs.autoLangMode, autoDetectedLang)` — 자동 감지 모드면 스페인어(`es`) 등 방금 감지한 언어 유지, `onTargetLangChanged()`(대상 언어 직접 변경·자동 감지 끔)에서만 리셋. 재시작 뒤 `me` 턴은 `activeTargetLang()` → `syncLiveTargetWithTurn` → 새 `setup` 재연결. 보강: 듣는 중(`final=false`)에도 `needsRefine` + 12자 이상이면 경량 판별 1회 보조 호출(`LiveAutoRefineV188` — 10자 성장 또는 5초 쿨다운 가드).
+- **🔇 `v1.8.8-SPEECH-RATE-DEFAULT-135-01` (P1)**: `LiveSpeechRatePolicy` 기본값 `1.35×` 유지·고정 · `label("1.5")="1.5× (씹힘 주의)"` · `label("1.65")="1.65× (씹힘 주의)"`(`SpeechRateHintV188`) · 값 자체·기존 저장값(`1.5`/`1.65`) 유지 · 설정 안내 문구 갱신.
+- **🟩 `v1.8.8-GLASSES-GREEN-RECT-FW-LEVEL-01` (P0)**: 추측 수정 없음. `docs/translator-v1-8-7-green-rect-diff.md` 에 v1.8.7 실기기 진단 실측 기록 추가 — `Br0.07/0.07 f 0` · `검정 비트맵`(D14) · `밝은 패턴`(D16) · 밝기 100% 모두 녹색 배경 재현 → 배제 완료 목록 갱신, 다음은 패키지명/화이트리스트·펌웨어 및 `adb` `dumpsys window`·`SurfaceFlinger` 비교. 진단 모드(`HudDiagV187`) 기본 `off` 유지.
+- 검증: JVM **554건(debug)/554건(release)=1,108건 0 fail** (기준 543×2=1,086 + 신규 11×2: `V188SharedFeatureTest` 4 · `V188PhoneAuditTest` 5 · `V188GlassesTest` 2). `HudOverlapChecker` 겹침 0 · 실제 `HudView.onDraw` PNG `/workspace/downloads/balni_translator_v1_8_8/hud_v1_8_8_waiting_version.png`(대기 순검정 300,006/307,200=97.66% · `v1.8.8 · b21` · alpha<255 0 · stray 0). 서명 `e1044484…7a8462` 유지(versionCode 21 / versionName 1.8.8 · 폰 19,955,583B `2f664683…36b25c63` · 안경 6,864,200B `d3c6bbcf…56f08a10`). 실제 재시작 후 `es` 유지·듣는 중 보조 판별·설정 라벨 체감·녹색 사각형은 미확인(adb 0대).
+
+
 ## v1.8.7 (2026-12-31) — versionCode 20 · 자동인식 언어 고정(ja) 수정 · 전 언어 순수 한글 발음 1줄/균형 2줄 · 배속 1.35× 기본·50ms 청크 기본 ON·16ms 자막 · 안경 녹색 사각형 심층 대조+진단 모드
 
 ### 실기기 v1.8.6 제보 4건(자동인식 ja 고정 P0 · 한자 발음 P1 · 속도 P1 · 녹색 사각형 P0)
