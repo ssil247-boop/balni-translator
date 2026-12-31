@@ -95,6 +95,13 @@ import com.balni.translator.shared.v18.TtsSentenceQueue
 import com.balni.translator.shared.v18.TurnOverrideGuardPolicy
 import com.balni.translator.shared.v183.LiveCloseReasonPolicy
 import com.balni.translator.shared.v185.LiveTurnPolicy
+import com.balni.translator.shared.v186.KanaHangulV186
+import com.balni.translator.shared.v186.LiveAudioTuningV186
+import com.balni.translator.shared.v186.LiveDualPrewarmPolicy
+import com.balni.translator.shared.v186.LiveLatencyTracker
+import com.balni.translator.shared.v186.LiveSpeechRatePolicy
+import com.balni.translator.shared.v186.LiveSubtitleThrottleV186
+import com.balni.translator.shared.v186.MineTurnAudioPolicy
 import com.balni.translator.shared.usage.UsageMeter
 import com.balni.translator.shared.usage.UsageTracker
 import java.io.ByteArrayOutputStream
@@ -256,6 +263,19 @@ object TranslatorRuntime {
     @Volatile private var liveGeneration: Int = 0
     /** v1.8.5 B5: Live 입력 원문(`inputTranscription`) 누적 — 상대 외국어 원문 · 내 말 한국어 원문 */
     private var liveInputAcc: StringBuilder? = null
+    /** v1.8.6 ①: 이중 Live 세션 프리웜 — 반대 턴 세션(웜)과 활성/웜 세션 id */
+    private var liveWarmClient: GeminiLiveClient? = null
+    private var liveWarmTarget: String = ""
+    @Volatile private var liveWarmReady: Boolean = false
+    @Volatile private var liveActiveCid: Int = 0
+    private var liveWarmCid: Int = 0
+    private var liveClientSeq: Int = 0
+    /** 웜 세션이 거부(무료 티어 동시 세션 제한 등)되면 이번 세션은 단일 세션으로 계속한다 */
+    @Volatile private var livePrewarmDegraded: Boolean = false
+    /** v1.8.6 ④: 실시간 지연 계측 — 첫 글자 · 첫 음성 · 백로그(ms) */
+    private val liveLatency = LiveLatencyTracker()
+    /** v1.8.6 ⑨: 한자 독음 경량 보강 세대 — 늦은 응답이 새 자막을 덮지 않게 */
+    private var liveReadingSeq: Int = 0
     /** v1.7.3-CONTINUOUS-TRANSLATE-DEFER-REPLY-01: 진행 중인 요청이 분할 중간 조각인가 */
     private var pendingPartIntermediate: Boolean = false
     /** v1.7.3: 폰 마이크 VAD 가 상대 발화를 계속 듣고 있는지(서비스에서 보고) */
@@ -266,8 +286,9 @@ object TranslatorRuntime {
     @Volatile var streamingPreview: String = ""
         private set
     /** v1.8.2 LIVE-AUDIO-LOW-LATENCY-01: 스트리밍 부분 자막 최소 간격 200ms → 80ms(SPP 폭주 방지 최소 상한) */
+    /** v1.8.6 ② `LIVE-SUBTITLE-THROTTLE-30MS-01`: 80ms → 35ms (최신값 병합·세대 가드 유지) */
     private val streamingThrottle = com.balni.translator.shared.turn.HudSendThrottle(
-        com.balni.translator.shared.v182.LiveLowLatencyPolicy.PARTIAL_THROTTLE_MS
+        LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS
     )
     /** v1.8.2: 스로틀에 걸려 못 보낸 마지막 부분 자막을 창 끝에 보내기 위한 예약 */
     private var livePartialFlush: Runnable? = null
@@ -1735,7 +1756,7 @@ object TranslatorRuntime {
                 if (ttsText.isNotBlank()) {
                     TranslatorService.speak(
                         appContext, ttsText,
-                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                        rate = ttsRate(),
                         lang = lang,
                         pitch = TtsVoice.pitch(prefs.ttsVoice),
                         fallbackText = r.pronunciationHangul
@@ -1763,7 +1784,7 @@ object TranslatorRuntime {
                         for (sentence in toRead) {
                             TranslatorService.speak(
                                 appContext, sentence,
-                                rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                                rate = ttsRate(),
                                 lang = "ko",
                                 pitch = TtsVoice.pitch(prefs.ttsVoice),
                                 append = !firstTts
@@ -2227,7 +2248,7 @@ object TranslatorRuntime {
             if (ttsText.isNotBlank()) {
                 TranslatorService.speak(
                     appContext, ttsText,
-                    rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                    rate = ttsRate(),
                     lang = lang,
                     pitch = TtsVoice.pitch(prefs.ttsVoice),
                     fallbackText = r.pronunciationHangul
@@ -2781,7 +2802,7 @@ object TranslatorRuntime {
                 // v1.7.2-DIRECT-SPEAK-TTS-LANG-01: [직접 말하기] TTS 가 한국어 음성이 아니라 현지어 lang 으로 읽는다
                 TranslatorService.speak(
                     appContext, ttsText,
-                    rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                    rate = ttsRate(),
                     lang = activeTargetLang(),
                     pitch = TtsVoice.pitch(prefs.ttsVoice),
                     fallbackText = custom.pronunciation
@@ -2883,7 +2904,7 @@ object TranslatorRuntime {
                 replyHandoffPending = true
                 val started = TranslatorService.speak(
                     appContext, speakText,
-                    rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                    rate = ttsRate(),
                     lang = lang,
                     pitch = TtsVoice.pitch(prefs.ttsVoice),
                     fallbackText = r.pronunciationHangul,
@@ -2909,7 +2930,7 @@ object TranslatorRuntime {
                 if (ttsText.isNotBlank()) {
                     TranslatorService.speak(
                         appContext, ttsText,
-                        rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                        rate = ttsRate(),
                         lang = lang,
                         pitch = TtsVoice.pitch(prefs.ttsVoice),
                         fallbackText = r.pronunciationHangul
@@ -3413,7 +3434,7 @@ object TranslatorRuntime {
             if (ttsText.isBlank()) return
             val started = TranslatorService.speak(
                 appContext, ttsText,
-                rate = TtsVoice.speedRate(prefs.ttsSpeed),
+                rate = ttsRate(),
                 lang = lang,
                 pitch = TtsVoice.pitch(prefs.ttsVoice),
                 fallbackText = r.pronunciationHangul,
@@ -3471,11 +3492,22 @@ object TranslatorRuntime {
      * v1.8.5 B2 `v1.8.5-LIVE-TARGET-LANG-BY-TURN-01`: 세대(gen)별 Live 리스너.
      * 턴이 바뀌어 새 `setup` 으로 재연결하면 세대가 올라가고, **이전 세대의 자막·오디오·오류·종료 콜백은 모두 무시**된다.
      */
-    private fun liveListenerFor(gen: Int): GeminiLiveClient.Listener = object : GeminiLiveClient.Listener {
+    private fun liveListenerFor(gen: Int, cid: Int): GeminiLiveClient.Listener = object : GeminiLiveClient.Listener {
+        /** 지금 이 콜백의 클라이언트가 주(활성) 세션인가 — 웜 세션은 setupComplete 만 기록하고 출력은 버린다 */
+        private fun isActive(): Boolean = cid == liveActiveCid
+        private fun isKnown(): Boolean = cid == liveActiveCid || cid == liveWarmCid
+
         override fun onSetupComplete() {
             if (gen != liveGeneration) return
+            if (!isKnown()) return
+            if (!isActive()) {
+                // v1.8.6 ①: 웜 세션 준비 완료 — 턴이 바뀌면 재연결 없이 즉시 승격한다
+                liveWarmReady = true
+                return
+            }
             main.post {
                 if (gen != liveGeneration) return@post
+                if (!isActive()) return@post
                 if (!liveActive) return@post
                 liveStatus = "실시간 동시통역 연결됨"
                 liveReconnectAttempts = 0
@@ -3487,55 +3519,126 @@ object TranslatorRuntime {
 
         override fun onText(text: String, turnComplete: Boolean) {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveText(text, turnComplete) }
+            if (!isActive()) return
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveText(text, turnComplete) }
         }
 
         override fun onInput(text: String) {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveInputText(text) }
+            if (!isActive()) return
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveInputText(text) }
         }
 
         override fun onInterrupted() {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveInterrupted() }
+            if (!isActive()) return
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveInterrupted() }
         }
 
         override fun onAudio(base64: String, mimeType: String) {
             // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 정지·폴백·세션 종료 뒤 늦게 도착한 Live 오디오는 재생하지 않는다
             // v1.8.3: 텍스트 직접 입력 등 기존 방식 요청이 진행 중이면 Live 출력과 겹치지 않게 쉰다
             if (gen != liveGeneration) return
+            if (!isActive()) return
             if (!liveActive || !sessionActive || pendingRequest) return
+            // v1.8.6 ⑧ `MINE-TURN-NO-GLASSES-AUDIO-01`: 내 말(me) 턴이면 설정에 따라 안경 스피커로 내보내지 않는다
+            val mineNow = LiveTurnPolicy.isMineSession(liveSetupTarget)
+            if (MineTurnAudioPolicy.shouldSilence(mineNow, prefs.mineTurnAudioMode)) return
+            liveLatency.onFirstAudio(System.currentTimeMillis())
+            liveAudioPlayer?.configureOutput(MineTurnAudioPolicy.preferBuiltinSpeaker(mineNow, prefs.mineTurnAudioMode))
             liveAudioPlayer?.play(base64, mimeType)
         }
 
         override fun onGoAway(timeLeftMs: Long) {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveGoAway(timeLeftMs) }
+            if (!isActive()) return
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveGoAway(timeLeftMs) }
         }
 
         override fun onResumption(handle: String) {
             if (gen != liveGeneration) return
+            if (!isActive()) return
             liveResumptionHandle = handle
         }
 
         override fun onError(code: Int, message: String) {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveError(code, message) }
+            if (!isKnown()) return
+            if (!isActive()) {
+                // v1.8.6 ①: 웜 세션 거부(무료 티어 동시 세션 제한 등) → 웜만 닫고 단일 세션으로 계속
+                if (LiveDualPrewarmPolicy.shouldFallbackToSingle(code) && cid == liveWarmCid) {
+                    livePrewarmDegraded = true
+                    liveWarmReady = false
+                    val c = liveWarmClient
+                    liveWarmClient = null
+                    liveWarmCid = 0
+                    try { c?.close() } catch (_: Exception) {}
+                    main.post { if (gen == liveGeneration) { notice = LiveDualPrewarmPolicy.SINGLE_FALLBACK_NOTICE; notifyListeners() } }
+                }
+                return
+            }
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveError(code, message) }
         }
 
         override fun onClosed(reason: String) {
             if (gen != liveGeneration) return
-            main.post { if (gen == liveGeneration) onLiveClosed(reason) }
+            if (cid == liveWarmCid && !isActive()) {
+                // 웜 세션 종료 — 주 세션은 그대로 두고 웜 상태만 비운다
+                main.post { if (gen == liveGeneration && cid == liveWarmCid) { liveWarmReady = false; liveWarmClient = null } }
+                return
+            }
+            if (!isActive()) return
+            main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveClosed(reason) }
         }
     }
 
     /** v1.8.5: 세대를 올리고 새 Live 클라이언트를 만든다 — 이전 세대의 콜백은 전부 버려지게 된다 */
     private fun newLiveClient(key: String, target: String, handle: String) {
+        stopLiveClientOnly()
         val gen = ++liveGeneration
+        val cid = ++liveClientSeq
+        liveActiveCid = cid
         liveSetupTarget = target
-        val client = GeminiLiveClient(key, target, "ko", liveListenerFor(gen))
+        // v1.8.6 ③: 청크 100ms(기본)·50ms 토글 · 백로그 300ms(기본)·600ms 토글
+        val client = GeminiLiveClient(
+            key, target, "ko", liveListenerFor(gen, cid),
+            LiveAudioTuningV186.frameMsFor(prefs.liveFastChunk50On),
+            LiveAudioTuningV186.maxBacklogMsFor(prefs.liveLowBacklogOn)
+        )
         liveClient = client
         client.connect(handle)
+    }
+
+    /**
+     * v1.8.6 ① `LIVE-DUAL-SESSION-PREWARM-01`: 반대 턴 Live 세션(웜)을 미리 연결해 둔다(옵션, 기본 OFF).
+     * 오디오는 활성 세션에만 보내므로 웜 세션은 조용히 대기하고, 턴이 바뀌면 재연결 없이 즉시 승격한다.
+     */
+    private fun startWarmSession(key: String) {
+        if (!prefs.dualLivePrewarmOn || livePrewarmDegraded) return
+        val warm = LiveDualPrewarmPolicy.warmTargetFor(liveSetupTarget, activeTargetLang())
+        if (warm == liveSetupTarget) return
+        val existing = liveWarmClient
+        if (existing != null && liveWarmTarget == warm && existing.isRunning()) return
+        stopWarmClientOnly()
+        val cid = ++liveClientSeq
+        liveWarmCid = cid
+        liveWarmTarget = warm
+        liveWarmReady = false
+        val client = GeminiLiveClient(
+            key, warm, "ko", liveListenerFor(liveGeneration, cid),
+            LiveAudioTuningV186.frameMsFor(prefs.liveFastChunk50On),
+            LiveAudioTuningV186.maxBacklogMsFor(prefs.liveLowBacklogOn)
+        )
+        liveWarmClient = client
+        client.connect("")
+    }
+
+    private fun stopWarmClientOnly() {
+        liveWarmCid = 0
+        liveWarmReady = false
+        val c = liveWarmClient
+        liveWarmClient = null
+        try { c?.close() } catch (_: Exception) {}
     }
 
     /**
@@ -3556,8 +3659,6 @@ object TranslatorRuntime {
 
     /** v1.8.5: 턴 전환 재연결 — 이전 세대 오디오·자막 폐기 → 재개 핸들 버리고 새 `setup` */
     private fun reconnectLiveForTurn(desired: String) {
-        liveGeneration++
-        liveResumptionHandle = ""
         liveTextAcc = null
         liveInputAcc = null
         streamingPreview = ""
@@ -3570,6 +3671,31 @@ object TranslatorRuntime {
         lastSubtitle = null
         glassesLink?.broadcast(TranslatorCodec.encodeClear())
         try { liveAudioPlayer?.flush() } catch (_: Exception) {}
+        liveLatency.reset()
+        liveReadingSeq++
+        // v1.8.6 ① `LIVE-DUAL-SESSION-PREWARM-01`: 준비된 반대 턴 세션이 있으면 재연결(1~2초 공백) 없이 즉시 승격
+        if (prefs.dualLivePrewarmOn && !livePrewarmDegraded && liveWarmClient != null &&
+            LiveDualPrewarmPolicy.canPromote(liveWarmReady, liveWarmTarget, desired)
+        ) {
+            val oldClient = liveClient
+            val oldCid = liveActiveCid
+            val oldTarget = liveSetupTarget
+            val oldUsable = oldClient?.isRunning() == true
+            liveClient = liveWarmClient
+            liveActiveCid = liveWarmCid
+            liveSetupTarget = desired
+            liveResumptionHandle = ""
+            liveWarmClient = if (oldUsable) oldClient else null
+            liveWarmCid = if (oldUsable) oldCid else 0
+            liveWarmTarget = oldTarget
+            liveWarmReady = oldUsable && oldClient?.setupComplete == true
+            liveStatus = "실시간 동시통역 연결됨"
+            notice = LiveDualPrewarmPolicy.PROMOTE_NOTICE
+            sendStatus(); notifyListeners()
+            return
+        }
+        liveGeneration++
+        liveResumptionHandle = ""
         liveSetupTarget = desired
         reconnectLiveNow()
         notice = LiveTurnPolicy.turnSwitchNotice(desired, UiPolicy.langLabel(liveSetupTarget))
@@ -3590,6 +3716,7 @@ object TranslatorRuntime {
             return
         }
         stopLiveClientOnly()
+        stopWarmClientOnly()
         liveActive = true
         liveSessionStartedAtMs = now
         liveLastActivityAtMs = now
@@ -3599,12 +3726,19 @@ object TranslatorRuntime {
         liveIdleClosed = false
         liveLastCloseReason = ""
         liveStatus = "연결 중…"
-        if (liveAudioPlayer == null) liveAudioPlayer = LiveAudioPlayer()
+        livePrewarmDegraded = false
+        liveLatency.reset()
+        liveReadingSeq++
+        if (liveAudioPlayer == null) liveAudioPlayer = LiveAudioPlayer(appContext)
+        // v1.8.6 ⑤: 번역 음성 배속(기본 1.15×) — AudioTrack.setPlaybackParams
+        liveAudioPlayer?.speechRate = LiveSpeechRatePolicy.rate(prefs.liveSpeechRate)
         // v1.8.5 `LIVE-TARGET-LANG-BY-TURN-01`: v1.8.4 까지 `activeTargetLang()`(예 ja) 고정 → 턴에 맞춰 상대 차례는 ko
         val desired = LiveTurnPolicy.targetForTurn(turnMachine.turn, activeTargetLang())
         liveTextAcc = null
         liveInputAcc = null
         newLiveClient(key, desired, LiveTurnPolicy.resumptionHandleFor(liveSetupTarget, desired, liveResumptionHandle))
+        // v1.8.6 ①: 이중 세션 프리웜(옵션 ON 일 때만) — 반대 턴 세션을 미리 연결
+        startWarmSession(key)
         startLiveWatch()
         notice = "실시간 동시통역(제미나이 라이브) 연결 중…"
         notifyListeners()
@@ -3614,14 +3748,19 @@ object TranslatorRuntime {
     fun stopLiveTranslator() {
         liveActive = false
         liveGeneration++
+        liveActiveCid = 0
         liveSetupTarget = ""
         liveInputAcc = null
         liveStatus = ""
         liveRenewAtMs = 0L
         liveTextAcc = null
         liveIdleClosed = false
+        livePrewarmDegraded = false
+        liveLatency.reset()
+        liveReadingSeq++
         main.removeCallbacks(liveWatch)
         stopLiveClientOnly()
+        stopWarmClientOnly()
         // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 재생기의 오디오 버퍼까지 즉시 비우고 놓는다
         try { liveAudioPlayer?.release() } catch (_: Exception) {}
         liveAudioPlayer = null
@@ -3646,6 +3785,11 @@ object TranslatorRuntime {
             if (!sessionActive || !liveActive) return
             // v1.8.5: 5초마다 턴과 Live 대상 언어가 어긋나 있지 않은지 안전망 점검(누락된 턴 전환 보정)
             syncLiveTargetWithTurn()
+            // v1.8.6 ①: 웜 세션이 끊겨 있으면 다시 준비(옵션 ON · 단일 폴백 아님)
+            if (liveActive && liveClient != null && prefs.dualLivePrewarmOn && !livePrewarmDegraded && liveWarmClient == null) {
+                val k = prefs.geminiApiKey
+                if (k.isNotBlank()) startWarmSession(k)
+            }
             val now = System.currentTimeMillis()
             when {
                 liveRenewAtMs > 0L && now >= liveRenewAtMs -> renewLiveConnection()
@@ -3670,6 +3814,9 @@ object TranslatorRuntime {
         liveLastActivityAtMs = now
         val c = liveClient
         if (c != null && c.isRunning()) {
+            // v1.8.6 ④: 발화 시작 시각 · 현재 백로그(ms) 실측
+            liveLatency.onSpeechAudio(now)
+            liveLatency.onBacklog(c.backlogMs())
             c.sendAudio(pcm, offset, length)
             return
         }
@@ -3685,6 +3832,8 @@ object TranslatorRuntime {
         liveLastActivityAtMs = System.currentTimeMillis()
         val acc = liveTextAcc ?: StringBuilder().also { liveTextAcc = it }
         if (text.isNotBlank()) {
+            // v1.8.6 ④: 발화 시작 → 첫 자막 수신까지 실측
+            liveLatency.onFirstText(System.currentTimeMillis())
             acc.append(text)
             showLivePartial(acc.toString())
         }
@@ -3745,11 +3894,14 @@ object TranslatorRuntime {
         val lang = activeTargetLang()
         val mine = LiveTurnPolicy.isMineSession(liveSetupTarget)
         val badge = (if (mine) UiPolicy.myBadge(lang) else UiPolicy.otherBadge(lang)) + LiveTurnPolicy.liveBadgeSuffix()
+        // v1.8.6 ⑨ `LIVE-MINE-HANGUL-PRONUNCIATION-01`: 내 말 Live 결과에도 한글 발음(가나 → 한글 즉시 변환)을 붙인다
+        val pronLive = if (mine) liveHangulReading(clean) else ""
         val sub = SubtitleMessage(
             id = "live-$now",
             mode = if (mine) HudMode.MY_PRON else HudMode.OTHER_KO,
-            main = clean.take(300),
+            main = if (mine) pronLive.ifBlank { clean.take(300) } else clean.take(300),
             original = if (mine) clean.take(300) else liveInputAcc?.toString().orEmpty().take(300),
+            pronunciation = pronLive,
             badge = badge,
             fontSize = prefs.fontSizeKey,
             maxLines = Prefs.linesForFontKey(prefs.fontSizeKey),
@@ -3806,6 +3958,9 @@ object TranslatorRuntime {
         val inputText = liveInputAcc?.toString()?.trim().orEmpty()
         liveInputAcc = null
         liveTextAcc = null
+        // v1.8.6 ⑨ `LIVE-MINE-HANGUL-PRONUNCIATION-01`: 내 말 Live 결과에는 한글 발음이 없으므로(서버 필드 없음)
+        //  가나 → 한글 즉시 변환으로 채우고, 한자가 남으면 경량 보강 호출로 이어서 채운다
+        val pronHangul = if (mine) liveHangulReading(text) else ""
         val r = if (mine) TranslationResult(
             requestId = "live-$now",
             direction = Direction.KO_TO_TARGET,
@@ -3813,7 +3968,8 @@ object TranslatorRuntime {
             targetText = text,
             confidence = 1.0,
             model = LiveEndpointPolicy.MODEL,
-            engine = "gemini-live"
+            engine = "gemini-live",
+            pronunciationHangul = pronHangul
         ) else TranslationResult(
             requestId = "live-$now",
             direction = Direction.TARGET_TO_KO,
@@ -3840,7 +3996,9 @@ object TranslatorRuntime {
         retainedStrip = KeyStripPolicy.retain(retainedStrip, extracted)
         stripText = retainedStrip.text
         val badge = (if (mine) UiPolicy.myBadge(lang) else UiPolicy.otherBadge(lang)) + LiveTurnPolicy.liveBadgeSuffix()
-        val pages = buildPages(r, text, badge, "실시간 번역", false, now)
+        // v1.8.6 ⑨: 내 말이면 mainRaw = 한글 발음(가나 변환본) — 안경 MY_PRON 3줄(한국어 / 일본어 / 한글 발음)
+        val mainRaw = if (mine) HangulPronunciation.forHud(text, pronHangul) else text
+        val pages = buildPages(r, mainRaw, badge, "실시간 번역", false, now)
         pendingPages = pages
         pageIndex = 0
         pages.firstOrNull()?.let {
@@ -3849,9 +4007,71 @@ object TranslatorRuntime {
         }
         appendSessionLog(r, isMine = mine, lang = lang, now = now)
         saveRecentResult(r, badge, now)
+        // v1.8.6 ④: 이 문장 완료 — 다음 발화부터 지연을 새로 잰다
+        liveLatency.onTurnComplete()
+        // v1.8.6 ⑨: 한자가 남은 내 말 결과는 경량 보강 호출로 한자 독음까지 채운다(가나 변환본은 이미 표시됨)
+        if (mine) requestKanjiReadingIfNeeded(text, lang)
         sendStatus()
         notifyListeners()
     }
+
+    /** v1.8.6 ⑨: 가나 → 한글 독음 즉시 변환 — 한글 음절이 나올 때만 쓴다(아니면 빈 문자열) */
+    private fun liveHangulReading(text: String): String {
+        val converted = KanaHangulV186.transcribe(text)
+        if (!KanaHangulV186.hasHangulReading(converted)) return ""
+        return HangulPronunciation.normalize(converted)
+    }
+
+    /** v1.8.6 ⑨: 한자 독음 경량 보강 — 한자 포함 일본어 결과일 때만 1회(6초 타임아웃, 실패는 조용히 넘어감) */
+    private fun requestKanjiReadingIfNeeded(japaneseText: String, lang: String) {
+        if (!KanaHangulV186.needsReadingHint(japaneseText, lang)) return
+        val key = prefs.geminiApiKey
+        if (key.isBlank()) return
+        val seq = ++liveReadingSeq
+        val gen = liveGeneration
+        val model = currentModel()
+        Thread({
+            try {
+                val client = GeminiClient(key, model, idempotency)
+                val res = client.callRaw(KanaHangulV186.buildReadingRequestJson(japaneseText), readTimeoutMs = 6_000)
+                if (!res.ok) return@Thread
+                val reading = KanaHangulV186.parseReadingText(res.text)
+                if (reading.isBlank()) return@Thread
+                main.post { if (seq == liveReadingSeq && gen == liveGeneration) applyLiveReadingHint(japaneseText, reading) }
+            } catch (_: Throwable) {
+            }
+        }, "balni-reading-hint").apply { isDaemon = true }.start()
+    }
+
+    /** v1.8.6 ⑨: 한자 독음 보강 결과를 지금 내 말 자막(안경·폰)에 덧입힌다 — 문장이 바뀌었으면 버린다 */
+    private fun applyLiveReadingHint(japaneseText: String, reading: String) {
+        val r = lastResult ?: return
+        if (r.engine != "gemini-live" || r.direction != Direction.KO_TO_TARGET) return
+        if (r.targetText.trim() != japaneseText.trim()) return
+        val updated = r.copy(pronunciationHangul = reading)
+        lastResult = updated
+        val badge = UiPolicy.myBadge(activeTargetLang()) + LiveTurnPolicy.liveBadgeSuffix()
+        val pages = buildPages(updated, HangulPronunciation.forHud(updated.targetText, reading), badge, "실시간 번역", false, System.currentTimeMillis())
+        pendingPages = pages
+        pageIndex = 0
+        pages.firstOrNull()?.let {
+            lastSubtitle = it
+            glassesLink?.broadcastAndRemember(TranslatorCodec.encodeSubtitle(it))
+        }
+        notifyListeners()
+    }
+
+    /** v1.8.6 ④: 폰 상태 줄 지연 계측 한 줄 — `첫 글자 420ms · 첫 음성 810ms · 백로그 96ms` */
+    fun liveLatencyLine(): String = if (liveActive) liveLatency.line() else ""
+
+    /** v1.8.6 ⑤: 번역 음성 배속 설정이 바뀌면 지금 재생기에 바로 적용 */
+    fun onSpeechRateChanged() {
+        liveAudioPlayer?.speechRate = LiveSpeechRatePolicy.rate(prefs.liveSpeechRate)
+        notifyListeners()
+    }
+
+    /** v1.8.6 ⑤: 비-Live TTS 배속 — 기존 TTS 속도 설정 × Live 배속(TextToSpeech.setSpeechRate 로 전달) */
+    private fun ttsRate(): Float = LiveSpeechRatePolicy.combinedTtsRate(TtsVoice.speedRate(prefs.ttsSpeed), prefs.liveSpeechRate)
 
     private fun onLiveGoAway(timeLeftMs: Long) {
         if (!liveActive) return
@@ -3923,6 +4143,8 @@ object TranslatorRuntime {
         val handle = LiveTurnPolicy.resumptionHandleFor(liveSetupTarget, desired, liveResumptionHandle)
         liveResumptionHandle = handle
         newLiveClient(key, desired, handle)
+        // v1.8.6 ①: 재연결 때도 웜 세션 준비(옵션 ON)
+        startWarmSession(key)
         liveStatus = "다시 연결 중…"
     }
 
@@ -3936,9 +4158,13 @@ object TranslatorRuntime {
     private fun fallbackFromLive(message: String, blockMs: Long) {
         liveActive = false
         liveGeneration++
+        liveActiveCid = 0
         liveSetupTarget = ""
         liveInputAcc = null
         liveStatus = ""
+        livePrewarmDegraded = false
+        liveLatency.reset()
+        liveReadingSeq++
         streamingPreview = ""
         streamingThrottle.reset()
         pendingStreamPartial = null
@@ -3951,6 +4177,7 @@ object TranslatorRuntime {
         liveIdleClosed = false
         main.removeCallbacks(liveWatch)
         stopLiveClientOnly()
+        stopWarmClientOnly()
         // v1.8.1 STOP-FLUSH-TTS-QUEUE-01: 폴백 시 재생 버퍼까지 즉시 비운다 — 뒤늦은 오디오 버스트 방지
         try { liveAudioPlayer?.release() } catch (_: Exception) {}
         liveAudioPlayer = null

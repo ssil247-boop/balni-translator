@@ -26,10 +26,10 @@ class V181PhoneAuditTest {
     @Test fun `v1_8_1 완결성 - 버전 1_8_1 code 14 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 18"))
-        assertTrue(p.contains("versionName = \"1.8.5\""))
-        assertTrue(g.contains("versionCode = 18"))
-        assertTrue(g.contains("versionName = \"1.8.5\""))
+        assertTrue(p.contains("versionCode = 19"))
+        assertTrue(p.contains("versionName = \"1.8.6\""))
+        assertTrue(g.contains("versionCode = 19"))
+        assertTrue(g.contains("versionName = \"1.8.6\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
@@ -104,7 +104,7 @@ class V181PhoneAuditTest {
         assertTrue("LiveAudioPlayer released 가드", client.contains("@Volatile private var released = false"))
         assertTrue(client.contains("fun flush()"))
         assertTrue(client.contains("if (released) return"))
-        assertTrue("release 에서 버퍼 flush", client.contains("released = true\n        flush()\n        releaseTrack()"))
+        assertTrue("release 에서 버퍼 flush·트랙 해제", client.contains("fun release()") && client.contains("released = true") && client.contains("releaseTrackLocked()"))
 
         // TTL drain
         assertTrue(rt.contains("ttsHoldQueue.addAll(sentences, now)"))

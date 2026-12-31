@@ -130,14 +130,23 @@ class BoundedSendQueue<T>(private val capacity: Int = LiveSendQueuePolicy.CAPACI
         return dropped
     }
 
-    /** 항목이 들어올 때까지 최대 [timeoutMs] 기다린다 — 없으면 null */
+    /**
+     * 항목이 들어올 때까지 최대 [timeoutMs] 기다린다 — 없으면 null.
+     * v1.8.6 `CRASH-FREEZE-GUARD-AND-LOG-01`: `lock.wait` 의 `InterruptedException` 을 잡지 않으면,
+     *  연결을 닫을 때 `senderThread.interrupt()` 가 부른 인터럽트가 `gemini-live-send` 스레드를 그대로 죽여
+     *  **앱 프로세스가 크래시**(턴 전환 순간 다운 증세의 확정 경로)한다 → 잡아서 null 로 돌려준다.
+     */
     fun poll(timeoutMs: Long): T? {
         synchronized(lock) {
             var remaining = timeoutMs
             while (items.isEmpty()) {
                 if (remaining <= 0L) return null
                 val start = System.currentTimeMillis()
-                lock.wait(remaining)
+                try {
+                    lock.wait(remaining)
+                } catch (_: InterruptedException) {
+                    return null
+                }
                 remaining -= (System.currentTimeMillis() - start)
             }
             return items.removeFirst()

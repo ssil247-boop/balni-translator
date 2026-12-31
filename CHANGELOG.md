@@ -1,5 +1,20 @@
 # 변경 기록 (Balni 양방향 통역)
 
+## v1.8.6 (2026-12-31) — versionCode 19 · 턴 전환 프리웜 · 자막 35ms · 배속 1.15× · 내 말 한글 발음 · 다운(턴 전환) 수정 · 안경 녹색 사각형 3개 A/B
+
+### 실기기 제보 5건(다운 P0 · 녹색 사각형 P0 · 배속 · 내 말 소리 · 한글 발음) + 속도 4건 + 프리웜 1건 = 9건
+- **⚡ `v1.8.6-LIVE-DUAL-SESSION-PREWARM-01` (P1)**: 이중 Live 세션 프리웜(설정 토글, 기본 OFF) — `LiveDualPrewarmPolicy` · 반대 턴 웜 세션 미리 연결(`startWarmSession`) · 오디오는 활성 세션만 · 턴 전환 시 준비된 웜 세션 즉시 승격(`liveClient ↔ liveWarmClient`, `liveActiveCid`) · 웜 거부/오류 시 단일 세션 자동 폴백(`livePrewarmDegraded`).
+- **🧾 `v1.8.6-LIVE-SUBTITLE-THROTTLE-30MS-01` (P1)**: 부분 자막 최소 간격 80ms → 35ms(`LiveSubtitleThrottleV186` · 최신값 병합·trailing flush·세대 가드 유지).
+- **🔊 `v1.8.6-LIVE-AUDIO-LOW-BACKLOG-01` (P1)**: 재생 백로그 상한 600ms → 300ms(설정 토글) · 공식 100ms(3,200B) 청크 유지 + 50ms(1,600B) 실험 토글(`LiveAudioTuningV186`).
+- **📊 `v1.8.6-LIVE-LATENCY-TELEMETRY-01` (P2)**: `LiveLatencyTracker` — 첫 글자 · 첫 음성 · 백로그(ms) 실측을 폰 상태 줄에 표시.
+- **🗣️ `v1.8.6-LIVE-SPEECH-PACE-SPEEDUP-01` (P1)**: `LiveAudioPlayer` `PlaybackParams().setSpeed(rate).setPitch(1.0f)` — 1.0/1.15(기본)/1.25/1.35× · 미지원 1.0× 폴백 · 비-Live `TextToSpeech.setSpeechRate` 연동(`ttsRate()`) · Live `systemInstruction` 간결 구어체 지시문(`LiveSpeechRatePolicy.conciseStyleClause()`).
+- **👓 `v1.8.6-GLASSES-GREEN-RECT-REMAINING-3-AB-01` (P0)**: D8 `assembleDebug` 안경 A/B APK 별도 빌드·업로드(같은 서명 · `application-debuggable` · `baseline.prof` 없음) · D10 `HudActivity` `btClient.start()`·배터리·밝기 동기화를 첫 프레임 뒤 `window.decorView.post { runDeferredInit() }` 로 지연(내비와 동일) · D2 밝기 폴백을 내비 곡선(주간 1.0 / 야간 0.40, `GlassesBrightnessCurveV186`)으로. 실기기 육안 확인 전.
+- **🛡️ `v1.8.6-CRASH-FREEZE-GUARD-AND-LOG-01` (P0)**: `BoundedSendQueue.poll` 의 `lock.wait()` `InterruptedException` 미처리 → 턴 전환 시 `senderThread.interrupt()` 가 `gemini-live-send` 스레드를 uncaught 예외로 죽여 앱 크래시하던 확정 경로 수정(poll 캐치 · `sendLoop` `catch (Throwable)`) · `LiveAudioPlayer` 전면 락 · `flush()` pause+flush(stop 제거) · 해제 트랙 재사용 `IllegalStateException` 가드 · `audioPlayback` 실행 거부 조각 버림 · `CrashRecorder.entryCount/restartNotice` + 메인 상단 재기동 크래시 안내(`CrashNoticePolicy`).
+- **🔇 `v1.8.6-MINE-TURN-NO-GLASSES-AUDIO-01` (P1)**: `MineTurnAudioPolicy` — 내 말(`me`) 턴 `끄기(자막만)`(기본)/`폰 스피커만(상대방용)`(`setPreferredDevice(TYPE_BUILTIN_SPEAKER)` · 실패 시 음소거)/`안경 스피커` · 상대 턴은 기존 안경 스피커.
+- **🔤 `v1.8.6-LIVE-MINE-HANGUL-PRONUNCIATION-01` (P1)**: `KanaHangulV186` 가나→한글 즉시 변환기 + 한자 독음 경량 보강(`buildReadingRequestJson`/`parseReadingText`, 6초 타임아웃, 세대 가드) → Live `me` 결과 `pronunciationHangul`·`SubtitleMessage.pronunciation` → 안경 MY_PRON 3줄(한국어/일본어/한글 발음).
+- 검증: JVM **528건(debug)/528건(release)=1,056건 0 fail** (기준 505×2=1,010 + 신규 23×2: `V186SharedFeatureTest` 12 · `V186PhoneAuditTest` 9 · `V186GlassesTest` 3). `HudOverlapChecker` 겹침 0 · `HudView.onDraw` 렌더 PNG 4장 `/workspace/downloads/balni_translator_v1_8_6/`(대기 순검정 97.66% · 내 말 3줄 91.66% · alpha<255 0 · `v1.8.6 · b19`). 서명 `e1044484…7a8462` 유지(versionCode 19 / versionName 1.8.6 · 폰 19,920,531B `0ed7ed32…dd998595` · 안경 6,824,236B `9c5d9fe8…55d35368` · 안경 debug A/B 8,162,337B `e4a1fc8e…e13306c04a`). 실제 턴 전환 다운 해소·안경 녹색 사각형 A/B·배속 음질·폰 스피커 라우팅·한자 독음 품질은 미확인(adb 0대).
+
+
 ## v1.8.5 (2026-12-31) — versionCode 18 · Live 번역 대상을 턴에 맞게(상대=한국어·나=현지어) · 안경 밝기 0.02 제거 · 외국어 실시간 음성+한국어 자막
 
 ### 실기기 확정 버그 1건(P0) + 안경 잔광 1순위 가설 1건(P1) + 실시간 음성·자막 최적화 1건(P1) + 회귀 방지 1건(P2)

@@ -29,17 +29,17 @@ class V185PhoneAuditTest {
     @Test fun `v1_8_5 완결성 - 버전 1_8_5 code 18 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명 · User-Agent 1_8_5`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 18"))
-        assertTrue(p.contains("versionName = \"1.8.5\""))
-        assertTrue(g.contains("versionCode = 18"))
-        assertTrue(g.contains("versionName = \"1.8.5\""))
+        assertTrue(p.contains("versionCode = 19"))
+        assertTrue(p.contains("versionName = \"1.8.6\""))
+        assertTrue(g.contains("versionCode = 19"))
+        assertTrue(g.contains("versionName = \"1.8.6\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue(g.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
         assertTrue("안경 minSdk 28", g.contains("minSdk = 28"))
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")
-        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.5\""))
+        assertTrue(lp.contains("const val USER_AGENT = \"BalniTranslator/1.8.6\""))
         assertTrue("새 정책 파일 v185", projectFile("shared/src/main/java/com/balni/translator/shared/v185/V185Policy.kt").exists())
     }
 
@@ -57,20 +57,20 @@ class V185PhoneAuditTest {
         assertTrue("liveSetupTarget 상태", rt.contains("@Volatile private var liveSetupTarget: String = \"\""))
         val newClient = rt.substringAfter("private fun newLiveClient(key: String, target: String, handle: String)").substringBefore("private fun syncLiveTargetWithTurn")
         assertTrue("세대 증가", newClient.contains("val gen = ++liveGeneration"))
-        assertTrue("세대별 리스너", newClient.contains("liveListenerFor(gen)"))
+        assertTrue("세대별 리스너 · 세션 id(v1.8.6 프리웜)", newClient.contains("liveListenerFor(gen, cid)"))
         assertTrue("setup 대상 기록", newClient.contains("liveSetupTarget = target"))
         assertEquals("targetForTurn 호출 3곳(시작·재연결·턴 동기화)", 3, Regex("LiveTurnPolicy\\.targetForTurn\\(turnMachine\\.turn, activeTargetLang\\(\\)\\)").findAll(rt).count())
     }
 
     @Test fun `v1_8_5 ① B2 세대 가드 - liveListenerFor(gen) 가 onSetupComplete_onText_onAudio_onInput_onInterrupted_onError_onClosed 를 막는다`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
-        val listener = rt.substringAfter("private fun liveListenerFor(gen: Int): GeminiLiveClient.Listener").substringBefore("private fun newLiveClient(")
+        val listener = rt.substringAfter("private fun liveListenerFor(gen: Int, cid: Int): GeminiLiveClient.Listener").substringBefore("private fun newLiveClient(")
         for (cb in listOf("onSetupComplete", "onText", "onAudio", "onInput", "onInterrupted", "onGoAway", "onResumption", "onError", "onClosed")) {
             val body = listener.substringAfter("override fun $cb(")
             assertTrue("$cb 세대 가드", body.contains("if (gen != liveGeneration) return"))
         }
-        assertTrue("이전 세대 자막은 main.post 안에서도 버린다", listener.contains("main.post { if (gen == liveGeneration) onLiveText(text, turnComplete) }"))
-        assertTrue("이전 세대 오디오는 재생 전에 버린다", listener.contains("if (gen != liveGeneration) return\n            if (!liveActive || !sessionActive || pendingRequest) return\n            liveAudioPlayer?.play(base64, mimeType)"))
+        assertTrue("이전 세대 자막은 main.post 안에서도 버린다", listener.contains("main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveText(text, turnComplete) }"))
+        assertTrue("이전 세대 오디오는 재생 전에 버린다", listener.contains("if (gen != liveGeneration) return\n            if (!isActive()) return\n            if (!liveActive || !sessionActive || pendingRequest) return"))
         assertFalse("v1.8.4 의 단일 liveListener 싱글턴 제거", rt.contains("private val liveListener = object : GeminiLiveClient.Listener"))
     }
 
@@ -127,7 +127,7 @@ class V185PhoneAuditTest {
         assertTrue("미리보기 비움", intr.contains("streamingPreview = \"\""))
         assertTrue("스로틀 초기화", intr.contains("streamingThrottle.reset()"))
         assertTrue("안경 clear", intr.contains("glassesLink?.broadcast(TranslatorCodec.encodeClear())"))
-        assertTrue("콜백 배선", rt.contains("main.post { if (gen == liveGeneration) onLiveInterrupted() }"))
+        assertTrue("콜백 배선", rt.contains("main.post { if (gen == liveGeneration && cid == liveActiveCid) onLiveInterrupted() }"))
     }
 
     @Test fun `v1_8_5 ② B3_B6 GeminiLiveClient - 오디오 백로그 600ms 상한 · 마이크 스레드 비블로킹 송신 큐`() {
@@ -136,7 +136,7 @@ class V185PhoneAuditTest {
         assertTrue("백로그 바이트 추적", client.contains("private val audioBacklogBytes = AtomicLong(0L)"))
         assertTrue("대기 조각 수", client.contains("private val audioPendingChunks = AtomicInteger(0)"))
         assertTrue("끼어들기 세대", client.contains("@Volatile private var audioEpoch = 0"))
-        assertTrue("백로그 판정", client.contains("LiveAudioBacklogPolicy.shouldDropBacklog(aheadMs, hasNewer = newer > 0)"))
+        assertTrue("백로그 판정", client.contains("LiveAudioBacklogPolicy.shouldDropBacklog(aheadMs, maxMs = maxBacklogMs, hasNewer = newer > 0)"))
         assertTrue("건너뛴 조각 계수", client.contains("droppedAudioChunks++"))
         assertTrue("건너뛰면 재생 안 함", client.contains("} else {\n                            listener.onAudio(audio, mime)"))
 

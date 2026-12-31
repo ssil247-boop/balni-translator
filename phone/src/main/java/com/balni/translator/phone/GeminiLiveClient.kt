@@ -18,6 +18,8 @@ import com.balni.translator.shared.v184.LiveSetupOrderPolicy
 import com.balni.translator.shared.v185.BoundedSendQueue
 import com.balni.translator.shared.v185.LiveAudioBacklogPolicy
 import com.balni.translator.shared.v185.LiveSendQueuePolicy
+import com.balni.translator.shared.v186.LiveAudioTuningV186
+import com.balni.translator.shared.v186.LiveSpeechRatePolicy
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -28,6 +30,10 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.PlaybackParams
 
 /**
  * v1.8 `v1.8-GEMINI-LIVE-TRANSLATE-WS-01` — **Gemini Live 동시통역 WebSocket 클라이언트** (폰 앱).
@@ -42,7 +48,11 @@ class GeminiLiveClient(
     private val apiKey: String,
     private val targetLang: String,
     private val sourceLang: String = "ko",
-    private val listener: Listener
+    private val listener: Listener,
+    /** v1.8.6 ③: 오디오 프레임 길이(ms) — 기본 100ms(3,200B) · 50ms 실험 토글 시 1,600B */
+    private val frameMs: Int = LiveAudioTuningV186.NORMAL_CHUNK_MS,
+    /** v1.8.6 ③: 재생 백로그 상한(ms) — 기본 300ms(설정 토글 OFF 면 600ms) */
+    private val maxBacklogMs: Long = LiveAudioTuningV186.MAX_BACKLOG_MS
 ) {
     interface Listener {
         fun onSetupComplete()
@@ -70,7 +80,8 @@ class GeminiLiveClient(
     @Volatile private var out: OutputStream? = null
     private val writeLock = Any()
     private val stateLock = Any()
-    private val framer = LiveAudioFramer()
+    /** v1.8.6 ③: `frameMs`(100% 50ms 실험 토글) → 프레임 바이트(16kHz 16bit 모노 = 32B/ms) */
+    private val framer = LiveAudioFramer(frameMs * LiveAudioPolicy.BYTES_PER_MS)
     /**
      * v1.8.2 `LIVE-AUDIO-LOW-LATENCY-01`: 출력 버퍼가 ~83ms 로 작아지면 AudioTrack.write 가 자주 블록된다 —
      * 수신(자막) 스레드를 막지 않도록 오디오 재생만 전용 단일 스레드로 넘긴다(순서 보장).
@@ -94,6 +105,8 @@ class GeminiLiveClient(
         private set
     /** 송신 큐가 가득 차 버린 오래된 프레임 수 */
     val droppedSendFrames: Int get() = sendQueue.droppedTotal
+    /** v1.8.6 ④: 지금 대기 중인 재생 오디오 백로그(ms) — 폰 상태 줄 지연 계측용 */
+    fun backlogMs(): Long = LiveAudioBacklogPolicy.msForBytes(audioBacklogBytes.get())
     @Volatile var resumptionHandle: String = ""
         private set
     @Volatile var setupComplete: Boolean = false
@@ -223,6 +236,8 @@ class GeminiLiveClient(
             running = false
             senderRunning = false
             sendQueue.clear()
+            // v1.8.6 ⑦: `gemini-live-send` 가 `poll` 의 `lock.wait` 안에 있을 때 interrupt 가 와도 이제 크래시하지 않는다
+            //  (BoundedSendQueue.poll 이 InterruptedException 을 잡아 null 반환 → sendLoop 정상 종료)
             try { senderThread?.interrupt() } catch (_: Exception) {}
             senderThread = null
             synchronized(stateLock) {
@@ -303,9 +318,9 @@ class GeminiLiveClient(
                         val aheadMs = LiveAudioBacklogPolicy.msForBytes(audioBacklogBytes.get() - chunkBytes)
                         if (epoch != audioEpoch) {
                             // 끼어들기로 폐기된 응답의 오디오 — 재생하지 않는다
-                        } else if (LiveAudioBacklogPolicy.shouldDropBacklog(aheadMs, hasNewer = newer > 0)) {
+                        } else if (LiveAudioBacklogPolicy.shouldDropBacklog(aheadMs, maxMs = maxBacklogMs, hasNewer = newer > 0)) {
                             droppedAudioChunks++
-                            Log.w(TAG, "Live 오디오 백로그 ${aheadMs}ms 초과 — 오래된 조각 ${chunkBytes}B 건너뜀")
+                            Log.w(TAG, "Live 오디오 백로그 ${aheadMs}ms > ${maxBacklogMs}ms — 오래된 조각 ${chunkBytes}B 건너뜀")
                         } else {
                             listener.onAudio(audio, mime)
                         }
@@ -315,9 +330,9 @@ class GeminiLiveClient(
                     }
                 }
             } catch (_: Exception) {
+                // v1.8.6 ⑦: 연결이 닫힌 뒤(shutdownNow) 들어온 조각은 RejectedExecutionException — 버린다(수신 스레드에서 재생하지 않는다)
                 audioPendingChunks.decrementAndGet()
                 audioBacklogBytes.addAndGet(-chunkBytes)
-                listener.onAudio(audio, mime)
             }
         }
     }
@@ -351,11 +366,15 @@ class GeminiLiveClient(
         sendQueue.offer(json)
     }
 
-    /** v1.8.5 B6: 전용 송신 스레드 — 큐에서 꺼내 소켓으로 쓴다 */
+    /** v1.8.5 B6: 전용 송신 스레드 — 큐에서 꺼내 소켓으로 쓴다. 어떤 예외도 앱을 죽이지 않는다(v1.8.6 ⑦) */
     private fun sendLoop() {
-        while (senderRunning) {
-            val json = sendQueue.poll(250L) ?: continue
-            sendFrame(WebSocketFrameCodec.OP_TEXT, json.toByteArray(Charsets.UTF_8))
+        try {
+            while (senderRunning) {
+                val json = sendQueue.poll(250L) ?: continue
+                sendFrame(WebSocketFrameCodec.OP_TEXT, json.toByteArray(Charsets.UTF_8))
+            }
+        } catch (_: Throwable) {
+            // 인터럽트·소켓 오류로 송신 스레드만 조용히 끝낸다 — 전역 UncaughtExceptionHandler 로 새지 않게
         }
     }
 
@@ -378,32 +397,63 @@ class GeminiLiveClient(
  * Live 서버가 보내는 24kHz PCM 오디오를 바로 재생하는 스트리밍 AudioTrack.
  * 실기기 오디오 출력은 미확인(키·기기 없음).
  */
-class LiveAudioPlayer {
+class LiveAudioPlayer(private val context: Context? = null) {
+    private val lock = Any()
     private var track: AudioTrack? = null
     private var sampleRate: Int = LiveAudioPolicy.OUTPUT_SAMPLE_RATE
 
     /** v1.8.1 `STOP-FLUSH-TTS-QUEUE-01`: 정지·세션 종료 뒤에는 늦게 온 오디오 콜백도 재생하지 않는다 */
     @Volatile private var released = false
+    /** v1.8.6 ⑤: 번역 음성 배속 — AudioTrack.setPlaybackParams(setSpeed(rate).setPitch(1.0f)) · 미지원/예외 시 1.0× */
+    @Volatile var speechRate: Float = 1.0f
+        set(value) {
+            field = LiveSpeechRatePolicy.safeRate(value, true)
+            synchronized(lock) { track?.let { applySpeedLocked(it) } }
+        }
+    /** 배속 적용 성공 여부 — false 면 1.0× 폴백 */
+    @Volatile var speedSupported: Boolean = true
+        private set
+    /** v1.8.6 ⑧: 폰 내장 스피커 고정 여부(내 말 턴 · '폰 스피커만') */
+    @Volatile private var preferBuiltinSpeaker = false
+    /** 폰 스피커 라우팅 실패 시 음소거 폴백 */
+    @Volatile private var routingFailedMuted = false
+    /** v1.8.6 ⑧: 지금 이 플레이어가 폰 내장 스피커로 고정돼 있는가 */
+    fun prefersBuiltinSpeaker(): Boolean = preferBuiltinSpeaker
+
+    /** v1.8.6 ⑧: 출력 라우팅 — `true` 면 폰 내장 스피커(TYPE_BUILTIN_SPEAKER), `false` 면 기본(안경 BT) */
+    fun configureOutput(preferBuiltin: Boolean) {
+        synchronized(lock) {
+            if (preferBuiltinSpeaker == preferBuiltin) return
+            preferBuiltinSpeaker = preferBuiltin
+            routingFailedMuted = false
+            // 라우팅이 바뀌면 트랙을 새로 만든다(다음 play 에서 applyRoutingLocked 로 폰 스피커/기본 출력을 다시 고정)
+            releaseTrackLocked()
+        }
+    }
 
     fun play(base64Pcm: String, mimeType: String) {
         if (released) return
         val bytes = try { Base64.decode(base64Pcm, Base64.DEFAULT) } catch (_: Exception) { return }
         if (bytes.isEmpty()) return
         val rate = Regex("rate=(\\d+)").find(mimeType)?.groupValues?.get(1)?.toIntOrNull() ?: LiveAudioPolicy.OUTPUT_SAMPLE_RATE
-        ensureTrack(rate)
-        val t = track ?: return
-        if (released) return
-        try {
-            t.write(bytes, 0, bytes.size)
-            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
-        } catch (e: Exception) {
-            Log.w("LiveAudio", "재생 실패: ${e.message}")
+        synchronized(lock) {
+            if (released || routingFailedMuted) return
+            ensureTrackLocked(rate)
+            val t = track ?: return
+            try {
+                t.write(bytes, 0, bytes.size)
+                if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
+            } catch (e: Exception) {
+                Log.w("LiveAudio", "재생 실패: ${e.message}")
+                // v1.8.6 ⑦: 중지·해제된 트랙 재사용(IllegalStateException) → 트랙을 버리고 다음 조각에서 새로 만든다
+                if (e is IllegalStateException) releaseTrackLocked()
+            }
         }
     }
 
-    private fun ensureTrack(rate: Int) {
+    private fun ensureTrackLocked(rate: Int) {
         if (track != null && sampleRate == rate) return
-        releaseTrack()
+        releaseTrackLocked()
         sampleRate = rate
         track = try {
             val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -426,24 +476,77 @@ class LiveAudioPlayer {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (_: Exception) { null }
+        val t = track ?: return
+        applySpeedLocked(t)
+        applyRoutingLocked(t)
     }
 
-    /** v1.8.1: 즉시 재생 중지 + 버퍼 비우기 — 정지·폴백·세션 종료 시 뒤늦은 오디오 버스트를 막는다 */
+    /** v1.8.6 ⑤: PlaybackParams — 배속은 재생 속도만 올리고 음높이는 유지(pitch 1.0). 예외/미지원이면 1.0× */
+    private fun applySpeedLocked(t: AudioTrack) {
+        val req = LiveSpeechRatePolicy.safeRate(speechRate, true)
+        try {
+            t.playbackParams = PlaybackParams().setSpeed(req).setPitch(1.0f)
+            speedSupported = true
+        } catch (_: Exception) {
+            speedSupported = false
+            try {
+                t.playbackParams = PlaybackParams().setSpeed(LiveSpeechRatePolicy.FALLBACK_RATE).setPitch(1.0f)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** v1.8.6 ⑧: 폰 내장 스피커 고정 — 기기에 내장 스피커가 없거나 거부하면 음소거 폴백(안경 스피커로 새지 않는다) */
+    private fun applyRoutingLocked(t: AudioTrack) {
+        try {
+            if (preferBuiltinSpeaker) {
+                val dev = builtinSpeaker()
+                val ok = dev != null && t.setPreferredDevice(dev)
+                routingFailedMuted = !ok
+                if (!ok) Log.w("LiveAudio", "폰 스피커 라우팅 실패 — 음소거 폴백")
+            }
+            // preferBuiltinSpeaker=false 는 새 트랙의 기본 출력(안경 BT) 그대로 — 따로 해제할 필요 없다
+        } catch (_: Exception) {
+            routingFailedMuted = preferBuiltinSpeaker
+        }
+    }
+
+    private fun builtinSpeaker(): AudioDeviceInfo? {
+        val ctx = context ?: return null
+        return try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        } catch (_: Exception) { null }
+    }
+
+    /**
+     * v1.8.1: 즉시 재생 중지 + 버퍼 비우기 — 정지·폴백·세션 종료 시 뒤늦은 오디오 버스트를 막는다.
+     * v1.8.6 ⑦: `stop()` 을 부르지 않는다 — stop 뒤 같은 트랙에 write 하면 기기에 따라 IllegalStateException 으로 죽는다.
+     *  pause + flush 만 하고 다음 조각에서 play() 로 이어 간다(락으로 오디오 스레드와 동시 접근 차단).
+     */
     fun flush() {
-        try { track?.pause() } catch (_: Exception) {}
-        try { track?.flush() } catch (_: Exception) {}
-        try { track?.stop() } catch (_: Exception) {}
+        synchronized(lock) {
+            val t = track ?: return
+            try { t.pause() } catch (_: Exception) {}
+            try { t.flush() } catch (_: Exception) {}
+        }
     }
 
     fun release() {
-        released = true
-        flush()
-        releaseTrack()
+        synchronized(lock) {
+            released = true
+            val t = track
+            if (t != null) {
+                try { t.pause() } catch (_: Exception) {}
+                try { t.flush() } catch (_: Exception) {}
+            }
+            releaseTrackLocked()
+        }
     }
 
-    private fun releaseTrack() {
-        try { track?.stop() } catch (_: Exception) {}
-        try { track?.release() } catch (_: Exception) {}
+    private fun releaseTrackLocked() {
+        val t = track ?: return
+        try { t.stop() } catch (_: Exception) {}
+        try { t.release() } catch (_: Exception) {}
         track = null
     }
 }

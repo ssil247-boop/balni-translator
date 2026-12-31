@@ -20,7 +20,7 @@ import java.io.File
  * v1.8.5 (`versionCode 18`) 안경 계약 —
  *  · `v1.8.5-GLASSES-GREEN-NOISE-NEXT-CHECK-01` (H1): 수면(절전) 0.02 암흑 밝기 제거 — 잠들어도 시스템 밝기 그대로
  *  · D3 `HudView.bgPaint` 원복(PorterDuff SRC·isDither 없음) · D4 `setFormat(OPAQUE)` 제거 · D5 주기 갱신 기본 꺼짐
- *  · 대기 화면 `v1.8.5 · b18` · Live 부분 자막(상대 말/내 말) 겹침 0건
+ *  · 대기 화면 `v1.8.6 · b19` · Live 부분 자막(상대 말/내 말) 겹침 0건
  *  ※ 실기기에서 옅은 녹색 지글지글이 사라졌는지는 육안 확인 전까지 미확정 — 이 테스트는 코드·정책만 고정한다.
  */
 class V185GlassesTest {
@@ -63,15 +63,15 @@ class V185GlassesTest {
         assertFalse("setFormat(OPAQUE) 제거", ha.contains("window.setFormat(PixelFormat.OPAQUE)"))
         assertFalse("setFormat 호출 없음", ha.contains(".setFormat("))
         assertFalse("안경 onCreate 안에서 sleeping 으로 폴백 밝기를 낮추지 않는다", ha.contains("EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = sleeping"))
-        assertTrue("폴백도 sleeping=false", ha.contains("EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = false, lowBattery = lowBatteryActive)"))
+        assertTrue("v1.8.6 D2: 폴백은 내비 곡선(주간 1.0/야간 0.40)", ha.contains("GlassesBrightnessCurveV186.fallbackBrightness(") && !ha.contains("EcoModePolicy.screenBrightness("))
 
         assertFalse(HudPeriodicRedrawPolicy.ENABLED)
         assertFalse(HudPeriodicRedrawPolicy.shouldRedraw(true, true))
     }
 
     @Test fun `v1_8_5 대기 화면 v1_8_5 b18 · 배경 0xFF000000 · Live 부분 자막 상대 말_내 말 겹침 0건`() {
-        val label = SubtitleWaitingPolicy.versionLabel("1.8.5", 18)
-        assertEquals("v1.8.5 · b18", label)
+        val label = SubtitleWaitingPolicy.versionLabel("1.8.6", 19)
+        assertEquals("v1.8.6 · b19", label)
 
         val waiting = HudLayoutEngine.build(
             null,
@@ -80,7 +80,7 @@ class V185GlassesTest {
             versionLabel = label
         )
         assertEquals(0xFF000000.toInt(), waiting.background)
-        assertNotNull("대기 화면 버전 표기 v1.8.5 · b18", waiting.texts.firstOrNull { it.text == "v1.8.5 · b18" })
+        assertNotNull("대기 화면 버전 표기 v1.8.6 · b19", waiting.texts.firstOrNull { it.text == "v1.8.6 · b19" })
         assertTrue("채움 박스 0건", waiting.boxes.none { it.filled })
         assertTrue("겹침 0건: ${HudOverlapChecker.check(waiting)}", HudOverlapChecker.check(waiting).isEmpty())
 

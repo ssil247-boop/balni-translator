@@ -115,6 +115,15 @@ object CrashRecorder {
         return "최근 오류 ${count}건 · ${lastHeader.removePrefix("═══ ")}"
     }
 
+    /** v1.8.6 ⑦: 저장된 크래시 기록 건수 */
+    fun entryCount(context: Context): Int = countOf(read(context))
+
+    fun countOf(text: String): Int = text.lineSequence().count { it.startsWith("═══") }
+
+    /** v1.8.6 ⑦: 재기동 시 상단 안내 문구 — 지난번 안내 뒤 새 기록이 있을 때만 */
+    fun restartNotice(context: Context, lastShownCount: Int): String =
+        com.balni.translator.shared.v186.CrashNoticePolicy.restartNotice(entryCount(context), lastShownCount)
+
     fun clear(context: Context) {
         try {
             val file = File(context.applicationContext.filesDir, FILE_NAME)

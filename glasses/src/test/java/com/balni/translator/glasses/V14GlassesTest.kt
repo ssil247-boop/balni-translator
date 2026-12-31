@@ -85,7 +85,7 @@ class V14GlassesTest {
         assertTrue(src.contains("EcoModePolicy.canSleep("))
         assertTrue(src.contains("EcoModePolicy.SLEEP_AFTER_MS"))
         assertTrue(src.contains("handler.postDelayed(sleepRunnable, EcoModePolicy.SLEEP_AFTER_MS)"))
-        assertTrue(src.contains("EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = false, lowBattery = lowBatteryActive)"))
+        assertTrue("v1.8.6 D2: 밝기 폴백 내비 곡선", src.contains("GlassesBrightnessCurveV186.fallbackBrightness("))
         assertTrue("슬립 중 탭 즉시 깨기", src.contains("if (sleeping) touchHudActivity()"))
         assertTrue("새 자막 즉시 깨기", src.contains("touchHudActivity()"))
         assertTrue("TTS·통역 대기(잠금)·안내·종료 중 슬립 금지", src.contains("locked = state.status?.locked ?: false"))

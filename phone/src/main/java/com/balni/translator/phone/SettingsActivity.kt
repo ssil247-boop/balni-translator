@@ -127,6 +127,12 @@ class SettingsActivity : AppCompatActivity() {
     // v1.5: 전화 통역 · 데이터 절약 · 기록함 · 야외 · 조용한 곳 · 오프라인 팩 · 일괄 비우기 · 의료 카드 · 프로필 팩
     // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Gemini Live 동시통역 ON/OFF 토글
     private lateinit var swLiveTranslate: Switch
+    // v1.8.6: 이중 세션 프리웜 · 백로그 300ms · 50ms 청크 · 음성 배속 · 내 말 턴 출력
+    private lateinit var swDualPrewarm: Switch
+    private lateinit var swLowBacklog: Switch
+    private lateinit var swFastChunk50: Switch
+    private val liveSpeechRateButtons = LinkedHashMap<String, Button>()
+    private val mineTurnAudioButtons = LinkedHashMap<String, Button>()
     private lateinit var swCallTranslation: Switch
     private lateinit var swDataSaver: Switch
     private lateinit var swArchive: Switch
@@ -544,6 +550,34 @@ class SettingsActivity : AppCompatActivity() {
         liveCard.addView(switchRow(textView("⚡ 실시간 동시통역 (Gemini Live · 기본 켜짐)", 15f, R.color.text), swLiveTranslate))
         liveCard.addView(note("켜면 제미나이 라이브(WebSocket)로 말하는 즉시 번역 글자와 음성을 함께 들려줍니다 — 최대 60분 연속 · 120초 무입력이면 자동 종료 · 연결이 끊기거나 무료 한도(429)를 다 쓰면 기존 번역 방식으로 자동으로 넘어갑니다."))
         liveCard.addView(note(com.balni.translator.shared.v18.LiveSessionPolicy.PRIVACY_NOTICE))
+        // v1.8.6 ① ② ③: 이중 세션 프리웜(기본 OFF) · 오디오 백로그 300ms · 50ms 청크 실험 토글
+        swDualPrewarm = newSwitch(android.view.View.generateViewId())
+        liveCard.addView(switchRow(textView("⚡ 이중 Live 세션 프리웜 (턴 전환 즉시 · 기본 OFF)", 15f, R.color.text), swDualPrewarm))
+        liveCard.addView(note("켜면 상대 말(한국어) 세션과 내 말(현지어) 세션을 미리 둘 다 연결해 두고, 턴이 바뀌면 재연결 없이 바로 바꿔 씁니다. 무료 티어에서 동시 세션이 거부되면 자동으로 단일 세션으로 계속합니다."))
+        swLowBacklog = newSwitch(android.view.View.generateViewId())
+        liveCard.addView(switchRow(textView("🔊 오디오 백로그 300ms (끄면 600ms)", 15f, R.color.text), swLowBacklog))
+        liveCard.addView(note("재생 대기 음성이 300ms 를 넘으면 오래된 조각을 건너뛰어 최신 음성에 맞춥니다(기본 켜짐)."))
+        swFastChunk50 = newSwitch(android.view.View.generateViewId())
+        liveCard.addView(switchRow(textView("🧪 초저지연 50ms 오디오 청크 (실험 · 기본 OFF)", 15f, R.color.text), swFastChunk50))
+        liveCard.addView(note("기본은 공식 100ms(3,200바이트) 청크입니다. 켜면 50ms(1,600바이트)로 보내 첫 응답을 조금 앞당기는 비교용 실험입니다 — 다음 실시간 연결부터 적용됩니다."))
+        // v1.8.6 ⑤: 번역 음성 배속
+        liveCard.addView(label("번역 음성 배속 (Live · 비-Live TTS 공통)"))
+        for (r in com.balni.translator.shared.v186.LiveSpeechRatePolicy.RATES) {
+            val b = makeChip(com.balni.translator.shared.v186.LiveSpeechRatePolicy.label(r))
+            b.id = android.view.View.generateViewId()
+            liveSpeechRateButtons[r] = b
+        }
+        liveCard.addView(chipRow(liveSpeechRateButtons.values.toList()))
+        liveCard.addView(note("기본 1.15× — 차분하고 느린 번역 낭독을 자연스러운 대화 속도로 올립니다. 기기가 배속 재생을 지원하지 않으면 자동으로 1.0× 로 재생합니다."))
+        // v1.8.6 ⑧: 내 말(me) 턴 번역 음성 출력
+        liveCard.addView(label("내 말(한국어 → 현지어) 번역 음성 — 누구에게 들려줄까요?"))
+        for (m in com.balni.translator.shared.v186.MineTurnAudioPolicy.MODES) {
+            val b = makeChip(com.balni.translator.shared.v186.MineTurnAudioPolicy.label(m))
+            b.id = android.view.View.generateViewId()
+            mineTurnAudioButtons[m] = b
+        }
+        liveCard.addView(chipRow(mineTurnAudioButtons.values.toList()))
+        liveCard.addView(note("상대 말(외국어 → 한국어) 번역 음성은 설정과 상관없이 기존처럼 안경 스피커로 들려줍니다."))
         content.addView(liveCard)
         val listenCard = newCard()
         listenCard.addView(sectionTitle("듣기 범위 · 무음 대기"))
@@ -1051,6 +1085,26 @@ class SettingsActivity : AppCompatActivity() {
         swCallTranslation.isChecked = prefs.callTranslationMode
         swDataSaver.isChecked = prefs.dataSaverOn
         swLiveTranslate.isChecked = prefs.liveTranslateOn
+        if (::swDualPrewarm.isInitialized) {
+            swDualPrewarm.isChecked = prefs.dualLivePrewarmOn
+            swLowBacklog.isChecked = prefs.liveLowBacklogOn
+            swFastChunk50.isChecked = prefs.liveFastChunk50On
+        }
+        for ((r, b) in liveSpeechRateButtons) {
+            styleChip(b, r == prefs.liveSpeechRate)
+            b.setOnClickListener {
+                TranslatorRuntime.prefs.liveSpeechRate = r
+                TranslatorRuntime.onSpeechRateChanged()
+                refreshV15Status()
+            }
+        }
+        for ((m, b) in mineTurnAudioButtons) {
+            styleChip(b, m == prefs.mineTurnAudioMode)
+            b.setOnClickListener {
+                TranslatorRuntime.prefs.mineTurnAudioMode = m
+                refreshV15Status()
+            }
+        }
         swOutdoor.isChecked = prefs.outdoorMode
         swQuiet.isChecked = prefs.quietMode
         swArchive.isChecked = prefs.archiveOn
@@ -1648,6 +1702,19 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 swLiveTranslate.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.setLiveTranslate(checked)
+                }
+                // v1.8.6 ① ② ③ ⑤ ⑧: 실시간 동시통역 세부 설정
+                swDualPrewarm.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.dualLivePrewarmOn = checked
+                    refreshV15Status()
+                }
+                swLowBacklog.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.liveLowBacklogOn = checked
+                    refreshV15Status()
+                }
+                swFastChunk50.setOnCheckedChangeListener { _, checked ->
+                    TranslatorRuntime.prefs.liveFastChunk50On = checked
+                    refreshV15Status()
                 }
                 swOutdoor.setOnCheckedChangeListener { _, checked ->
                     TranslatorRuntime.prefs.outdoorMode = checked

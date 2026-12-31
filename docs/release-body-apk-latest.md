@@ -3,72 +3,86 @@
 >
 > **이 저장소와 APK 빌드는 개인 실험·개발 중인 테스트 빌드이며, 실기기(폰·로키드 AI 글래스) 동작이 일부 확인 전입니다. 일반 사용자는 다운로드 및 설치하지 마세요.**
 
-VERSION_CODE=18
-VERSION_NAME=1.8.5
+VERSION_CODE=19
+VERSION_NAME=1.8.6
 
-# Balni 양방향 통역 v1.8.5 (versionCode 18) — Live 번역 대상 언어를 턴에 맞게(상대=한국어·나=현지어) · 안경 밝기 0.02 제거
+# Balni 양방향 통역 v1.8.6 (versionCode 19) — 턴 전환 프리웜·자막 35ms·배속 1.15×·내 말 한글 발음·다운(턴 전환) 수정·안경 녹색 사각형 3개 A/B
 
-폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 4종)** 양방향 통역을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.8.5 업데이트입니다.
-기존 v1.8.4 와 **같은 debug 키**로 서명해 덮어쓰기 업데이트가 됩니다(인증서 SHA-256 `e1044484…7a8462`). 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
-이번 버전은 실기기 v1.8.4 제보 **`"음성번역은 한국어로 해야지 일본어번역을 일본어로 안경에 띄우고 일본어로 말하면 어떻해?"`** — Live 세션의 `targetLanguageCode` 가 턴과 무관하게 `ja` 로 고정돼 있던 **P0 버그**를 고치고, 안경 옅은 녹색 지글지글의 1순위 가설(**수면 밝기 0.02**)을 제거하고, 외국어 실시간 번역 음성·한국어 자막이 지체·누락 없이 나오도록 **`interrupted`·오디오 백로그·송신 큐·입력 원문** 을 손봤습니다.
+폰과 **로키드 AI 글래스**가 블루투스 SPP 로 연결되어 **한국어 ↔ 18개 언어(+지역 변이 4종)** 양방향 통역을 하고, 안경 **480×640 `#00FF66` 단색 HUD** 로 결과를 띄우는 **폰·안경 두 APK 앱**의 v1.8.6 업데이트입니다.
+기존 v1.8.5 와 **같은 debug 키**로 서명해 덮어쓰기 업데이트가 됩니다(인증서 SHA-256 `e1044484…7a8462`). 샘플 키·토큰 하드코딩 0 · 비공식 크롤링 0 · 새 유료 API 0 · 새 권한 0.
+이번 버전은 실기기 v1.8.5 제보 **`"마치 책을 조금 느리게 읽는듯한 느낌야"` · `"다운증세 / 턴바뀌는 순간?"` · `"내가 한국어로 말하는건 음성으로 안경스피커로 나한테 들릴필요없어"` · `"안경 디스플레이에 한글과 일본어만 표시돼. 그 밑에 일본어 발음을 한글로 표시해줘야지"` · 어두운 TV 앞 480×640 녹색 사각형 발광** 을 반영하고, 턴 전환 1~2초 공백을 줄이는 **이중 Live 세션 프리웜(옵션)** 을 더했습니다.
 
 ## 내려받기
 | 파일 | 설명 |
 | --- | --- |
-| `BalniTranslator-Phone-v1.8.5.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 18, versionName 1.8.5 (**19,887,763 bytes · 18.9MB** · R8 축소) |
-| `BalniTranslator-Glasses-v1.8.5.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 18, versionName 1.8.5 (**6,800,844 bytes · 6.49MB** · 비축소 · 내비와 동일) |
-| `sha256.txt` | 두 APK 의 SHA-256 (앱이 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
+| `BalniTranslator-Phone-v1.8.6.apk` | 폰 앱 — `com.balni.translator.phone`, versionCode 19, versionName 1.8.6 (**19,920,531 bytes · 19.0MB** · R8 축소) |
+| `BalniTranslator-Glasses-v1.8.6.apk` | 로키드 안경 앱 — `com.balni.translator.glasses`, versionCode 19, versionName 1.8.6 (**6,824,236 bytes · 6.51MB** · 비축소 · 내비와 동일) |
+| `BalniTranslator-Glasses-v1.8.6-debug.apk` | **A/B 전용** 안경 앱 — 같은 앱·같은 서명 + `application-debuggable`(내비처럼 debug 변형) (**8,162,337 bytes · 7.78MB** · 녹색 사각형 원인 격리 D8) |
+| `sha256.txt` | 세 APK 의 SHA-256 (앱이 내려받은 APK 를 이 값과 대조한 뒤에만 설치합니다) |
 
-- `BalniTranslator-Phone-v1.8.5.apk` — `4f5f9d0a9054645ec36efe4990eb7344683e7286301619bb1a49e66942a963b4`
-- `BalniTranslator-Glasses-v1.8.5.apk` — `dd31cf7705669e46ee69d85cd2db2ff8d3860f8f9c560030ea76d651cd1a59f6`
-- 서명: 기존 v1.0~v1.8.4 와 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
+- `BalniTranslator-Phone-v1.8.6.apk` — `0ed7ed32193d4bd603b93f15a26c297b4c0a21a8a88289c8cf736e28dd998595`
+- `BalniTranslator-Glasses-v1.8.6.apk` — `9c5d9fe872ba5d3f2693260ee43d557185c2c33faa48ce9997516b4e55d35368`
+- `BalniTranslator-Glasses-v1.8.6-debug.apk` — `e4a1fc8ef590e22bbca062d42ed38f1f7617b70dffec39dcd95577e13306c04a`
+- 서명: 기존 v1.0~v1.8.5 와 **같은 키** (인증서 SHA-256 `e1044484…7a8462`) — 덮어쓰기 업데이트 가능.
 - 직링크
-  - 폰 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8.5/BalniTranslator-Phone-v1.8.5.apk`
-  - 안경 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8.5/BalniTranslator-Glasses-v1.8.5.apk`
-  - 최신(apk-latest): `…/releases/download/apk-latest/BalniTranslator-Phone-v1.8.5.apk` · `…/apk-latest/BalniTranslator-Glasses-v1.8.5.apk`
+  - 폰 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8.6/BalniTranslator-Phone-v1.8.6.apk`
+  - 안경 앱: `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8.6/BalniTranslator-Glasses-v1.8.6.apk`
+  - 안경 앱 (debug A/B): `https://github.com/ssil247-boop/balni-translator/releases/download/v1.8.6/BalniTranslator-Glasses-v1.8.6-debug.apk`
+  - 최신(apk-latest): `…/releases/download/apk-latest/BalniTranslator-Phone-v1.8.6.apk` · `…/apk-latest/BalniTranslator-Glasses-v1.8.6.apk` · `…/apk-latest/BalniTranslator-Glasses-v1.8.6-debug.apk`
 
 ---
 
-## 🎯 ① `v1.8.5-LIVE-TARGET-LANG-BY-TURN-01` (P0 · 실기기 v1.8.4 확정 버그 — 일본어를 일본어로 번역)
+## ⚡ ① `v1.8.6-LIVE-DUAL-SESSION-PREWARM-01` (P1 · 턴 전환 1~2초 제거 — 옵션, 기본 OFF)
+- `LiveDualPrewarmPolicy`: `enabledByDefault=false` · `primaryTarget`/`warmTargetFor`(주 세션이 `ko` 면 웜은 대상어, 반대면 `ko`) · `canPromote(warmReady, warmTarget, desired)` · `shouldFallbackToSingle(code)`.
+- `TranslatorRuntime`: 반대 턴 세션(웜)을 미리 연결(`startWarmSession`) — 오디오는 활성 세션에만 보내고 웜 세션 출력은 버립니다. 턴이 바뀌면 준비된 웜 세션을 **재연결 없이 즉시 승격**(`liveClient ↔ liveWarmClient` 교대, `liveActiveCid` 로 세션 판정). 웜이 거부/오류(무료 티어 동시 세션 제한 등)면 **웜만 닫고 단일 세션으로 계속**(`livePrewarmDegraded`).
+- 설정 → 실시간 동시통역 카드에 `⚡ 이중 Live 세션 프리웜 (턴 전환 즉시 · 기본 OFF)` 토글.
 
-v1.8.4 는 `startLiveTranslator()`·`reconnectLiveNow()` 가 턴을 보지 않고 `GeminiLiveClient(key, activeTargetLang(), …)`(예 `ja`)로 고정 + `echoTargetLanguage:true` 라서, **상대(일본어) 차례에도 일본어를 일본어로** 자막·음성 출력했습니다(공식 문서: `echoTargetLanguage=true` → 입력이 대상 언어면 그대로 따라 말함).
-- **`LiveTurnPolicy`** (shared `v185/V185Policy.kt`): `targetForTurn(turn, activeTargetLang)` — **상대 차례(`other`) → `ko`** (외국어 → 한국어), **내 차례(`me`) → `activeTargetLang()`** (한국어 → 현지어). `ECHO_TARGET_LANGUAGE = false`.
-- **`LiveProtocol.buildSetupMessage`**: `echoTargetLanguage` 파라미터(기본 `false`)로 바꿔 하드코딩 `true` 제거. `sourceLang` 을 실제로 써서 지시문에 방향을 명시합니다 — `ko` 대상이면 *"The speaker may speak any language (commonly Japanese). Translate every utterance into Korean."*, 그 외면 *"The speaker speaks Korean. Translate Korean speech into Japanese."*
-- **턴 전환 즉시 재연결**: 모든 턴 전환이 부르는 `sendStatus()` 와 5초 `liveWatch` 안전망에서 `syncLiveTargetWithTurn()` → 지금 세션 대상(`liveSetupTarget`)과 원하는 대상이 다르면 `reconnectLiveForTurn()` — 재개 핸들·누적 자막·미리보기 폐기, 재생 버퍼 flush, 안경 `clear`, 새 `setup` 으로 즉시 재연결(`턴 전환 — … 실시간 연결 다시 잡는 중…` 안내).
-- **세대 가드(B2)**: `liveGeneration` 을 올리고 `liveListenerFor(gen)` 리스너를 세대별로 만들어, 이전 세션에 늦게 도착한 **자막·오디오·오류·종료 콜백을 모두 무시**합니다(이전 언어 자막이 새 문장 앞에 붙지 않음). 재개 핸들은 대상이 바뀌면 버립니다(`resumptionHandleFor`).
-- **HUD 모드·배지·기록 방향(B7)**: Live 부분 자막·최종 결과 모두 `liveSetupTarget` 으로 분기 — `ko` 세션이면 `OTHER_KO` · `[JA → KO] 상대 말 · 실시간` · `TARGET_TO_KO`, 내 말 세션이면 `MY_PRON` · `[KO → JA] 내 말 · 실시간` · `KO_TO_TARGET`(+ 한국어 원문 `koSource`).
+## 🧾 ② `v1.8.6-LIVE-SUBTITLE-THROTTLE-30MS-01` (P1 · 글자번역 즉시성)
+- 부분 자막 최소 간격 **80ms → 35ms**(`LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS`) — `HudSendThrottle` 최신값 병합(`lastPayload`)·창 끝 trailing flush·세대 가드 유지. 직접 입력은 기존 스트리밍 경로(`showStreamingPartial`) 그대로.
 
-## 👓 ② `v1.8.5-GLASSES-GREEN-NOISE-NEXT-CHECK-01` (P1 · 안경 옅은 녹색 지글지글 — 실제 APK 1:1 대조로 찾은 최유력 가설 H1)
+## 🔊 ③ `v1.8.6-LIVE-AUDIO-LOW-BACKLOG-01` (P1 · 음성번역 밀림 축소)
+- 오디오 재생 백로그 상한 **600ms → 300ms**(설정 토글 ON 기본, 끄면 600ms) — `LiveAudioTuningV186`.
+- 오디오 청크는 공식 **100ms(3,200B)** 유지, 설정의 `🧪 초저지연 50ms 오디오 청크 (실험 · 기본 OFF)` 를 켜면 50ms(1,600B) 로 전송.
 
-사전 감사(`notes/translator-v185-pre-audit-2026-12-30.md`)에서 내비 v0.90 안경 APK 와 정적 설정(테마·매니페스트·레이아웃·리소스·minSdk·비축소)이 1:1 동일함을 확인했고, 남은 차이는 **밝기·그리기·빌드 5가지**뿐이었습니다. 그중 1순위 가설을 이번에 반영했습니다.
-- **H1 수면 밝기 0.02 제거(가장 유력)**: 통역만 기본 `eco=true` → 무음 9초 뒤 창 밝기를 **2%(0.02)** 로 떨어뜨렸습니다(내비는 잠그지 않고 야간 하한 0.40). `BrightnessSyncPolicy.applyPresets` 에서 `sleeping` 강하 삭제 · `GlassesNaviParityPolicy.shouldApplyPresets` 에서 수면 제외 · `HudActivity` 폴백 밝기도 `sleeping=false` 로 계산 → **잠들어도 창 밝기는 안경 시스템 밝기 그대로**, 프리셋은 저전력(0.2)·야외(1.0)만. (`GlassesSleepBrightnessPolicy`: 하한 0.40 · `SLEEP_LOWERS_BRIGHTNESS=false`)
-- **D3 `bgPaint` 원복**: v1.8.2 에서 얹은 `PorterDuff.Mode.SRC` · `isDither=false` · `isAntiAlias=false` 제거 → 내비와 같은 평범한 `Paint().apply { color = BLACK; style = FILL }`.
-- **D4 `window.setFormat(PixelFormat.OPAQUE)` 제거**: 내비에는 없는 호출이었습니다.
-- **D5 700ms 주기 갱신 끔**: 증상 변화 0 → `HudPeriodicRedrawPolicy.ENABLED=false` 로 내비와 1:1.
-- **한계(솔직히)**: adb 연결 기기 0대 — 실제 도파관에서 잔광이 사라졌는지는 **실기기 육안 확인 전까지 미확정**입니다. H1~H4 중 무엇이 원인이었는지는 발니님 확인으로만 닫힙니다.
+## 📊 ④ `v1.8.6-LIVE-LATENCY-TELEMETRY-01` (P2 · 병목 실측)
+- `LiveLatencyTracker`: 발화 시작 → **첫 자막**(`onFirstText`) · **첫 음성**(`onFirstAudio`) · 현재 **백로그(ms)**. 폰 상태 줄에 `· ⏱ 첫 글자 420ms · 첫 음성 810ms · 백로그 96ms` 로 표시.
 
-## 🔊 ③ `v1.8.5-FOREIGN-REALTIME-VOICE-AND-KO-TEXT-01` (P1 · 외국어 실시간 번역 음성 + 한국어 자막 — 지체·누락·잔존 정리)
+## 🗣️ ⑤ `v1.8.6-LIVE-SPEECH-PACE-SPEEDUP-01` (P1 · 실기기 제보 `"책을 조금 느리게 읽는듯한 느낌야"`)
+- `LiveAudioPlayer`: `AudioTrack.setPlaybackParams(PlaybackParams().setSpeed(rate).setPitch(1.0f))` — **1.0× / 1.15×(기본 권장) / 1.25× / 1.35×**. 미지원/예외 시 **1.0× 안전 폴백**.
+- 비-Live `TextToSpeech.setSpeechRate` 연동(기존 TTS 속도 × Live 배속).
+- Live `systemInstruction` 에 간결 구어체 지시문 추가(*"Use natural, concise spoken wording like a quick interpreter — short conversational sentences, no filler words…"*).
+- 설정 → `번역 음성 배속 (Live · 비-Live TTS 공통)` 칩.
 
-- **B4 `interrupted` 처리**: 서버 끼어들기(이전 응답 폐기)를 받으면 재생 버퍼 즉시 `flush()`, 누적 자막·입력·미리보기 폐기, 안경 `clear` — 옛 문장이 이어 울리거나 새 문장 앞에 붙지 않습니다. 클라이언트는 오디오 세대(`audioEpoch`)를 올려 대기 중이던 옛 오디오 조각도 버립니다.
-- **B3 오디오 재생 백로그 상한**: 24kHz 16bit 모노 = 48 B/ms. 재생 대기를 600ms(`MAX_BACKLOG_MS`)로 제한하고, 넘으면 **가장 오래된 조각을 건너뛰어** 지금 말해지고 있는 소리에 맞춥니다(마지막 조각은 언제나 재생).
-- **B6 마이크 스레드 비블로킹 송신**: 마이크 캡처 스레드가 소켓 write/flush 에서 블록되지 않도록 **유한 송신 큐(`BoundedSendQueue`, 8프레임=0.8초)** 에 넣기만 하고 전용 스레드 `gemini-live-send` 가 씁니다. 가득 차면 가장 오래된 프레임을 버립니다.
-- **B5 `inputTranscription` 보존**: `LiveServerEvent.inputText` 추가 → `liveInputAcc` 에 모아 상대 말 원문(일본어)·내 말 한국어 원문을 결과의 `original`/`koSource` 로 채웁니다.
+## 👓 ⑥ `v1.8.6-GLASSES-GREEN-RECT-REMAINING-3-AB-01` (P0 · 안경 녹색 사각형 — 내비 대비 남은 차이 3개 A/B)
+- **D8 빌드 변형**: 내비 = debug(`application-debuggable=true`, `baseline.prof` 없음) vs 통역 = release → **`BalniTranslator-Glasses-v1.8.6-debug.apk`** 를 같은 서명으로 별도 빌드·업로드(`application-debuggable` 확인 · `baseline.prof` 없음).
+- **D10 초기화 시점**: `HudActivity` 의 `btClient.start()` · 배터리 읽기/주기 점검 · 밝기 동기화를 **첫 프레임 뒤 `window.decorView.post { runDeferredInit() }`** 로 지연(내비 `runDeferredInit` 과 동일).
+- **D2 밝기 폴백**: `EcoModePolicy` 0.5 대신 내비 `HudBrightnessPolicy` 곡선 — **일출 후 주간 1.0 / 일출 전·일몰 후 야간 0.40**(`GlassesBrightnessCurveV186`, 저전력 0.2·야외 1.0 프리셋은 유지).
+- **한계(솔직히)**: adb 연결 기기 0대 — 실기기 어두운 TV 앞에서 녹색 사각형이 사라졌는지는 **육안 확인 전까지 미확정**입니다. D8(debug APK) 부터 차례로 비교해 주세요.
 
-## 🧪 ④ `v1.8.5-TRANSLATION-DATA-REFINEMENT-01` (P2 · 반복 오류 패턴 회귀 방지)
+## 🛡️ ⑦ `v1.8.6-CRASH-FREEZE-GUARD-AND-LOG-01` (P0 · 실기기 제보 `"다운증세 / 턴바뀌는 순간?"`)
+- **확정 경로 수정**: `BoundedSendQueue.poll` 의 `lock.wait()` 가 `InterruptedException` 을 잡지 않아, 턴 전환 시 `reconnectLiveForTurn → stopLiveClientOnly → finally { senderThread?.interrupt() }` 가 **`gemini-live-send` 스레드를 uncaught 예외로 죽여 앱 프로세스가 크래시**하던 문제 → `poll` 이 인터럽트를 잡아 `null` 반환, `sendLoop` 전체 `catch (Throwable)`.
+- `LiveAudioPlayer` 전면 **락(synchronized)** — 메인 스레드 `flush()` 와 오디오 스레드 `play()` 동시 접근 차단. `flush()` 는 `pause + flush` 만(stop 제거) → 해제·중지된 트랙 재사용 `IllegalStateException` 방지(발생 시 트랙 재생성). 연결이 닫힌 뒤 실행 거부된 오디오 조각은 버림(수신 스레드에서 재생하지 않음).
+- 전역 `UncaughtExceptionHandler` 크래시 로그(기존 `CrashRecorder`) + **재기동 시 메인 상단 안내** `⚠ 직전 오류 기록 N건 — ⚙️ 설정 하단 '자가 크래시 기록'에서 확인하세요`(새 기록이 있을 때만).
 
-- 지난 이력에서 반복된 실패(언어 혼선 · 무음 · 지연 · 정지 후 잔존 · 안경 미표시 · 자막 겹침)를 회귀 테스트로 고정: `V185SharedFeatureTest` 10 · `V185GlassesTest` 3 · `V185PhoneAuditTest` 9.
-- GitHub `ssil247-boop/Balni-navi-feedback-/contents/translator-feedback` 재확인 → **404(0건)** — 번역 앱 음성제보 데이터는 아직 없음(기존 백로그·감사·대화 이력 기반으로 반영).
+## 🔇 ⑧ `v1.8.6-MINE-TURN-NO-GLASSES-AUDIO-01` (P1 · 실기기 제보 `"내가 한국어로 말하는건 음성으로 안경스피커로 나한테 들릴필요없어"`)
+- `MineTurnAudioPolicy`: 내 말(`me`) 턴 — **`끄기 (자막만)`(기본)** / `폰 스피커만 (상대방용)`(`AudioTrack.setPreferredDevice(TYPE_BUILTIN_SPEAKER)`, 실패 시 음소거 폴백) / `안경 스피커`. 상대 말(`other`) 턴은 설정과 무관하게 기존처럼 안경 스피커 출력.
+
+## 🔤 ⑨ `v1.8.6-LIVE-MINE-HANGUL-PRONUNCIATION-01` (P1 · 실기기 제보 `"일본어 발음을 한글로 표시해줘야지"`)
+- Live 경로에 `pronunciation` 이 비어 있던 **코드 확정 버그** → `KanaHangulV186`: 가나 → 한글 독음 **즉시 변환기**(히라가나·가타카나 · 촉음 っ · 발음 ん · 장음 ー · 요음 きゃ 등). `finalizeLiveResult`·`broadcastLivePartial` 에서 `pronunciationHangul` 생성 → `SubtitleMessage.pronunciation`.
+- **한자 독음 경량 보강**: 결과에 한자가 남으면(일본어 대상) 가나 변환본을 먼저 보여 주고, 경량 Gemini 호출(6초 타임아웃)로 한자 독음까지 채워 자막을 갱신(세대 가드).
+- 안경 MY_PRON 말풍선 **3줄 — ① 한국어 원문 ② 일본어 원문 ③ 한글 발음**(`HudOverlapChecker` 겹침 0건).
 
 ---
 
 ## 검증
-- **JVM 테스트**: **505건(debug) / 505건(release) = 1,010건 0 fail** — 기준선 483×2=966 + 신규 22건×2(`V185SharedFeatureTest` 10 · `V185GlassesTest` 3 · `V185PhoneAuditTest` 9). 턴별 대상 언어·`echo=false`·setup 지시문·세대 가드·턴 전환 재연결·`interrupted`/입력 원문 파싱·오디오 백로그 48B/ms·유한 송신 큐·수면 밝기 비강하·D3/D4/D5 원복 포함. 기존 계약 갱신(의도적): 버전 핀 17/1.8.4→18/1.8.5, 대기 라벨 `v1.8.5 · b18`, User-Agent `BalniTranslator/1.8.5`, `echoTargetLanguage` 기본 false, 수면 밝기 0.02 제거, 주기 갱신 기본 꺼짐, `setFormat(OPAQUE)`/`PorterDuff SRC` 제거.
-- **HUD 겹침**: `HudOverlapChecker` 겹침 **0건** · 실제 `HudView.onDraw` 렌더 PNG 4장(`/workspace/downloads/balni_translator_v1_8_5/`) — 대기: 순검정 300,003/307,200(97.66%) · 발광 7,197 · alpha<255 0 · 콘텐츠 바깥 비검정 0 · `v1.8.5 · b18` 표기 · 자막+답장 273,580(89.06%) · 내 말 288,545(93.93%) · 대기+안내 299,026(97.34%) · `badBackgroundPixels=0`.
-- **APK**: 폰 19,887,763B `4f5f9d0a…42a963b4` (R8 축소) · 안경 6,800,844B `dd31cf77…cd1a59f6` (비축소) — `aapt2 badging` 폰·안경 `versionCode 18` / `versionName 1.8.5`(안경 minSdk 28, 폰 29), apksigner 인증서 SHA-256 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462` 동일 · APK dex 에 `LiveTurnPolicy`·`LiveAudioBacklogPolicy`·`BoundedSendQueue`·`GeminiLiveClient(1.8.5)` 포함 확인.
-- **원격**: GitHub Release `v1.8.5`(Latest) + `apk-latest` 자산 교체 — 4직링크(`v1.8.5`·`apk-latest` × 폰·안경) HTTP 200 · SHA-256 · `cmp` 4/4 일치.
+- **JVM 테스트**: **528건(debug) / 528건(release) = 1,056건 0 fail** — 기준선 505×2=1,010 + 신규 23건×2(`V186SharedFeatureTest` 12 · `V186PhoneAuditTest` 9 · `V186GlassesTest` 3). 기존 계약 갱신(의도적): 버전 핀 19/1.8.6, 대기 라벨 `v1.8.6 · b19`, User-Agent `BalniTranslator/1.8.6`, 35ms 스로틀, `ttsRate()` TTS 배속, 폴백 밝기 내비 곡선, 리스너 세션 id(cid), `release()`/`poll` 가드.
+- **HUD 겹침**: `HudOverlapChecker` 겹침 **0건** · 실제 `HudView.onDraw` 렌더 PNG 4장(`/workspace/downloads/balni_translator_v1_8_6/`) — 대기 순검정 299,998/307,200(97.66%) · 발광 7,202 · alpha<255 0 · 콘텐츠 바깥 비검정 0 · `v1.8.6 · b19` 표기 · 자막+답장 273,580(89.06%) · **내 말 3줄(한국어/일본어/한글 발음) 281,586(91.66%)** · 대기+안내 299,021(97.34%) · `badBackgroundPixels=0`.
+- **APK**: 폰 19,920,531B `0ed7ed32…dd998595` (R8 축소) · 안경 6,824,236B `9c5d9fe8…55d35368` (비축소) · 안경 debug A/B 8,162,337B `e4a1fc8e…e13306c04a`(debuggable · `baseline.prof` 없음) — `aapt2 badging` 셋 다 `versionCode 19` / `versionName 1.8.6`(안경 minSdk 28, 폰 29), apksigner 인증서 SHA-256 `e1044484fa7416eb97bf5f90d2465766775c59e5d20df848bd5679b81d7a8462` 동일 · dex 에 `LiveDualPrewarmPolicy`·`KanaHangulV186`·`MineTurnAudioPolicy`·`LiveLatencyTracker`·`LiveSpeechRatePolicy`·`GlassesBrightnessCurveV186`·`BalniTranslator/1.8.6` 포함(1.8.5 문자열 0).
+- **원격**: GitHub Release `v1.8.6`(Latest) + `apk-latest` 자산 교체 — 6직링크(`v1.8.6`·`apk-latest` × 폰·안경·안경debug) HTTP 200 · SHA-256 · `cmp` 6/6 일치.
 
 ## 실기기 미확인 (adb 연결 0대 · 이 환경에 Live API 키 없음)
-- 실제 Google Live 세션에서 상대 일본어 발화 → **한국어 자막 + 한국어 음성**이 나오고, 내 차례로 바꾸면 한국어 → 일본어로 바뀌는지 — 실기기·실 API 키로만 확인됩니다.
-- 턴 전환 재연결(1~2초 가정) 동안의 공백 체감, `interrupted`·오디오 백로그 600ms·송신 큐 0.8초의 실제 체감 지연.
-- 안경 실기기에서 0.02 밝기 제거 후 옅은 녹색 지글지글이 사라졌는지 — 육안 확인 전.
-- `inputTranscription` 이 실제로 어떤 언어·형태로 오는지(내 말 한국어 원문이 그대로 오는지) — 실서버 확인 전.
+- **턴 전환 순간 다운**이 사라졌는지 — 코드 확정 경로(인터럽트 크래시)는 고쳤지만, 실기기 장시간 테스트로만 닫힙니다.
+- **안경 녹색 사각형**: D8(debug APK) · D10 · D2 를 실기기 어두운 TV 앞에서 육안 확인 — D8 은 내비와 같은 debug 변형이라 "debug 만 켜서 녹색이면 빌드 변형(D8) 원인" 판별용입니다.
+- **배속 1.15× 음질·자연스러움**(기기가 `setPlaybackParams` 를 지원하는지 포함 — 미지원이면 1.0× 폴백), 백로그 300ms·35ms 자막·50ms 청크 체감.
+- **내 말 턴 폰 스피커 라우팅**(`TYPE_BUILTIN_SPEAKER` 고정이 실제로 되는지), 이중 세션 프리웜 동작·무료 티어 동시 세션 거부 여부.
+- **한자 독음 품질**(경량 보강 호출 결과)과 3줄 표시 — 안경 실기기 확인 전.

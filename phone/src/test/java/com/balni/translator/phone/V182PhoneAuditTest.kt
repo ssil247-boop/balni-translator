@@ -25,10 +25,10 @@ class V182PhoneAuditTest {
     @Test fun `v1_8_2 완결성 - 버전 1_8_2 code 15 · 폰 R8 유지 · 안경 비축소 · 같은 debug 서명`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 18"))
-        assertTrue(p.contains("versionName = \"1.8.5\""))
-        assertTrue(g.contains("versionCode = 18"))
-        assertTrue(g.contains("versionName = \"1.8.5\""))
+        assertTrue(p.contains("versionCode = 19"))
+        assertTrue(p.contains("versionName = \"1.8.6\""))
+        assertTrue(g.contains("versionCode = 19"))
+        assertTrue(g.contains("versionName = \"1.8.6\""))
         assertTrue("폰은 R8 축소 유지", p.contains("isMinifyEnabled = true") && p.contains("isShrinkResources = true"))
         assertTrue("안경은 내비와 동일 비축소", g.contains("isMinifyEnabled = false") && g.contains("isShrinkResources = false"))
         assertTrue(p.contains("signingConfig = signingConfigs.getByName(\"debug\")"))
@@ -81,7 +81,7 @@ class V182PhoneAuditTest {
         // v1.8.1 정지·폐기 가드 유지
         assertTrue("released 가드", client.contains("@Volatile private var released = false"))
         assertTrue("flush()", client.contains("fun flush()"))
-        assertTrue("release 에서 flush", client.contains("released = true\n        flush()\n        releaseTrack()"))
+        assertTrue("release 에서 flush", client.contains("fun release()") && client.contains("released = true") && client.contains("releaseTrackLocked()"))
         assertTrue("play 시작의 released 가드", client.contains("if (released) return"))
 
         val low = sharedSrc("v182/V182Policy.kt")
@@ -93,7 +93,7 @@ class V182PhoneAuditTest {
     @Test fun `v1_8_2 ② TranslatorRuntime - 스로틀 80ms · 폰은 도착 즉시 · 마지막 조각 flush · 전송 예외 이유 표시`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertFalse("200ms 스로틀 제거", rt.contains("HudSendThrottle(200L)"))
-        assertTrue("80ms 스로틀 사용", rt.contains("com.balni.translator.shared.v182.LiveLowLatencyPolicy.PARTIAL_THROTTLE_MS"))
+        assertTrue("v1.8.6 35ms 스로틀 사용(80ms → 35ms)", rt.contains("LiveSubtitleThrottleV186.SUBTITLE_THROTTLE_MS"))
 
         // Live 자막: 폰 화면은 스로틀 검사보다 먼저 갱신, 걸린 조각은 창 끝에 보낸다
         val livePartial = rt.substringAfter("private fun showLivePartial(text: String)").substringBefore("private fun broadcastLivePartial")

@@ -247,6 +247,15 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TranslatorRuntime.init(this)
+        // v1.8.6 ⑦ `CRASH-FREEZE-GUARD-AND-LOG-01`: 직전 크래시 기록이 새로 있으면 메인 상단에 안내한다(설정 하단 '자가 크래시 기록')
+        try {
+            val crashNotice = CrashRecorder.restartNotice(this, TranslatorRuntime.prefs.lastCrashNoticeCount)
+            if (crashNotice.isNotBlank()) {
+                TranslatorRuntime.notice = crashNotice
+                TranslatorRuntime.prefs.lastCrashNoticeCount = CrashRecorder.entryCount(this)
+            }
+        } catch (_: Exception) {
+        }
         if (TranslatorRuntime.prefs.secureFlag) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             wasSecure = true
@@ -1505,6 +1514,11 @@ class MainActivity : AppCompatActivity() {
         // v1.8-GEMINI-LIVE-TRANSLATE-WS-01: Live 동시통역 연결 상태 한 줄
         if (rt.liveActive && rt.liveStatus.isNotBlank()) {
             tvTurnHint.text = tvTurnHint.text.toString() + " · ⚡ " + rt.liveStatus
+        }
+        // v1.8.6 ④ `LIVE-LATENCY-TELEMETRY-01`: 첫 글자 · 첫 음성 · 백로그(ms) 실측 한 줄
+        if (rt.liveActive) {
+            val lat = rt.liveLatencyLine()
+            if (lat.isNotBlank()) tvTurnHint.text = tvTurnHint.text.toString() + " · ⏱ " + lat
         }
         // 2지선다 답장 제안 — 상대 말 번역 뒤 2개(안경 1탭·발음 = 선택, 폰 버튼 = 같은 동작)
         // v1.3: [직접 말하기] 가 붙으면 그것도 함께 보여 준다

@@ -31,6 +31,7 @@ import com.balni.translator.shared.hud.BrightnessSyncPolicy
 import com.balni.translator.shared.hud.EcoModePolicy
 import com.balni.translator.shared.update.ApkTransfer
 import com.balni.translator.shared.v174.SubtitleWaitingPolicy
+import com.balni.translator.shared.v186.GlassesBrightnessCurveV186
 import java.io.File
 
 /**
@@ -170,8 +171,16 @@ class HudActivity : AppCompatActivity() {
             val outdoorNow = hudView.state.outdoorModeForHud()
             // v1.5-BRIGHT-OUTDOOR-01: 야외 프리셋 폴백 — 시스템 밝기를 못 읽을 때만
             // v1.8.5 H1: 수면(잠듦)은 폴백 밝기도 더 낮추지 않는다(0.02 암흑 밝기 제거) — `sleeping = false` 로 계산
-            val fallback = if (outdoorNow && !lowBatteryActive) EcoModePolicy.BRIGHTNESS_OUTDOOR
-            else EcoModePolicy.screenBrightness(ecoOn = eco, sleeping = false, lowBattery = lowBatteryActive)
+            // v1.8.6 ⑥ D2 `GLASSES-GREEN-RECT-REMAINING-3-AB-01`: 폴백 밝기를 Balni 내비 HudBrightnessPolicy 곡선과 맞춘다 —
+            //  일출 후 주간 1.0 · 일출 전/일몰 후 야간 0.40 (v1.8.5 까지 EcoModePolicy 폴백 0.5)
+            val calNow = java.util.Calendar.getInstance()
+            val minuteOfDay = calNow.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calNow.get(java.util.Calendar.MINUTE)
+            val naviFallback = GlassesBrightnessCurveV186.fallbackBrightness(minuteOfDay, calNow.get(java.util.Calendar.DAY_OF_YEAR))
+            val fallback = when {
+                outdoorNow && !lowBatteryActive -> EcoModePolicy.BRIGHTNESS_OUTDOOR
+                lowBatteryActive -> EcoModePolicy.BRIGHTNESS_LOW_BATTERY
+                else -> naviFallback
+            }
             val sysRaw = readSystemBrightness()
             val target = BrightnessSyncPolicy.target(
                 systemRaw = sysRaw,
@@ -387,12 +396,25 @@ class HudActivity : AppCompatActivity() {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION))
             registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }
-        sendStickyBattery()
-        handler.postDelayed(batteryStaleCheck, 30_000L)
+        requestPermissions()
+        // v1.8.6 ⑥ D10 `GLASSES-GREEN-RECT-REMAINING-3-AB-01`: Balni 내비와 동일하게 부가 초기화(배터리 읽기·주기 점검·
+        //  밝기 동기화·Bluetooth 시작)를 첫 프레임(대기 화면)이 그려진 뒤 `window.decorView.post { ... }` 로 미룬다 —
+        //  onCreate 동기 실행이 첫 프레임 패널 초기화에 끼어들지 않게(내비 runDeferredInit 과 같은 순서).
+        try {
+            window.decorView.post { runDeferredInit() }
+            hudView.postInvalidate()
+        } catch (_: Exception) {
+            runDeferredInit()
+        }
+    }
+
+    /** v1.8.6 ⑥ D10: 첫 프레임 이후 부가 초기화 — 항목마다 예외를 격리한다(내비 runDeferredInit 과 동일). */
+    private fun runDeferredInit() {
+        try { sendStickyBattery() } catch (_: Exception) {}
+        try { handler.postDelayed(batteryStaleCheck, 30_000L) } catch (_: Exception) {}
         // v1.8 #16: 안경 시스템 기본 밝기 실시간 연동 시작(내비와 동일)
         try { startBaseBrightnessSync() } catch (_: Exception) {}
-        requestPermissions()
-        btClient.start()
+        try { btClient.start() } catch (_: Exception) {}
     }
 
     /** v1.2: 안경 배터리 % 를 폰 상태줄에도 보이게 보고한다 */

@@ -352,6 +352,37 @@ class Prefs(context: Context) {
         get() = sp.getLong("live_retry_blocked_until_ms", 0L)
         set(value) { sp.edit().putLong("live_retry_blocked_until_ms", value).apply() }
 
+    // ── v1.8.6 설정 ──────────────────────────────────────────────
+    /** v1.8.6 ①: 이중 Live 세션 프리웜(옵션, 기본 OFF) — ko·내 말 세션을 미리 둘 다 연결 */
+    var dualLivePrewarmOn: Boolean
+        get() = sp.getBoolean("dual_live_prewarm_on", com.balni.translator.shared.v186.LiveDualPrewarmPolicy.ENABLED_BY_DEFAULT)
+        set(value) { sp.edit().putBoolean("dual_live_prewarm_on", value).apply() }
+
+    /** v1.8.6 ③: 오디오 백로그 300ms(기본 ON) — 끄면 기존 600ms */
+    var liveLowBacklogOn: Boolean
+        get() = sp.getBoolean("live_low_backlog_on", true)
+        set(value) { sp.edit().putBoolean("live_low_backlog_on", value).apply() }
+
+    /** v1.8.6 ③: 50ms 초저지연 오디오 청크 실험 토글(기본 OFF — 공식 100ms 유지) */
+    var liveFastChunk50On: Boolean
+        get() = sp.getBoolean("live_fast_chunk_50_on", false)
+        set(value) { sp.edit().putBoolean("live_fast_chunk_50_on", value).apply() }
+
+    /** v1.8.6 ⑤: 번역 음성 배속 — 1.0 / 1.15(기본 권장) / 1.25 / 1.35× */
+    var liveSpeechRate: String
+        get() = com.balni.translator.shared.v186.LiveSpeechRatePolicy.normalize(sp.getString("live_speech_rate", com.balni.translator.shared.v186.LiveSpeechRatePolicy.DEFAULT_RATE_KEY))
+        set(value) { sp.edit().putString("live_speech_rate", com.balni.translator.shared.v186.LiveSpeechRatePolicy.normalize(value)).apply() }
+
+    /** v1.8.6 ⑧: 내 말(me) 턴 번역 음성 출력 — mute(끄기·기본) / phone(폰 스피커만) / glasses(안경 스피커) */
+    var mineTurnAudioMode: String
+        get() = com.balni.translator.shared.v186.MineTurnAudioPolicy.normalize(sp.getString("mine_turn_audio_mode", com.balni.translator.shared.v186.MineTurnAudioPolicy.DEFAULT_MODE))
+        set(value) { sp.edit().putString("mine_turn_audio_mode", com.balni.translator.shared.v186.MineTurnAudioPolicy.normalize(value)).apply() }
+
+    /** v1.8.6 ⑦: 재기동 시 직전 크래시 기록 안내를 이미 보여 준 건수 */
+    var lastCrashNoticeCount: Int
+        get() = sp.getInt("last_crash_notice_count", 0)
+        set(value) { sp.edit().putInt("last_crash_notice_count", value).apply() }
+
     /** v1.5-QUIET-MODE-01: 조용한 곳 모드(원탭) — 켰을 때 이전 TTS/이어폰/eco 값을 보관한다 */
     var quietMode: Boolean
         get() = sp.getBoolean("quiet_mode", DEFAULT_QUIET_MODE)

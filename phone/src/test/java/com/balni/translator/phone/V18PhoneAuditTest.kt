@@ -25,10 +25,10 @@ class V18PhoneAuditTest {
     @Test fun `v1_8 완결성 - 버전 1_8 code 13 · 폰·안경 동일 · R8 축소·같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 18"))
-        assertTrue(p.contains("versionName = \"1.8.5\""))
-        assertTrue(g.contains("versionCode = 18"))
-        assertTrue(g.contains("versionName = \"1.8.5\""))
+        assertTrue(p.contains("versionCode = 19"))
+        assertTrue(p.contains("versionName = \"1.8.6\""))
+        assertTrue(g.contains("versionCode = 19"))
+        assertTrue(g.contains("versionName = \"1.8.6\""))
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
         assertTrue(g.contains("isMinifyEnabled = false"))
@@ -165,7 +165,7 @@ class V18PhoneAuditTest {
         assertTrue(client.contains("LiveProtocol.buildAudioMessage(Base64.encodeToString(f, Base64.NO_WRAP))"))
         assertTrue(client.contains("WebSocketFrameCodec.readServerFrame(input)"))
         assertTrue(client.contains("WebSocketFrameCodec.encodeClientFrame(opcode, payload, mask)"))
-        assertTrue(client.contains("class LiveAudioPlayer {"))
+        assertTrue(client.contains("class LiveAudioPlayer("))
         assertTrue(client.contains("AudioAttributes.USAGE_MEDIA"))
 
         val lp = sharedSrc("v18/LiveTranslateProtocol.kt")

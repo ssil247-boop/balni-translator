@@ -24,10 +24,10 @@ class V172PhoneAuditTest {
     @Test fun `v1_7_2 완결성 - 버전 1_7_2 code 10 · 폰·안경 동일 · R8 축소 · 같은 debug 서명 유지`() {
         val p = projectFile("phone", "build.gradle.kts").readText()
         val g = projectFile("glasses", "build.gradle.kts").readText()
-        assertTrue(p.contains("versionCode = 18"))
-        assertTrue(p.contains("versionName = \"1.8.5\""))
-        assertTrue(g.contains("versionCode = 18"))
-        assertTrue(g.contains("versionName = \"1.8.5\""))
+        assertTrue(p.contains("versionCode = 19"))
+        assertTrue(p.contains("versionName = \"1.8.6\""))
+        assertTrue(g.contains("versionCode = 19"))
+        assertTrue(g.contains("versionName = \"1.8.6\""))
         // v1.7.2-RELEASE-R8-SHRINK-OPT-01
         assertTrue(p.contains("isMinifyEnabled = true"))
         assertTrue(p.contains("isShrinkResources = true"))
@@ -140,7 +140,7 @@ class V172PhoneAuditTest {
     @Test fun `v1_7_2 - 턴 고착 방지 · 직접 말하기 TTS 현지어 · 세션 무관 팩 가져오기 · 스트림 스로틀 · 타이머 범위`() {
         val rt = phoneSrc("TranslatorRuntime.kt")
         assertTrue(rt.contains("TurnBootstrap.ensureState(turnMachine, turn)"))
-        assertTrue(rt.contains("TranslatorService.speak(\n                    appContext, ttsText,\n                    rate = TtsVoice.speedRate(prefs.ttsSpeed),\n                    lang = activeTargetLang(),"))
+        assertTrue(rt.contains("TranslatorService.speak(\n                    appContext, ttsText,\n                    rate = ttsRate(),\n                    lang = activeTargetLang(),"))
         assertTrue(rt.contains("val sessionWasActive = sessionActive"))
         assertTrue(rt.contains("streamingThrottle.shouldSend("))
         assertTrue(rt.contains("private fun startSessionTimers()"))

@@ -5,6 +5,7 @@ import com.balni.translator.shared.asMap
 import com.balni.translator.shared.num
 import com.balni.translator.shared.str
 import com.balni.translator.shared.v185.LiveTurnPolicy
+import com.balni.translator.shared.v186.LiveSpeechRatePolicy
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
@@ -29,7 +30,7 @@ object LiveEndpointPolicy {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val MODEL = "gemini-4-live-translate"
     const val API_KEY_HEADER = "x-goog-api-key"
-    const val USER_AGENT = "BalniTranslator/1.8.5"
+    const val USER_AGENT = "BalniTranslator/1.8.6"
 
     /** v1.8.2 GEMINI-LIVE-WSS-URL-FIX-01: 소켓 연결에 필요한 값만 꺼낸다 */
     data class Endpoint(val scheme: String, val host: String, val port: Int, val path: String)
@@ -199,12 +200,14 @@ object LiveProtocol {
                 "You are a real-time interpreter. The speaker may speak any language (commonly $source). " +
                     "Translate every utterance into Korean. " +
                     "Speak the translation naturally and briefly in Korean. " +
-                    "Never add explanations or commentary."
+                    "Never add explanations or commentary. " +
+                    LiveSpeechRatePolicy.conciseStyleClause()
             } else {
                 "You are a real-time interpreter. The speaker speaks Korean. " +
                     "Translate Korean speech into $target. " +
                     "Speak the translation naturally and briefly in $target. " +
-                    "Never add explanations or commentary."
+                    "Never add explanations or commentary. " +
+                    LiveSpeechRatePolicy.conciseStyleClause()
             }
         }
         val sb = StringBuilder(512)
